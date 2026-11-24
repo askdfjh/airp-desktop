@@ -22,6 +22,7 @@ import { groupSessions } from "@/lib/storyGroups";
 import { exportStoryToFile } from "@/lib/exportStory";
 import { setPendingGroupUndo } from "@/lib/groupUndo";
 import { stopCompress, runCompression } from "@/lib/contextCompress";
+import { registerPendingWrite } from "@/lib/pendingWrites";
 import { modelSupportsImages } from "@/lib/vision";
 import { registerBackHandler } from "@/lib/androidBack";
 import { FREE_CHAT_EMPTY_TITLE, FREE_CHAT_EMPTY_SUB } from "@/components/Chat/freeChatCopy";
@@ -87,7 +88,7 @@ export function SimpleChat() {
   // UI6-4：生成超过 20 秒时给出“有点慢”的提示与停止入口
   const [waitSlow, setWaitSlow] = useState(false);
   const thinkStartRef = useRef<Record<string, number>>({});
-  const undoRef = useRef<{ ids: string[]; timer: number } | null>(null);
+  const undoRef = useRef<{ ids: string[]; timer: number; unregister: () => void } | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const longPressRef = useRef<{ timer: number; id: string } | null>(null);
 
@@ -98,6 +99,7 @@ export function SimpleChat() {
       if (!pending) return;
       window.clearTimeout(pending.timer);
       undoRef.current = null;
+      pending.unregister();
       void commitDeleteMessages(pending.ids);
     };
     window.addEventListener("beforeunload", flushPendingDelete);
@@ -314,6 +316,7 @@ export function SimpleChat() {
     // 上一次的待删除项先立即提交（批量删除时不丢）
     if (undoRef.current) {
       window.clearTimeout(undoRef.current.timer);
+      undoRef.current.unregister();
       void commitDeleteMessages(undoRef.current.ids);
       undoRef.current = null;
     }
@@ -321,18 +324,21 @@ export function SimpleChat() {
     const ids = getDeletePairIds(id);
     setHiddenIds((h) => Array.from(new Set([...h, ...ids])));
     setUndo({ ids, title: "这条消息" });
+    const unregister = registerPendingWrite(`message:${ids.join(",")}`, () => commitDeleteMessages(ids));
     const timer = window.setTimeout(() => {
       undoRef.current = null;
       setUndo(null);
+      unregister();
       void commitDeleteMessages(ids);
     }, 5000);
-    undoRef.current = { ids, timer };
+    undoRef.current = { ids, timer, unregister };
   };
 
   const handleUndoDelete = () => {
     if (!undoRef.current) return;
     const ids = undoRef.current.ids;
     window.clearTimeout(undoRef.current.timer);
+    undoRef.current.unregister();
     undoRef.current = null;
     setHiddenIds((h) => h.filter((x) => !ids.includes(x)));
     setUndo(null);

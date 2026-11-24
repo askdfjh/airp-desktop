@@ -7,6 +7,7 @@ import { useWorldStore } from "@/stores/worldStore";
 import { useProviderStore } from "@/stores/providerStore";
 import { initDb } from "@/lib/db";
 import { migrateStyleScopeOnce } from "@/lib/styleScopeMigration";
+import { flushPendingWrites } from "@/lib/pendingWrites";
 import { bg } from "@/lib/bg";
 import { logError, flushLogsAsync } from "@/lib/appLog";
 import { DialogueNovel } from "@/components/Chat/DialogueNovel";
@@ -333,6 +334,11 @@ export function AppShell() {
         const now = Date.now();
         if (now - lastBackRef.current < 2000) {
           const { invoke } = await import("@tauri-apps/api/core");
+          // V3：退出前把撤销期内的待删项落库，最多等 2 秒
+          await Promise.race([
+            Promise.all([flushPendingWrites(), flushLogsAsync().catch(() => {})]),
+            new Promise<void>((resolve) => setTimeout(resolve, 2000)),
+          ]);
           invoke("exit_app").catch(() => {});
         } else {
           lastBackRef.current = now;
@@ -379,9 +385,13 @@ export function AppShell() {
     exitConfirmRef.current = false;
     setShowExitConfirm(false);
     try {
-      await flushLogsAsync();
+      // V3：待删消息/角色 + 日志一起等，但整体最多 2 秒，超时也必须退出
+      await Promise.race([
+        Promise.all([flushPendingWrites(), flushLogsAsync().catch(() => {})]),
+        new Promise<void>((resolve) => setTimeout(resolve, 2000)),
+      ]);
     } catch {
-      // 日志落盘失败也要退出
+      // 落盘失败也要退出
     }
     getCurrentWindow().destroy();
   };

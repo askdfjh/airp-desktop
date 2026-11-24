@@ -8,6 +8,7 @@ import { AutoInput } from "@/lib/autoGrow";
 import type { Character, CharacterArc, CharacterCard } from "@/types";
 import { EditDialog } from "@/components/Layout/EditDialog";
 import { UndoToast } from "@/components/Layout/UndoToast";
+import { registerPendingWrite } from "@/lib/pendingWrites";
 
 function formatTime(ts: number): string {
   const d = new Date(ts);
@@ -52,7 +53,7 @@ export function CharacterPanel({ simple = false }: { simple?: boolean }) {
   // UI6-3（简洁素材库）：删除角色不弹确认，先隐藏，5 秒后真正删除；期间可撤销
   const [pendingDelId, setPendingDelId] = useState<string | null>(null);
   const [undoMsg, setUndoMsg] = useState<{ text: string; run: () => void } | null>(null);
-  const pendingTimerRef = useRef<{ id: string; timer: number } | null>(null);
+  const pendingTimerRef = useRef<{ id: string; timer: number; unregister: () => void } | null>(null);
 
   const setCreateMode = useUIStore((s) => s.setCreateMode);
   const openCreateMode = () => {
@@ -113,6 +114,7 @@ export function CharacterPanel({ simple = false }: { simple?: boolean }) {
     const p = pendingTimerRef.current;
     if (p && p.id === id) {
       window.clearTimeout(p.timer);
+      p.unregister();
       pendingTimerRef.current = null;
     }
     await removeCharacter(id);
@@ -126,6 +128,7 @@ export function CharacterPanel({ simple = false }: { simple?: boolean }) {
       const p = pendingTimerRef.current;
       if (p) {
         window.clearTimeout(p.timer);
+        p.unregister();
         pendingTimerRef.current = null;
         void useCharacterStore.getState().removeCharacter(p.id);
       }
@@ -162,19 +165,24 @@ export function CharacterPanel({ simple = false }: { simple?: boolean }) {
         const p = pendingTimerRef.current;
         if (p && p.id === id) {
           window.clearTimeout(p.timer);
+          p.unregister();
           pendingTimerRef.current = null;
         }
         setPendingDelId(null);
         setUndoMsg(null);
       },
     });
+    const unregister = registerPendingWrite(`character:${id}`, () =>
+      useCharacterStore.getState().removeCharacter(id),
+    );
     const timer = window.setTimeout(() => {
       pendingTimerRef.current = null;
+      unregister();
       void useCharacterStore.getState().removeCharacter(id);
       setPendingDelId((cur) => (cur === id ? null : cur));
       setUndoMsg(null);
     }, 5000);
-    pendingTimerRef.current = { id, timer };
+    pendingTimerRef.current = { id, timer, unregister };
   };
 
   const toggleChar = (id: string) => {
