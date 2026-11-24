@@ -7,7 +7,7 @@ import path from "node:path";
 
 const PORT = 8710;
 const LOG = path.join(process.env.TEMP || ".", "narra-mock.jsonl");
-let mode = "ok";      // ok | 401 | 429once | 404 | context | big85 | big95 | stall
+let mode = "ok";      // ok | 401 | 429once | 404 | context | big85 | big95 | stall | nomodels | emptylist
 let retryUsed = false;
 
 function sse(res, obj) {
@@ -49,6 +49,31 @@ const server = http.createServer((req, res) => {
   }
 
   if (url.pathname.endsWith("/models") && req.method === "GET") {
+    // 第 2 批连接流程回归：/models 级错误场景
+    // - 401：密钥错误（连接第 1 步“检查密钥”立即失败）
+    // - nomodels：服务不支持 /models（404）→ 前端应改用预设模型继续
+    // - emptylist：/models 返回空列表 → 前端应改用预设模型继续
+    if (mode === "401") {
+      res.writeHead(401, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: { message: "Authentication Fails, Your api key: ****abcd is invalid", type: "authentication_error", code: null } }));
+      return;
+    }
+    if (mode === "nomodels") {
+      res.writeHead(404, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: { message: "not found: no /models endpoint", type: null, code: null } }));
+      return;
+    }
+    if (mode === "emptylist") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ object: "list", data: [] }));
+      return;
+    }
+    // 模拟“中转只暴露 /v1/*”的服务：裸 /models 返回 404，必须补 /v1 才能连上（第 2 批回归③）
+    if (url.pathname === "/models") {
+      res.writeHead(404, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: { message: "not found: use /v1/models", type: null, code: null } }));
+      return;
+    }
     res.writeHead(200, { "content-type": "application/json" });
     res.end(JSON.stringify({ object: "list", data: models.map((id) => ({ id, object: "model" })) }));
     return;
