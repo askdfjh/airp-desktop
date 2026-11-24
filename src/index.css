@@ -3312,3 +3312,11 @@ details > :not(summary) { margin-top: 6px; }
 .nx-bookitem.on { border-color: var(--seed-accent-border); background: var(--seed-hover-bg); }
 .nx-bookitem-n { font-size: 14px; font-weight: 600; color: var(--seed-fg); }
 .nx-bookitem-d { font-size: 12px; color: var(--seed-muted); }
+
+/* ---- 素材库 ---- */
+.nx-tabs { flex: 0 0 auto; display: flex; gap: 6px; padding: 8px 12px; border-bottom: 1px solid var(--seed-border); }
+.nx-tab { flex: 1; height: 40px; border-radius: 10px; border: 1px solid transparent; background: transparent; color: var(--seed-muted); font-size: 14px; cursor: pointer; }
+.nx-tab.on { color: var(--seed-fg); background: var(--seed-hover-bg); border-color: var(--seed-border); }
+.nx-lib-acts { flex: 0 0 auto; display: flex; gap: 8px; flex-wrap: wrap; padding: 12px 16px; }
+.nx-lib-act { }
+.nx-lib-scroll { padding: 0 4px 20px; }
