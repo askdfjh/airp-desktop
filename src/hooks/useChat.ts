@@ -266,16 +266,20 @@ export function useChat() {
   }, [activeSession?.id]);
 
   const buildApiMessages = useCallback(
-    (history: Message[], lastUserContent: string, images?: string[], toolHint?: boolean, forceCharacterCards?: boolean): ApiMessage[] => {
+    (sessionId: string, history: Message[], lastUserContent: string, images?: string[], toolHint?: boolean, forceCharacterCards?: boolean): ApiMessage[] => {
       const result: ApiMessage[] = [];
       let hist = history;
-      const basePrompt = activeSession?.systemPrompt || "";
+      // 取 store 中的最新会话：await ensureSessionHydrated 之后，组件闭包里的 activeSession 仍是加载前的旧对象，
+      // 直接用它会丢掉刚加载的 archive / contextSummary / sessionEntries（H2）
+      const session = useSessionStore.getState().sessions.find((s) => s.id === sessionId) ?? activeSession;
+      const sessionIsBlank = (session?.kind ?? "adventure") === "blank";
+      const basePrompt = session?.systemPrompt || "";
       // 正文单独输出：不注入【场景信息】【对话推荐】模板（章节/场景/推荐由独立格式分析请求生成）
-      let sceneTemplate = (activeSession?.kind !== "blank" || activeSession?.formatEnabled)
+      let sceneTemplate = (session?.kind !== "blank" || session?.formatEnabled)
         ? `\n\n【输出要求】直接输出故事正文本身。不要输出章节名、场景信息、对话推荐等任何区块标签，不要添加任何格式说明或前后缀。`
         : "";
       // 叙事约束（插件设置页开关，默认关闭）：叙事防护 + 剧情推进，可独立开启
-      if (activeSession?.kind !== "blank") {
+      if (session?.kind !== "blank") {
         const ui = useUIStore.getState();
         const guards: string[] = [];
         if (ui.narrativeGuardOn) guards.push(buildNarrativeGuard());
@@ -283,10 +287,10 @@ export function useChat() {
         if (guards.length > 0) sceneTemplate += "\n\n" + guards.join("\n\n");
       }
       // 模型提示词注入：已应用且绑定当前模型的注入词，合并注入到 system prompt 最开头
-      if (!isBlankSession && activeInjections.length > 0) {
+      if (!sessionIsBlank && activeInjections.length > 0) {
         result.push({ role: "system", content: activeInjections.join("\n\n") });
       }
-        const styleInstr = !isBlankSession && activeGenPreset?.outputStyle?.trim()
+        const styleInstr = !sessionIsBlank && activeGenPreset?.outputStyle?.trim()
           ? `\n\n【输出风格】${activeGenPreset.outputStyle.trim()}`
           : "";
         if (toolHint) {
@@ -305,25 +309,25 @@ export function useChat() {
           result.push({ role: "system", content: styleInstr.trim() + sceneTemplate });
         }
       // 长对话压缩：故事脉络摘要注入 + 历史截断（旧压缩会话兼容；摘要点之后的消息才进入上下文）
-      if (!isBlankSession && activeSession?.contextSummary) {
+      if (!sessionIsBlank && session?.contextSummary) {
         result.push({
           role: "system",
-          content: `【故事脉络摘要】以下为早前对话的自动摘要（摘要之前的细节已省略，角色设定以角色卡为准，剧情以摘要为最新依据）：\n${activeSession.contextSummary}`,
+          content: `【故事脉络摘要】以下为早前对话的自动摘要（摘要之前的细节已省略，角色设定以角色卡为准，剧情以摘要为最新依据）：\n${session.contextSummary}`,
         });
-        const lastSummarizedId = activeSession.lastSummarizedMessageId;
+        const lastSummarizedId = session.lastSummarizedMessageId;
         if (lastSummarizedId) {
           const cutIdx = hist.findIndex((m) => m.id === lastSummarizedId);
           if (cutIdx >= 0) hist = hist.slice(cutIdx + 1);
         }
       }
       // 续集会话：剧情档案（当前卷 + 父卷）注入 + 旧卷触发片段 + 兜底（总量上限降级；冒险/空白会话均生效）
-      if (activeSession?.archive) {
+      if (session?.archive) {
         const ss = useSessionStore.getState();
-        const parent = activeSession.parentId
-          ? ss.sessions.find((s) => s.id === activeSession.parentId)
+        const parent = session.parentId
+          ? ss.sessions.find((s) => s.id === session.parentId)
           : undefined;
         const parts: string[] = [
-          `【剧情档案】以下为整理后的剧情档案，是续集剧情一致性的依据（正文中不要复述档案条目）：\n${activeSession.archive}`,
+          `【剧情档案】以下为整理后的剧情档案，是续集剧情一致性的依据（正文中不要复述档案条目）：\n${session.archive}`,
         ];
         if (parent?.archive) {
           parts.push(`【上卷档案】\n${parent.archive}`);
@@ -394,7 +398,7 @@ export function useChat() {
         }
         result.push({ role: "system", content: joined });
       }
-      if (!isBlankSession && activeWorldBook) {
+      if (!sessionIsBlank && activeWorldBook) {
         const recentContext = [
           ...hist.slice(-2).map((m) => m.content),
           lastUserContent,
@@ -405,8 +409,8 @@ export function useChat() {
         }
       }
       // 会话临时世界条目（压缩提取，仅本会话及续集生效）：≤3 条全量注入；超过按触发词匹配最近文本
-      if (!isBlankSession && activeSession?.sessionEntries && activeSession.sessionEntries.length > 0) {
-        const entries = activeSession.sessionEntries;
+      if (!sessionIsBlank && session?.sessionEntries && session.sessionEntries.length > 0) {
+        const entries = session.sessionEntries;
         const recentText = [
           ...hist.slice(-2).map((m) => m.content),
           lastUserContent,
@@ -437,7 +441,7 @@ export function useChat() {
         }
       }
       // 随机世界事件：本轮 sendMessage 已抽卡（pendingRandomEventRef），注入独立 block（与规则书/临时条目互不干扰）
-      if (!isBlankSession && pendingRandomEventRef.current && pendingRandomEventRef.current.sessionId === activeSession?.id) {
+      if (!sessionIsBlank && pendingRandomEventRef.current && pendingRandomEventRef.current.sessionId === session?.id) {
         const line = pendingRandomEventRef.current.line;
         pendingRandomEventRef.current = null;
         result.push({
@@ -447,7 +451,7 @@ export function useChat() {
         });
       }
       // 提取角色卡注入（规则书同机制）：角色出场触发词命中 → 注入；压缩后首条 forceAll 全量
-      if (!isBlankSession && sessionCards.length > 0) {
+      if (!sessionIsBlank && sessionCards.length > 0) {
         const charRecent = [
           ...hist.slice(-2).map((m) => m.content),
           lastUserContent,
@@ -459,7 +463,7 @@ export function useChat() {
       }
       // 当前场景 + 角色后台进展：取最近一条带 sceneAnalysis 的消息注入正文模型
       // （场景信息无条件注入保持连贯；后台进展玩家不可见，随 hiddenProgressOn 开关）
-      if (!isBlankSession || activeSession?.formatEnabled) {
+      if (!sessionIsBlank || session?.formatEnabled) {
         const ui = useUIStore.getState();
         let prevAnalysis: ReturnType<typeof parseSceneAnalysis> | null = null;
         for (let i = hist.length - 1; i >= 0; i--) {
@@ -518,7 +522,7 @@ export function useChat() {
       }
       return result;
     },
-    [activeSession, activeWorldBook, activeGenPreset, activeInjections, sessionCards, isBlankSession],
+    [activeSession, activeWorldBook, activeGenPreset, activeInjections, sessionCards],
   );
 
   // 格式分析（独立请求）：按设置解析执行模型 → analyzeScene → 更新消息内存 + 入库。
@@ -1032,13 +1036,14 @@ export function useChat() {
 
       // 发送前与界面开关同步：工具开关以 UI 状态为准（不再依赖已删除的模块级缓存）
       const toolsEnabled = useUIStore.getState().webSearchOn;
-      const apiMessages = buildApiMessages(messagesRef.current.slice(0, -1), finalContent, images, toolsEnabled, isPostCompress(sessionId));
+      const apiMessages = buildApiMessages(sessionId, messagesRef.current.slice(0, -1), finalContent, images, toolsEnabled, isPostCompress(sessionId));
       await runTurn(sessionId, apiMessages, {
         toolsEnabled,
         userText: finalContent,
         userImages: images,
         buildRetryApiMessages: () =>
           buildApiMessages(
+            sessionId,
             messagesRef.current.slice(0, -1),
             `${finalContent}\n\n(请务必使用 web_search 工具搜索当前真实数据)`,
             images,
@@ -1140,6 +1145,7 @@ export function useChat() {
 
     const toolsEnabled = useUIStore.getState().webSearchOn;
     const apiMessages = buildApiMessages(
+      sessionId,
       newList.slice(0, -1),
       userMsg.content,
       userMsg.images,
@@ -1152,6 +1158,7 @@ export function useChat() {
       userImages: userMsg.images,
       buildRetryApiMessages: () =>
         buildApiMessages(
+          sessionId,
           messagesRef.current.slice(0, -1),
           `${userMsg.content}\n\n(请务必使用 web_search 工具搜索当前真实数据)`,
           userMsg.images,
@@ -1192,6 +1199,7 @@ export function useChat() {
 
     const toolsEnabled = useUIStore.getState().webSearchOn;
     const apiMessages = buildApiMessages(
+      sessionId,
       newList.filter((m) => m.id !== userId),
       newContent,
       userMsg.images,
@@ -1204,6 +1212,7 @@ export function useChat() {
       userImages: userMsg.images,
       buildRetryApiMessages: () =>
         buildApiMessages(
+          sessionId,
           messagesRef.current.slice(0, -1),
           `${newContent}\n\n(请务必使用 web_search 工具搜索当前真实数据)`,
           userMsg.images,
