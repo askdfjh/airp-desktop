@@ -443,6 +443,9 @@ function ModelsSection() {
                   if (item.isAdded && item.provider) {
                     setSelectedId(item.provider.id);
                     setActiveProvider(item.provider.id);
+                  } else if (useUIStore.getState().uiMode === "simple") {
+                    // 规范 UI2-5：简洁模式下“添加”复用连接页（第二屏粘贴密钥），不再直接建半成品服务商
+                    useUIStore.getState().openConnect({ from: "settings", presetType: item.type });
                   } else {
                     addPreset(item.type);
                   }
@@ -493,6 +496,11 @@ function ModelsSection() {
         <div style={{ padding: '10px' }}>
           <button
             onClick={() => {
+              if (useUIStore.getState().uiMode === "simple") {
+                // 规范 UI2-5：简洁模式下自定义服务同样走连接页（带接口地址输入）
+                useUIStore.getState().openConnect({ from: "settings", presetType: "custom" });
+                return;
+              }
               addPreset('custom');
             }}
             className="seed-btn-secondary"

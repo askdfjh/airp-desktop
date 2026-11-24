@@ -227,8 +227,14 @@ export function DialogueNovel() {
       return;
     }
     if (action === "reenterKey") {
-      useUIStore.getState().setSettingsOpen(true);
-      useUIStore.getState().notify("请在模型服务里重新填写密钥");
+      // 规范 UI2-5：简洁模式下“重新填写密钥”直接进连接页（第二屏重贴密钥）；classic 保持原行为
+      const ui = useUIStore.getState();
+      if (ui.uiMode === "simple") {
+        ui.openConnect({ from: "chat", presetType: provider?.type ?? "custom", rekey: true });
+        return;
+      }
+      ui.setSettingsOpen(true);
+      ui.notify("请在模型服务里重新填写密钥");
       return;
     }
     if (action === "topup") {
