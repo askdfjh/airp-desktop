@@ -50,10 +50,10 @@ test("字号：小/中/大映射到 sm/md/lg，xs/xl 显示自定义", () => {
   assert.equal(fontSizeOf("large"), "lg");
 });
 
-test("回复长度映射 max_tokens 800/1600/3200", () => {
-  assert.equal(maxTokensOfReplyLength("short"), 800);
-  assert.equal(maxTokensOfReplyLength("medium"), 1600);
-  assert.equal(maxTokensOfReplyLength("long"), 3200);
+test("回复长度：只在“短”设 1024 上限，适中/长不设上限", () => {
+  assert.equal(maxTokensOfReplyLength("short"), 1024);
+  assert.equal(maxTokensOfReplyLength("medium"), undefined);
+  assert.equal(maxTokensOfReplyLength("long"), undefined);
 });
 
 test("剧情助手：全开=开，全关=关，单独关掉一个=部分开启", () => {

@@ -742,8 +742,12 @@ export function useChat() {
               if (p.presencePenalty !== 0) genParams.presence_penalty = p.presencePenalty;
               if (p.frequencyPenalty !== 0) genParams.frequency_penalty = p.frequencyPenalty;
               if (p.maxTokens > 0) genParams.max_tokens = p.maxTokens;
-              // 回复长度（简洁设置）：短/适中/长 = 800/1600/3200，配合正文里的字数指令（规划 6.5）
-              else genParams.max_tokens = maxTokensOfReplyLength(useUIStore.getState().replyLength);
+              // 回复长度（简洁设置）：只有“短”设 1024 上限；适中/长不设上限，靠正文里的字数指令。
+              // 经典界面保持旧行为，不追加这个上限。
+              else if (useUIStore.getState().uiMode === "simple") {
+                const maxTokens = maxTokensOfReplyLength(useUIStore.getState().replyLength);
+                if (maxTokens !== undefined) genParams.max_tokens = maxTokens;
+              }
             }
             for await (const chunk of chatStream(
               apiMessages,

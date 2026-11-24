@@ -88,11 +88,10 @@ export const REPLY_OPTIONS: Array<{ id: ReplyLength; label: string; hint: string
   { id: "long", label: "长", hint: "每段大约 1500 字" },
 ];
 
-/** 回复长度 → max_tokens（规划 6.5：800 / 1600 / 3200），指令里的字数由 useChat 追加 */
-export function maxTokensOfReplyLength(len: ReplyLength): number {
-  if (len === "short") return 800;
-  if (len === "long") return 3200;
-  return 1600;
+/** 回复长度 → max_tokens：只有“短”设 1024；适中/长不设上限，只靠输出字数指令 */
+export function maxTokensOfReplyLength(len: ReplyLength): number | undefined {
+  if (len === "short") return 1024;
+  return undefined;
 }
 
 /** 剧情助手显示状态：开 / 关 / 部分开启（高级设置里单独关掉其中任意一个） */
