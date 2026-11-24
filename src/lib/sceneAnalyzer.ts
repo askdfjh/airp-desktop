@@ -5,6 +5,8 @@ import { logError } from "@/lib/appLog";
 /** 格式分析结果：章节名 + 场景信息 + 对话推荐 + 角色后台进展（独立 API 请求生成） */
 export interface SceneAnalysis {
   chapterTitle?: string;
+  /** 故事书名（仅会话还是默认标题时请求，规范 UI3-6） */
+  storyTitle?: string;
   location?: string;
   time?: string;
   characters?: string;
@@ -24,6 +26,7 @@ export function buildAnalyzePrompt(
   body: string,
   currentChapterTitle?: string,
   includeHiddenProgress = true,
+  withTitle = false,
 ): string {
   return `你是小说版面编辑。根据下方故事正文，提取版面信息并严格输出 JSON（不要 Markdown 代码块标记，不要任何解释文字，只输出 JSON 对象本身）：
 
@@ -33,7 +36,8 @@ export function buildAnalyzePrompt(
   "time": "当前时间（如：辰时·上午、深夜）",
   "characters": "本段出场角色名，用顿号分隔",
   "cause": "本段剧情的起因，一句话",
-  "suggestions": ["下一步可执行的剧情行动或对话", "第二条", "第三条"]${includeHiddenProgress ? `,
+  "suggestions": ["下一步可执行的剧情行动或对话", "第二条", "第三条"]${withTitle ? `,
+  "storyTitle": "故事书名：用正文呈现的故事内核起一个 4-8 字书名（如：青云问道、雾港档案），不要用「主角的冒险」这类占位名"` : ""}${includeHiddenProgress ? `,
   "hiddenProgress": "一句话概括其他主要角色（不包含主角）在幕后的各自进展——他们的行动、计划、动向；这是玩家不可见的幕后信息，正文中不得出现"` : ""}
 }
 
@@ -57,6 +61,8 @@ export async function analyzeScene(params: {
   body: string;
   currentChapterTitle?: string;
   includeHiddenProgress?: boolean;
+  /** 顺带请求故事书名（仅会话标题仍是默认值时传，规范 UI3-6） */
+  withTitle?: boolean;
   /** 失败是否重试一次（默认 true；用主模型分析时可传 false 控制成本） */
   retry?: boolean;
   signal?: AbortSignal;
@@ -84,12 +90,13 @@ async function analyzeSceneOnce(params: {
   body: string;
   currentChapterTitle?: string;
   includeHiddenProgress?: boolean;
+  withTitle?: boolean;
   signal?: AbortSignal;
 }): Promise<SceneAnalysisResult> {
-  const { baseUrl, apiKey, model, body, currentChapterTitle, includeHiddenProgress, signal } = params;
+  const { baseUrl, apiKey, model, body, currentChapterTitle, includeHiddenProgress, withTitle, signal } = params;
   // 注意：Gemini 类上游要求 messages 至少包含一条 contents（user/assistant），纯 system 会被拒 400
   const messages: ApiMessage[] = [
-    { role: "system", content: buildAnalyzePrompt(body, currentChapterTitle, includeHiddenProgress ?? true) },
+    { role: "system", content: buildAnalyzePrompt(body, currentChapterTitle, includeHiddenProgress ?? true, withTitle ?? false) },
     { role: "user", content: "请分析上面要求中的故事文本，并严格按格式输出 JSON。" },
   ];
   // 超时保护：格式分析是次要请求，模型服务挂起/不可用时不能无限转圈（45s 未返回即放弃）
@@ -190,6 +197,7 @@ export function parseSceneAnalysis(text: string): SceneAnalysis | null {
     : [];
   return {
     chapterTitle: str(d.chapterTitle) || undefined,
+    storyTitle: str(d.storyTitle) || undefined,
     location: str(d.location) || undefined,
     time: str(d.time) || undefined,
     characters: str(d.characters) || undefined,

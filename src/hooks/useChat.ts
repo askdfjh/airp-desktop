@@ -205,8 +205,11 @@ export function useChat() {
       return;
     }
     let cancelled = false;
-    const isFirstLoad = !everLoadedRef.current;
-    if (isFirstLoad) setLoadingMessages(true);
+    // 每次切到（另一个）会话都重新等一次加载完成：
+    // 否则上一会话留下的 everLoadedRef=true 会让开局消息抢跑，随后 loadMessages 的 setMessages
+    // 把刚插入的消息/占位清掉——表现为“快速开始第二个故事时首条 AI 回复丢失”
+    everLoadedRef.current = false;
+    setLoadingMessages(true);
     loadMessages(sid)
       .then((msgs) => {
         if (!cancelled) {
@@ -570,6 +573,11 @@ export function useChat() {
     try {
       // 未配置专用快速模型时只生成推荐/章节等基础信息，不生成 hiddenProgress（省一半输出）
       const includeHidden = useUIStore.getState().hiddenProgressOn && dedicated;
+      // 规范 UI3-6：会话标题还是默认值时，顺带让 AI 起一个故事书名
+      const store = useSessionStore.getState();
+      const sid = store.activeId;
+      const sessionTitle = store.sessions.find((s) => s.id === sid)?.title ?? "";
+      const isDefaultTitle = !sessionTitle || sessionTitle === "新冒险" || /^.+的冒险$/.test(sessionTitle);
       const { analysis: result, error: analyzeError } = await analyzeScene({
         baseUrl: provider.baseUrl,
         apiKey: provider.apiKey,
@@ -577,14 +585,28 @@ export function useChat() {
         body,
         currentChapterTitle: prevChapter,
         includeHiddenProgress: includeHidden,
+        withTitle: isDefaultTitle,
         retry: dedicated,
       });
+      if (result?.storyTitle && sid) {
+        // 只在标题仍是默认值时写入（用户手动改过名就不覆盖）
+        const current = useSessionStore.getState().sessions.find((s) => s.id === sid)?.title ?? "";
+        const stillDefault = !current || current === "新冒险" || /^.+的冒险$/.test(current);
+        if (stillDefault) {
+          try {
+            useSessionStore.getState().rename(sid, result.storyTitle);
+          } catch (e) {
+            console.warn("[useChat] 自动命名失败:", e);
+          }
+        }
+        delete result.storyTitle;
+      }
       if (result && (result.suggestions.length > 0 || result.chapterTitle || result.location || result.characters)) {
         const json = JSON.stringify(result);
         // 分析请求消耗并入该消息 tokenUsage（↑ 分析 prompt，↓ 分析输出）
         const prevUsage = messagesRef.current.find((m) => m.id === msgId)?.tokenUsage;
         const usage = {
-          input: (prevUsage?.input ?? 0) + estimateTokens(buildAnalyzePrompt(body, prevChapter, includeHidden)),
+          input: (prevUsage?.input ?? 0) + estimateTokens(buildAnalyzePrompt(body, prevChapter, includeHidden, isDefaultTitle)),
           output: (prevUsage?.output ?? 0) + estimateTokens(json),
         };
         setMessages((prev) => prev.map((m) => (m.id === msgId ? { ...m, sceneAnalysis: json, tokenUsage: usage } : m)));

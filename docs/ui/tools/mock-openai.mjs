@@ -118,6 +118,8 @@ const server = http.createServer((req, res) => {
       const promptTokens = mode === "big95" ? 62000 : mode === "big85" ? 56000 : 800;
       let chunks;
       if (wantsSceneJson) {
+        // 规范 UI3-6：只有会话标题还是默认值时，客户端才会请求 storyTitle —— 按提示词里有无该字段模拟
+        const wantsTitle = sysText.includes("storyTitle");
         chunks = [JSON.stringify({
           chapterTitle: "重门",
           location: "走廊尽头",
@@ -125,6 +127,7 @@ const server = http.createServer((req, res) => {
           characters: "你、陌生人",
           cause: "你伸手推开了第二道门",
           suggestions: ["询问对方是谁", "退后一步观察", "举起灯照亮走廊"],
+          ...(wantsTitle ? { storyTitle: "重门夜行" } : {}),
           hiddenProgress: "陌生人在等你先开口",
         })];
       } else if (isCompactJson) {
