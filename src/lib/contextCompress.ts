@@ -8,21 +8,23 @@ import { useSessionStore } from "@/stores/sessionStore";
 import { useUIStore } from "@/stores/uiStore";
 import { useWorldStore } from "@/stores/worldStore";
 import { bg } from "./bg";
+import { guessContextWindow } from "./smartDefaults";
 
 /** 压缩时保留的最近消息条数（原文不摘要） */
 export const KEEP_RECENT = 30;
-/** 模型上下文窗口（token）基准：读当前模型配置，读不到按主流 128K 计 */
-export const DEFAULT_CONTEXT_WINDOW_TOKENS = 128000;
 
-/** 读取当前模型配置的上下文窗口；未配置时回退 128K。 */
+/** 读取当前模型配置的上下文窗口；未配置时按模型名推断（smartDefaults 对照表） */
 export function getContextWindowTokens(): number {
   const ps = useProviderStore.getState();
   const p = ps.providers.find((x) => x.id === ps.activeProviderId);
   const v = p?.contextWindow;
-  return typeof v === "number" && v > 0 ? v : DEFAULT_CONTEXT_WINDOW_TOKENS;
+  if (typeof v === "number" && v > 0) return v;
+  return guessContextWindow(ps.activeModel);
 }
-/** 达到窗口的此百分比（%）才提示 / 允许保存记忆 */
-export const COMPRESS_ALLOW_PCT = 90;
+/** 达到窗口的此百分比（%）出现"故事很长了"提示条（不拦截发送） */
+export const COMPRESS_HINT_PCT = 85;
+/** 达到窗口的此百分比（%）且 autoCompress = auto 时，本轮回复结束后自动整理 */
+export const COMPRESS_AUTO_PCT = 95;
 /** 压缩超时（毫秒） */
 export const COMPRESS_TIMEOUT_MS = 90_000;
 /** 「暂不整理」后再次提醒的冷却时间（毫秒） */
@@ -362,40 +364,63 @@ export function stopCompress() {
   compressAbort?.abort();
 }
 
+/** 待自动整理记账（send 时判断到 95%）：本轮回复正常结束后由 useChat 消费 */
+const _pendingAutoCompress = new Set<string>();
+
+/** 消费"本轮结束后需要自动整理"标记（返回 true 表示该整理） */
+export function consumePendingAutoCompress(sessionId: string): boolean {
+  if (!_pendingAutoCompress.has(sessionId)) return false;
+  _pendingAutoCompress.delete(sessionId);
+  return true;
+}
+
 /**
- * 自动触发检查：历史超阈值且距上次「暂不」超过冷却 → 弹出确认框并拦截本次发送。
- * 返回 true 表示已拦截（等待用户决策）。
+ * 长故事检查（不拦截发送）：
+ * - 85%（COMPRESS_HINT_PCT）起：只把「故事很长了」提示条挂到 state（不弹框、不拦截）；
+ * - 95%（COMPRESS_AUTO_PCT）且 autoCompress = auto：记一笔"本轮回复结束后自动整理"；
+ * - autoCompress = ask：沿用经典界面的确认弹窗（同样不拦截本次发送）；
+ * - autoCompress = off：什么都不做。
+ * 返回 true 表示"正在整理中"——只有这种情况下调用方应当直接放弃本次发送。
  */
 export function maybePromptCompress(sessionId: string, messages: Message[]): boolean {
   const ui = useUIStore.getState();
-  if (ui.compressing) return false;
+  // 只有"正在整理"才拦截发送；其余情况一律放行，让用户随时能继续写
+  if (ui.compressing) return true;
   const ss = useSessionStore.getState();
   const session = ss.sessions.find((x) => x.id === sessionId);
   if (!session) return false;
-  // 达到窗口 90% 才提示（不自动压缩，仅弹窗询问；未到 90% 不打扰）
-  const pct = estimateHistoryTokens(messages) / getContextWindowTokens() * 100;
-  if (pct < COMPRESS_ALLOW_PCT) return false;
-  if (Date.now() - ui.lastCompressDeclineAt < REMIND_COOLDOWN_MS) return false;
+  if (session.locked) return false;
 
-  const { window } = computeCompressWindow(session, messages);
-  ui.setCompressPrompt({
-    sessionId,
-    count: messages.length,
-    estimatedTokens: estimateCompressTokens(session, messages),
-    windowCount: window.length,
-    keptCount: KEEP_RECENT,
-  });
-  ui.setCompressPromptCallbacks({
-    onConfirm: () => {
-      ui.setCompressPrompt(null);
-      void runCompression(sessionId);
-    },
-    onCancel: () => {
-      ui.setCompressPrompt(null);
-      ui.markCompressDeclined();
-    },
-  });
-  return true;
+  const pct = (estimateHistoryTokens(messages) / getContextWindowTokens()) * 100;
+
+  // 低于提示阈值：顺手清掉过期的提示条
+  if (pct < COMPRESS_HINT_PCT) {
+    if (ui.longStoryHint?.sessionId === sessionId) ui.setLongStoryHint(null);
+    return false;
+  }
+
+  if (ui.autoCompress === "off") return false;
+
+  // 用户刚点过"以后再说"：冷却期内不再提示（沿用原有冷却时间）
+  const cooling = Date.now() - ui.lastCompressDeclineAt < REMIND_COOLDOWN_MS;
+
+  if (pct >= COMPRESS_AUTO_PCT) {
+    if (ui.autoCompress === "auto") {
+      // 自动整理：本轮回复结束之后由 useChat 消费这笔标记并执行，期间只提示一次 toast（不拦截）
+      _pendingAutoCompress.add(sessionId);
+      if (ui.longStoryHint?.sessionId === sessionId) ui.setLongStoryHint(null);
+      return false;
+    }
+    // ask：只显示提示条（"整理成新卷"由用户点）。
+    // 注：规范里"经典界面 ask 保留原有弹窗"依赖第 2 批的 uiMode；本批还没有 uiMode，
+    // 为避免弹窗盖住正在进行的回复，这里统一走提示条，第 2 批按 uiMode === "classic" 恢复弹窗。
+    if (!cooling) ui.setLongStoryHint({ sessionId });
+    return false;
+  }
+
+  // 85% ~ 95%：只显示提示条
+  if (!cooling) ui.setLongStoryHint({ sessionId });
+  return false;
 }
 
 /** 执行压缩（手动按钮 / 自动确认后）。targetSessionId 优先于当前活跃会话，避免弹窗期间切会话压缩错对象。 */
@@ -456,6 +481,8 @@ export async function runCompression(targetSessionId?: string): Promise<Compress
     if (result.ok) {
       const contId = result.continuationSessionId ?? session.id;
       markCompressDone(contId);
+      // 整理完成后收起"故事很长了"提示条
+      useUIStore.getState().setLongStoryHint(null);
       const cont = useSessionStore.getState().sessions.find((s) => s.id === contId);
       ui.notify(
         `整理完成：已新建续集会话（第 ${cont?.chainIndex ?? 1} 卷），记住 ${result.charactersSaved} 位角色；原会话已锁定只读，可创建分支继续`

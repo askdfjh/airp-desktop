@@ -7,7 +7,7 @@ import { useProviderStore } from "@/stores/providerStore";
 import { useSessionStore } from "@/stores/sessionStore";
 import { useGenerationStore } from "@/stores/generationStore";
 import { setAppSetting } from "@/lib/db";
-import { runCompression, stopCompress, getContextWindowTokens, COMPRESS_ALLOW_PCT } from "@/lib/contextCompress";
+import { runCompression, stopCompress, getContextWindowTokens, KEEP_RECENT } from "@/lib/contextCompress";
 import { SessionPopup } from "./SessionPopup";
 import { SearchPanel } from "./SearchPanel";
 import { WorldInfoPanel } from "./WorldInfoPanel";
@@ -18,7 +18,7 @@ type OpenMenu = "provider" | "model" | "style" | null;
 
 type FunctionBarMode = "adventure" | "blank";
 
-export function FunctionBar({ mode = "adventure", historyTokens = 0 }: { mode?: FunctionBarMode; historyTokens?: number }) {
+export function FunctionBar({ mode = "adventure", historyTokens = 0, messageCount = 0 }: { mode?: FunctionBarMode; historyTokens?: number; messageCount?: number }) {
   const { settingsOpen, setSettingsOpen, webSearchOn, setWebSearchOn, effectiveTheme, toast, toastAction, notify } = useUIStore();
   const { providers, activeProviderId, activeModel, setActiveProvider, setActiveModel, enabledProviders } = useProviderStore();
   const { presets, activePresetId, setActivePreset } = useGenerationStore();
@@ -91,8 +91,10 @@ export function FunctionBar({ mode = "adventure", historyTokens = 0 }: { mode?: 
   const isBlank = mode === "blank" || (activeSession?.kind ?? "adventure") === "blank";
   // 文本格式开启：冒险会话，或空白会话开启了格式开关（formatEnabled）
   const hasFormat = !isBlank || !!activeSession?.formatEnabled;
-  // 上下文占用百分比（按当前模型的上下文窗口计算；达到 90% 才允许保存记忆）
+  // 上下文占用百分比（按当前模型的上下文窗口计算）
   const pct = Math.min(100, Math.round((historyTokens || 0) / getContextWindowTokens() * 100));
+  // 手动保存记忆门槛：历史消息超过 KEEP_RECENT 条即可整理（不再卡 90% 阈值）
+  const canCompressManually = (messageCount || 0) > KEEP_RECENT;
 
   // 点击外部 / Esc 关闭下拉
   useEffect(() => {
@@ -219,16 +221,16 @@ export function FunctionBar({ mode = "adventure", historyTokens = 0 }: { mode?: 
   return (
     <>
       <div className="seed-func-bar" ref={barRef}>
-        {/* 上下文占用百分比（保存记忆入口）：放最前，达到 90% 才可点击保存记忆（冒险/空白会话均可用） */}
+        {/* 上下文占用百分比（保存记忆入口）：放最前，历史消息超过 KEEP_RECENT 条即可手动整理 */}
         <button
           className={"seed-func-btn seed-func-pct" + (compressing ? " seed-compress-btn" : "")}
           disabled={false}
-          data-tooltip={compressing ? "停止保存记忆（不保存任何变更）" : `上下文占用 ${pct}% · 保存记忆（达到 ${COMPRESS_ALLOW_PCT}% 后可压缩并保存剧情记忆）`}
+          data-tooltip={compressing ? "停止保存记忆（不保存任何变更）" : `上下文占用 ${pct}% · 保存记忆（历史消息超过 ${KEEP_RECENT} 条后可整理）`}
           onClick={compressing
             ? stopCompress
             : () => {
-                if (pct < COMPRESS_ALLOW_PCT) {
-                  notify(`上下文占用 ${pct}%，达到 ${COMPRESS_ALLOW_PCT}% 后即可保存记忆`);
+                if (!canCompressManually) {
+                  notify(`历史消息还没超过 ${KEEP_RECENT} 条，暂时不需要整理`);
                   return;
                 }
                 void runCompression();
