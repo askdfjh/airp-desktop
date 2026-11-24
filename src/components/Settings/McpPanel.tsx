@@ -10,8 +10,8 @@ interface McpPanelProps {
   onClose?: () => void;
 }
 
-export function McpPanel({ onClose }: McpPanelProps) {
-  const { servers, activeServerIds, addServer, updateServer, removeServer, setServerStatus, setActiveServers } = useMcpStore();
+export function McpPanel(_props: McpPanelProps) {
+  const { servers, activeServerIds, toolErrors, addServer, removeServer, setServerStatus, setActiveServers, resolveTool } = useMcpStore();
   const { setMcpActive } = useUIStore();
   const [showForm, setShowForm] = useState(false);
   const [expandedServer, setExpandedServer] = useState<string | null>(null);
@@ -79,15 +79,10 @@ export function McpPanel({ onClose }: McpPanelProps) {
   };
 
   const handleFetchTools = async (id: string) => {
-    const server = servers.find((s) => s.id === id);
-    if (!server) return;
-    try {
-      const tools = await listTools(server.url);
-      setServerTools((prev) => ({ ...prev, [id]: tools }));
-      setExpandedServer(id);
-    } catch {
-      setServerTools((prev) => ({ ...prev, [id]: [] }));
-    }
+    // 走 store.fetchTools：统一 Rust http_fetch，失败时记录原因并把服务器标记为 error
+    const tools = await useMcpStore.getState().fetchTools(id);
+    setServerTools((prev) => ({ ...prev, [id]: tools }));
+    setExpandedServer(id);
   };
 
   const toggleActive = async (id: string) => {
@@ -102,17 +97,9 @@ export function McpPanel({ onClose }: McpPanelProps) {
     } else {
       nextIds = [...activeServerIds, id];
       setActiveServers(nextIds);
-      // Primary check: listTools - if it returns tools, server is fully working
-      let ok = false;
-      try {
-        const tools = await listTools(server.url);
-        ok = true;
-        setServerTools((prev) => ({ ...prev, [id]: tools }));
-      } catch {
-        // Fallback: healthCheck (server reachable but may use different endpoints)
-        ok = await healthCheck(server.url).catch(() => false);
-      }
-      setServerStatus(id, ok ? "connected" : "error");
+      // 拉取工具：成功即 connected，失败由 store 标记 error 并记录原因
+      const tools = await useMcpStore.getState().fetchTools(id);
+      setServerTools((prev) => ({ ...prev, [id]: tools }));
     }
     setMcpActive(nextIds.length > 0);
     const { setAppSetting } = await import("@/lib/db");
@@ -135,7 +122,7 @@ export function McpPanel({ onClose }: McpPanelProps) {
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
           <Server size={16} style={{ color: "var(--seed-accent)" }} />
-          <span style={{ fontSize: "var(--fs-15)", fontWeight: 600, color: "var(--seed-fg)" }}>MCP 服务</span>
+          <span style={{ fontSize: "var(--fs-15)", fontWeight: 600, color: "var(--seed-fg)" }}>HTTP 工具服务器</span>
           <span className="seed-tag-pill" style={{ fontSize: "var(--fs-10)", padding: "1px 7px" }}>{servers.length}</span>
         </div>
         {servers.length > 0 && (
@@ -146,7 +133,7 @@ export function McpPanel({ onClose }: McpPanelProps) {
       </div>
 
       <div style={{ fontSize: "var(--fs-11)", color: "var(--seed-muted)", lineHeight: 1.5, maxWidth: 560 }}>
-        添加 MCP 服务器后，AI 可在对话中调用外部工具与数据服务。
+        添加 HTTP 工具服务器后，AI 可在对话中调用外部工具与数据服务（自定义 REST 接口，非标准 MCP 协议）。
       </div>
 
       <ComplianceNotice>
@@ -201,10 +188,10 @@ export function McpPanel({ onClose }: McpPanelProps) {
             <div className="seed-empty-icon">
               <Server size={28} style={{ color: "var(--seed-accent)" }} />
             </div>
-            <div className="seed-empty-title">还没有 MCP 服务器</div>
+            <div className="seed-empty-title">还没有工具服务器</div>
             <div className="seed-empty-sub">连接外部工具服务，扩展 AI 的能力边界</div>
             <button className="seed-btn-primary" onClick={() => setShowForm(true)}>
-              <Plus size={13} /> 添加 MCP 服务器
+              <Plus size={13} /> 添加工具服务器
             </button>
           </div>
         )}
@@ -283,6 +270,12 @@ export function McpPanel({ onClose }: McpPanelProps) {
                 </div>
               )}
 
+              {server.status === "error" && toolErrors[server.id] && (
+                <div style={{ fontSize: "var(--fs-10)", color: "var(--danger)", marginBottom: 6, lineHeight: 1.4, wordBreak: "break-all" }}>
+                  拉取工具失败：{toolErrors[server.id]}
+                </div>
+              )}
+
               {isExpanded && (
                 <div style={{ padding: "8px", background: "var(--seed-hover-bg)", borderRadius: 6, marginTop: 4 }}>
                   <div style={{ fontSize: "var(--fs-11)", fontWeight: 600, color: "var(--seed-muted)", marginBottom: 6 }}>
@@ -297,7 +290,7 @@ export function McpPanel({ onClose }: McpPanelProps) {
                       {tools.map((tool) => (
                         <div key={tool.name} style={{ padding: "6px 8px", background: "var(--seed-surface)", borderRadius: 5, border: "1px solid var(--seed-border)" }}>
                           <div style={{ fontSize: "var(--fs-11)", fontWeight: 600, color: "var(--seed-fg)", fontFamily: "ui-monospace, monospace", marginBottom: 2 }}>
-                            {tool.name}
+                            {resolveTool(tool.name)?.toolName ?? tool.name}
                           </div>
                           {tool.description && (
                             <div style={{ fontSize: "var(--fs-10)", color: "var(--seed-muted)", lineHeight: 1.3 }}>

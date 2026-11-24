@@ -40,17 +40,6 @@ export function WorldPanel() {
   useEffect(() => { if (!loaded) loadFromDb(); }, []);
   useEffect(() => { loadTrashFromDb(); }, []);
 
-  const formatTime = (ts: number): string => {
-    const d = new Date(ts);
-    const now = new Date();
-    const diff = now.getTime() - ts;
-    if (diff < 60000) return "刚刚";
-    if (diff < 3600000) return Math.floor(diff / 60000) + " 分钟前";
-    if (diff < 86400000) return Math.floor(diff / 3600000) + " 小时前";
-    if (diff < 604800000) return Math.floor(diff / 86400000) + " 天前";
-    return d.getMonth() + 1 + "月" + d.getDate() + "日";
-  };
-
   const handleUpdateBook = async () => {
     if (!editingBook) return;
     await updateBook(editingBook.id, {

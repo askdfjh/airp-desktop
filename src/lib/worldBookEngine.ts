@@ -26,16 +26,20 @@ export function findMatchingEntries(entries: WorldBookEntry[], contextText: stri
   const haystack = normalize(contextText);
   if (!haystack) return [];
   const matched: WorldBookEntry[] = [];
+  const hit = (k: string) => {
+    const kw = normalize(k);
+    return !!kw && kw.length >= 2 && haystack.includes(kw);
+  };
   for (const e of entries) {
     if (e.disable || e.constant) continue;
-    const keys = [...(e.key || []), ...(e.keysecondary || [])];
-    for (const k of keys) {
-      const kw = normalize(k);
-      if (kw && kw.length >= 2 && haystack.includes(kw)) {
-        matched.push(e);
-        break;
-      }
+    const primary = (e.key || []).some(hit);
+    if (!primary) continue;
+    // SillyTavern 语义：selective 条目要求主关键词 + 次关键词都命中；无次关键词时按普通条目处理
+    if (e.selective) {
+      const hasSecondary = (e.keysecondary || []).some((k) => normalize(k).length >= 2);
+      if (hasSecondary && !(e.keysecondary || []).some(hit)) continue;
     }
+    matched.push(e);
   }
   return matched;
 }
@@ -71,30 +75,26 @@ export function buildWorldContext(
   );
 
   const header = `【世界规则·${book.name}】（世界基础规则：仅定义舞台与底层设定；若与题材规则冲突，以题材规则为准）`;
-  const sections: string[] = [];
+  const sections: { line: string; matchedId?: string }[] = [];
   let consumed = header.length;
   const matchedEntryIds: string[] = [];
 
-  const pushEntry = (e: WorldBookEntry, label: string) => {
-    const line = `【${e.category}·${e.title}】${e.content}`;
-    sections.push(line);
-  };
-
   for (const e of constants.slice(0, opts.maxConstantEntries)) {
-    pushEntry(e, "constant");
+    sections.push({ line: `【${e.category}·${e.title}】${e.content}` });
   }
 
   for (const e of matched.slice(0, opts.maxMatchedEntries)) {
-    pushEntry(e, "matched");
-    matchedEntryIds.push(e.id);
+    sections.push({ line: `【${e.category}·${e.title}】${e.content}`, matchedId: e.id });
   }
 
   let text = header;
-  let included: string[] = [];
-  for (const line of sections) {
-    if (consumed + line.length + 1 > opts.maxChars) break;
-    included.push(line);
-    consumed += line.length + 1;
+  const included: string[] = [];
+  for (const s of sections) {
+    if (consumed + s.line.length + 1 > opts.maxChars) break;
+    included.push(s.line);
+    // 只记录真正注入的条目，保证界面显示与实际上下文一致
+    if (s.matchedId) matchedEntryIds.push(s.matchedId);
+    consumed += s.line.length + 1;
   }
   if (included.length === 0) return empty;
   text = header + "\n" + included.join("\n");

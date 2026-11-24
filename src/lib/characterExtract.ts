@@ -16,9 +16,13 @@ export const EXTRACT_WINDOW_CHARS = 15000;
 /** 出场频率兜底阈值：场景信息中至少出现 N 次才算主要角色 */
 export const MIN_MENTIONS = 3;
 
-/** 粗估 token 数：中英混合约 1.6 字符/token */
+/** 粗估 token 数：CJK 约 1 token/字，其余约 4 字符/token（避免中文被明显低估）。 */
 export function estimateTokens(text: string): number {
-  return Math.max(1, Math.ceil((text || "").length / 1.6));
+  const s = text || "";
+  if (!s) return 1;
+  const cjk = (s.match(/[\u3000-\u303f\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af]/g) || []).length;
+  const rest = Math.max(0, s.length - cjk);
+  return Math.max(1, Math.ceil(cjk + rest / 4));
 }
 
 export interface ExtractedCharacterInfo {
@@ -61,6 +65,43 @@ function buildWindowText(messages: Message[]): string {
     if (total > EXTRACT_WINDOW_CHARS) break;
   }
   return out.join("\n");
+}
+
+/** 把整个窗口按约 EXTRACT_WINDOW_CHARS 字符分块（分块提取后合并，避免只看最后一小段）。 */
+function buildWindowTextChunks(messages: Message[]): string[] {
+  const chunks: string[] = [];
+  let lines: string[] = [];
+  let total = 0;
+  for (const m of messages) {
+    if (m.role === "system") continue;
+    const label = m.role === "user" ? "玩家" : "AI";
+    const text = (m.content || "").slice(0, 600);
+    const line = `${label}：${text}`;
+    if (total + line.length > EXTRACT_WINDOW_CHARS && lines.length > 0) {
+      chunks.push(lines.join("\n"));
+      lines = [];
+      total = 0;
+    }
+    lines.push(line);
+    total += line.length + 1;
+  }
+  if (lines.length > 0) chunks.push(lines.join("\n"));
+  return chunks;
+}
+
+/** 合并同一角色在多块中的提取结果：空字段互补，aliases 取并集，近况以靠后（更新）的块为准。 */
+function mergeCharacterInfo(a: ExtractedCharacterInfo, b: ExtractedCharacterInfo): ExtractedCharacterInfo {
+  const pick = (x: string, y: string) => (x && x.trim() ? x : y || "");
+  return {
+    name: a.name || b.name,
+    aliases: [...new Set([...a.aliases, ...b.aliases])],
+    appearance: pick(a.appearance, b.appearance),
+    personality: pick(a.personality, b.personality),
+    speechStyle: pick(a.speechStyle, b.speechStyle),
+    background: pick(a.background, b.background),
+    relationships: pick(a.relationships, b.relationships),
+    currentStatus: b.currentStatus && b.currentStatus.trim() ? b.currentStatus : a.currentStatus,
+  };
 }
 
 /** 宽松 JSON 数组解析：容忍 markdown 代码块与前后说明文字 */
@@ -175,13 +216,14 @@ export function buildCharacterCardContent(info: ExtractedCharacterInfo): string 
   return `【角色卡·${info.name}】${body}`;
 }
 
-/**
- * 用 LLM 从对话中提取主要 NPC 角色。JSON 解析失败时回退到场景字段频率统计。
- */
-export async function extractCharacters(params: ExtractParams): Promise<ExtractedCharacterInfo[]> {
-  const { messages, playerCharacterName, worldBookName, provider, signal } = params;
-  const windowText = buildWindowText(messages);
-
+/** 对单块窗口文本调用 LLM 提取角色；失败/解析失败返回 null。 */
+async function extractFromText(
+  windowText: string,
+  playerCharacterName: string | undefined,
+  worldBookName: string | undefined,
+  provider: ExtractParams["provider"],
+  signal?: AbortSignal,
+): Promise<ExtractedCharacterInfo[] | null> {
   const systemPrompt =
     "你是一位资深小说编辑。请从用户提供的对话记录中，识别出出场的重要角色（NPC），用于建立角色卡，" +
     "保证长对话压缩后角色设定不跑偏。只输出 JSON 数组，不要任何解释文字或 markdown 代码块。";
@@ -199,32 +241,57 @@ export async function extractCharacters(params: ExtractParams): Promise<Extracte
     "对话记录如下（==== 之间）：\n====\n" + windowText + "\n====";
 
   let raw = "";
+  for await (const chunk of chatStream(
+    [
+      { role: "system", content: systemPrompt },
+      { role: "user", content: userPrompt },
+    ],
+    provider.model,
+    provider.baseUrl,
+    provider.apiKey,
+    false,
+    undefined,
+    signal,
+  )) {
+    raw += chunk.content;
+  }
+  return parseJsonArray(raw);
+}
+
+/**
+ * 用 LLM 从对话中提取主要 NPC 角色。窗口较大时分块提取再合并（map-reduce），
+ * 避免只看到开头/末尾一小段。JSON 解析失败时回退到场景字段频率统计。
+ */
+export async function extractCharacters(params: ExtractParams): Promise<ExtractedCharacterInfo[]> {
+  const { messages, playerCharacterName, worldBookName, provider, signal } = params;
+  const chunks = buildWindowTextChunks(messages);
+  const merged = new Map<string, ExtractedCharacterInfo>();
+  let succeeded = false;
   try {
-    for await (const chunk of chatStream(
-      [
-        { role: "system", content: systemPrompt },
-        { role: "user", content: userPrompt },
-      ],
-      provider.model,
-      provider.baseUrl,
-      provider.apiKey,
-      false,
-      undefined,
-      signal,
-    )) {
-      raw += chunk.content;
+    for (const text of chunks) {
+      if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
+      const parsed = await extractFromText(text, playerCharacterName, worldBookName, provider, signal);
+      if (!parsed || parsed.length === 0) continue;
+      succeeded = true;
+      for (const c of parsed) {
+        const key = normalizeName(c.name);
+        if (!key) continue;
+        const prev = merged.get(key);
+        merged.set(key, prev ? mergeCharacterInfo(prev, c) : c);
+      }
     }
   } catch (e) {
+    // 用户停止 / 超时：继续向上抛，避免中止后仍用残缺窗口做兜底提取并写入数据
+    if (signal?.aborted) throw e;
     console.warn("[characterExtract] LLM call failed, falling back to scene fields:", e);
-    return fallbackExtractBySceneFields(messages, playerCharacterName);
+    if (!succeeded) return fallbackExtractBySceneFields(messages, playerCharacterName);
   }
 
-  const parsed = parseJsonArray(raw);
-  if (!parsed || parsed.length === 0) {
+  if (!succeeded) {
     console.warn("[characterExtract] JSON parse failed, falling back to scene fields");
     return fallbackExtractBySceneFields(messages, playerCharacterName);
   }
-  const cleaned = cleanCharacters(parsed, playerCharacterName);
+  const cleaned = cleanCharacters([...merged.values()], playerCharacterName);
   return cleaned.length > 0 ? cleaned : fallbackExtractBySceneFields(messages, playerCharacterName);
 }
 
@@ -307,15 +374,26 @@ export async function saveExtractedCharacters(
 ): Promise<number> {
   let saved = 0;
   const bound = await loadSessionCharacterCards(sessionId);
+  // triggerWords 是 JSON 数组：必须解析后精确比对，不能用 includes 做子串匹配（"林" 会误中 "林雨"）
+  const parseTriggers = (raw?: string | null): string[] => {
+    try {
+      const v = JSON.parse(raw || "[]");
+      return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+    } catch {
+      return [];
+    }
+  };
   for (const info of cards) {
     if (!normalizeName(info.name)) continue;
-    const triggerWords = [info.name, ...info.aliases].filter(Boolean);
+    const triggerWords = [info.name, ...info.aliases].map((t) => t.trim()).filter(Boolean);
+    const aliasSet = new Set(triggerWords);
     const description = (info.relationships || info.name).slice(0, 80);
     const now = Date.now();
-    // 只在本会话已绑定的提取卡中按名字/触发词匹配（不查全局，避免改到其他卷的卡）
-    const existing = bound.find(
-      (b) => b.name === info.name || (b.triggerWords || "").includes(info.name)
-    );
+    // 只在本会话已绑定的提取卡中按名字/别称精确匹配（不查全局，避免改到其他卷的卡）
+    const existing = bound.find((b) => {
+      if (b.name === info.name) return true;
+      return parseTriggers(b.triggerWords).some((w) => aliasSet.has(w.trim()));
+    });
     if (existing) {
       let existingTags: string[] = [];
       try {
@@ -331,7 +409,7 @@ export async function saveExtractedCharacters(
         tags: [...existingTags.filter((t) => t !== "提取"), "提取"],
         worldBookId,
         isExtracted: true,
-        triggerWords,
+        triggerWords: [...new Set([...parseTriggers(existing.triggerWords), ...triggerWords])],
         updatedAt: now,
       });
     } else {

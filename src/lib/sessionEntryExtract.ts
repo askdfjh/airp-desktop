@@ -53,7 +53,7 @@ function parseJsonArray(text: string): Record<string, unknown>[] | null {
 export function mergeSessionEntries(
   existing: SessionEntry[] | undefined,
   fresh: SessionEntry[],
-  now = Date.now(),
+  _now: number = Date.now(),
 ): SessionEntry[] {
   const map = new Map<string, SessionEntry>();
   const put = (e: SessionEntry) => {
@@ -104,7 +104,7 @@ export async function extractSessionEntries(params: ExtractSessionEntriesParams)
   const systemPrompt =
     "你是一位世界观架构师。请从对话记录中提取【新增的世界设定】——对话中首次出现的、值得记住的新地点、物品、灵物、遗迹、势力、规则等，用于在本次故事会话中保持设定一致。只输出 JSON 数组，不要任何解释文字或 markdown 代码块。";
 
-  let userPrompt =
+  const userPrompt =
     "请从下面的对话记录中提取新增的世界设定：\n" +
     "要求：\n" +
     "1. 只提取对话中首次出现且对后续剧情可能重要的实体（新地点/物品/灵物/遗迹/势力/组织/特殊规则等）；\n" +

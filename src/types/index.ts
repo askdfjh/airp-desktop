@@ -7,8 +7,17 @@ export interface ProviderConfig {
   apiKey: string;
   baseUrl: string;
   models: string[];
+  /** 支持视觉/图片输入的模型列表（模型级精确控制）。undefined = 旧数据，需走兼容逻辑 */
+  visionModels?: string[];
+  /** @deprecated 旧版服务商级开关，仅用于旧数据兼容，新数据一律用 visionModels */
   supportsImages?: boolean;
   thinkingModels?: string[];
+  /** thinking 参数的发送策略：auto=仅思考模型发送（默认），send=总是发送，omit=从不发送 */
+  thinkingParam?: "auto" | "send" | "omit";
+  /** 已确认不支持 tools/function calling 的模型（降级成功后记录，后续不再发送 tools） */
+  toolsUnsupportedModels?: string[];
+  /** 模型上下文窗口（token），用于控制压缩阈值；未配置按 128000 计 */
+  contextWindow?: number;
 }
 
 export interface AttachedFile {
@@ -81,7 +90,7 @@ export interface Session {
 export interface Message {
   id: string;
   sessionId: string;
-  role: "user" | "assistant" | "system";
+  role: "user" | "assistant" | "system" | "tool";
   content: string;
   thinking?: string;
   images?: string[];
@@ -91,6 +100,10 @@ export interface Message {
   // 工具调用相关（运行时内存字段，不持久化到 DB）
   toolCalls?: ToolCall[];
   toolStatus?: "running" | "done" | "aborted";
+  /** 工具结果消息对应的调用 id（role === "tool" 时使用） */
+  toolCallId?: string;
+  /** 工具名（role === "tool" 时展示用） */
+  toolName?: string;
   // 已调用的工具名（持久化到 DB，用于完成后/刷新后的轻量提示）
   tools?: string[];
   // 格式分析结果（独立 API 请求生成，JSON 文本：章节名/场景信息/对话推荐；持久化到 DB）
@@ -104,6 +117,8 @@ export interface ChatStreamChunk {
   thinking?: string;
   done: boolean;
   toolCalls?: ToolCall[];
+  /** 服务端返回的真实用量（部分服务商在最后一条 chunk 给出） */
+  usage?: { input: number; output: number };
 }
 
 export interface PromptTemplate {

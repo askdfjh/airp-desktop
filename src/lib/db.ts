@@ -1,6 +1,8 @@
 import Database from "@tauri-apps/plugin-sql";
-import type { Session, Message, PromptTemplate, CharacterCard, Character, CharacterArc, SessionCharacter, McpServer, WorldRule, WorldBook, WorldBookEntry } from "@/types";
+import type { Session, Message, PromptTemplate, CharacterCard, Character, CharacterArc, SessionCharacter, McpServer, WorldRule, WorldBook, WorldBookEntry, SessionEntry } from "@/types";
 import { PRESET_WORLD_BOOKS } from "./preset_worldbooks";
+import { logError } from "./appLog";
+import { useUIStore } from "@/stores/uiStore";
 
 let db: Database | null = null;
 
@@ -14,6 +16,9 @@ export async function initDb(): Promise<void> {
   db = await Database.load("sqlite:airp.db");
   console.log("[db] loaded", db.path);
   await db.execute(`PRAGMA foreign_keys = ON;`);
+  // 并发与写性能：WAL + 等待锁 5s
+  await db.select(`PRAGMA journal_mode = WAL;`).catch((e) => logError("[db] enable WAL failed", e));
+  await db.execute(`PRAGMA busy_timeout = 5000;`).catch((e) => logError("[db] set busy_timeout failed", e));
   await db.execute(`
     CREATE TABLE IF NOT EXISTS sessions (
       id TEXT PRIMARY KEY,
@@ -43,40 +48,6 @@ export async function initDb(): Promise<void> {
   await db.execute(
     `CREATE INDEX IF NOT EXISTS idx_messages_session ON messages(sessionId, createdAt);`
   );
-  // 迁移：旧表可能缺少新列
-  await db.execute(`ALTER TABLE sessions ADD COLUMN thinkingEnabled INTEGER NOT NULL DEFAULT 0;`).catch(() => {});
-  await db.execute(`ALTER TABLE messages ADD COLUMN thinking TEXT;`).catch(() => {});
-  await db.execute(`ALTER TABLE messages ADD COLUMN opening INTEGER NOT NULL DEFAULT 0;`).catch(() => {});
-  await db.execute(`ALTER TABLE messages ADD COLUMN tools TEXT;`).catch(() => {});
-  await db.execute(`ALTER TABLE messages ADD COLUMN sceneAnalysis TEXT;`).catch(() => {});
-  await db.execute(`ALTER TABLE messages ADD COLUMN tokenUsage TEXT;`).catch(() => {});
-  // 故事链（压缩续集）：链标识/卷号/上一卷/锁定/剧情档案/关键词索引
-  await db.execute(`ALTER TABLE sessions ADD COLUMN chainId TEXT;`).catch(() => {});
-  await db.execute(`ALTER TABLE sessions ADD COLUMN chainIndex INTEGER;`).catch(() => {});
-  await db.execute(`ALTER TABLE sessions ADD COLUMN parentId TEXT;`).catch(() => {});
-  await db.execute(`ALTER TABLE sessions ADD COLUMN locked INTEGER NOT NULL DEFAULT 0;`).catch(() => {});
-  await db.execute(`ALTER TABLE sessions ADD COLUMN archive TEXT;`).catch(() => {});
-  await db.execute(`ALTER TABLE sessions ADD COLUMN contextIndex TEXT;`).catch(() => {});
-  await db.execute(`ALTER TABLE sessions ADD COLUMN formatEnabled INTEGER NOT NULL DEFAULT 0;`).catch(() => {});
-  // 会话临时世界条目（压缩提取，仅会话及续集生效，JSON 数组）
-  await db.execute(`ALTER TABLE sessions ADD COLUMN sessionEntries TEXT DEFAULT '[]';`).catch(() => {});
-  // 回收站：软删除标记 + 删除时间
-  await db.execute(`ALTER TABLE sessions ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0;`).catch(() => {});
-  await db.execute(`ALTER TABLE sessions ADD COLUMN deletedAt INTEGER;`).catch(() => {});
-  // 会话类型：adventure（冒险）/ blank（空白会话）
-  const kindCol = await db.select<{ c: number }[]>(
-    "SELECT COUNT(*) AS c FROM pragma_table_info('sessions') WHERE name = 'kind';"
-  );
-  if (!(kindCol[0]?.c > 0)) {
-    await db.execute(`ALTER TABLE sessions ADD COLUMN kind TEXT NOT NULL DEFAULT 'adventure';`);
-    // 旧数据修正：标题为"空白会话"的归为 blank
-    await db.execute(`UPDATE sessions SET kind = 'blank' WHERE title = '空白会话';`);
-  }
-  // 长对话压缩：故事脉络摘要（增量追加）+ 压缩状态
-  await db.execute(`ALTER TABLE sessions ADD COLUMN contextSummary TEXT DEFAULT '';`).catch(() => {});
-  await db.execute(`ALTER TABLE sessions ADD COLUMN summaryUpdatedAt INTEGER;`).catch(() => {});
-  await db.execute(`ALTER TABLE sessions ADD COLUMN summaryCount INTEGER DEFAULT 0;`).catch(() => {});
-  await db.execute(`ALTER TABLE sessions ADD COLUMN lastSummarizedMessageId TEXT;`).catch(() => {});
   await db.execute(`
     CREATE TABLE IF NOT EXISTS favorites (
       id TEXT PRIMARY KEY,
@@ -87,7 +58,10 @@ export async function initDb(): Promise<void> {
   `);
   const favoriteFk = await db.select<{ on_delete?: string }[]>(
     "PRAGMA foreign_key_list('favorites');"
-  ).catch(() => []);
+  ).catch((e) => {
+    logError("[db] inspect favorites FK failed", String(e));
+    return [] as { on_delete?: string }[];
+  });
   if (favoriteFk.some((fk) => fk.on_delete === "SET NULL")) {
     await db.execute(`
       CREATE TABLE IF NOT EXISTS favorites_new (
@@ -212,8 +186,6 @@ export async function initDb(): Promise<void> {
       updatedAt INTEGER NOT NULL
     );
   `);
-  await db.execute(`ALTER TABLE world_books ADD COLUMN worldBaseId TEXT NOT NULL DEFAULT '';`).catch(() => {});
-  await db.execute(`ALTER TABLE world_books ADD COLUMN customOpenings TEXT NOT NULL DEFAULT '[]';`).catch(() => {});
   await db.execute(`
     CREATE TABLE IF NOT EXISTS world_book_entries (
       id TEXT PRIMARY KEY,
@@ -244,18 +216,8 @@ export async function initDb(): Promise<void> {
       expiredAt INTEGER NOT NULL
     );
   `);
-  await db.execute(`ALTER TABLE character_cards ADD COLUMN personality TEXT DEFAULT '';`).catch(() => {});
-  await db.execute(`ALTER TABLE character_cards ADD COLUMN scenario TEXT DEFAULT '';`).catch(() => {});
-  await db.execute(`ALTER TABLE character_cards ADD COLUMN firstMes TEXT DEFAULT '';`).catch(() => {});
-  await db.execute(`ALTER TABLE character_cards ADD COLUMN mesExample TEXT DEFAULT '';`).catch(() => {});
-  await db.execute(`ALTER TABLE character_cards ADD COLUMN worldBookId TEXT DEFAULT NULL;`).catch(() => {});
-  await db.execute(`ALTER TABLE character_cards ADD COLUMN characterBookEntries TEXT DEFAULT '[]';`).catch(() => {});
-  // 长对话压缩：提取来源标记 + 出场触发词
-  await db.execute(`ALTER TABLE character_cards ADD COLUMN isExtracted INTEGER NOT NULL DEFAULT 0;`).catch(() => {});
-  await db.execute(`ALTER TABLE character_cards ADD COLUMN triggerWords TEXT DEFAULT '[]';`).catch(() => {});
-  // 角色卡回收站：软删除标记（保留行与绑定，恢复时 id 不变）
-  await db.execute(`ALTER TABLE character_cards ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0;`).catch(() => {});
-  await db.execute(`ALTER TABLE character_cards ADD COLUMN deletedAt INTEGER;`).catch(() => {});
+  // 迁移（版本化）
+  await runMigrations(db);
   await db.execute(`
     CREATE TABLE IF NOT EXISTS session_character_cards (
       id TEXT PRIMARY KEY,
@@ -266,6 +228,122 @@ export async function initDb(): Promise<void> {
       FOREIGN KEY (characterCardId) REFERENCES character_cards(id) ON DELETE CASCADE
     );
   `);
+  // 启动时清理历史遗留的孤儿关联数据（部分表没有指向 sessions 的外键）
+  for (const t of ["session_characters", "session_character_cards", "character_arcs", "messages", "favorites"]) {
+    await db.execute(`DELETE FROM ${t} WHERE sessionId NOT IN (SELECT id FROM sessions);`).catch((e) => {
+      logError("[db] orphan cleanup failed: " + t, String(e));
+    });
+  }
+}
+
+/* ---------- 数据库迁移（PRAGMA user_version 版本化） ---------- */
+
+interface Migration {
+  version: number;
+  description: string;
+  up: (d: Database) => Promise<void>;
+}
+
+/** 加列：老库已有该列时报 duplicate column 属正常情况，其余错误记日志 */
+async function tryAlter(d: Database, sql: string): Promise<void> {
+  try {
+    await d.execute(sql);
+  } catch (e) {
+    if (!/duplicate column name/i.test(String(e))) logError("[db] migration alter failed", `${sql} | ${String(e)}`);
+  }
+}
+
+const MIGRATIONS: Migration[] = [
+  {
+    version: 1,
+    description: "历史增量列（sessions/messages/world_books/character_cards）",
+    up: async (d) => {
+      // sessions
+      await tryAlter(d, `ALTER TABLE sessions ADD COLUMN thinkingEnabled INTEGER NOT NULL DEFAULT 0;`);
+      await tryAlter(d, `ALTER TABLE sessions ADD COLUMN chainId TEXT;`);
+      await tryAlter(d, `ALTER TABLE sessions ADD COLUMN chainIndex INTEGER;`);
+      await tryAlter(d, `ALTER TABLE sessions ADD COLUMN parentId TEXT;`);
+      await tryAlter(d, `ALTER TABLE sessions ADD COLUMN locked INTEGER NOT NULL DEFAULT 0;`);
+      await tryAlter(d, `ALTER TABLE sessions ADD COLUMN archive TEXT;`);
+      await tryAlter(d, `ALTER TABLE sessions ADD COLUMN contextIndex TEXT;`);
+      await tryAlter(d, `ALTER TABLE sessions ADD COLUMN formatEnabled INTEGER NOT NULL DEFAULT 0;`);
+      await tryAlter(d, `ALTER TABLE sessions ADD COLUMN sessionEntries TEXT DEFAULT '[]';`);
+      await tryAlter(d, `ALTER TABLE sessions ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0;`);
+      await tryAlter(d, `ALTER TABLE sessions ADD COLUMN deletedAt INTEGER;`);
+      await tryAlter(d, `ALTER TABLE sessions ADD COLUMN contextSummary TEXT DEFAULT '';`);
+      await tryAlter(d, `ALTER TABLE sessions ADD COLUMN summaryUpdatedAt INTEGER;`);
+      await tryAlter(d, `ALTER TABLE sessions ADD COLUMN summaryCount INTEGER DEFAULT 0;`);
+      await tryAlter(d, `ALTER TABLE sessions ADD COLUMN lastSummarizedMessageId TEXT;`);
+      // 会话类型：adventure / blank（旧数据按标题修正）
+      const kindCol = await d.select<{ c: number }[]>(
+        "SELECT COUNT(*) AS c FROM pragma_table_info('sessions') WHERE name = 'kind';"
+      );
+      if (!(kindCol[0]?.c > 0)) {
+        await d.execute(`ALTER TABLE sessions ADD COLUMN kind TEXT NOT NULL DEFAULT 'adventure';`);
+        await d.execute(`UPDATE sessions SET kind = 'blank' WHERE title = '空白会话';`);
+      }
+      // messages
+      await tryAlter(d, `ALTER TABLE messages ADD COLUMN thinking TEXT;`);
+      await tryAlter(d, `ALTER TABLE messages ADD COLUMN opening INTEGER NOT NULL DEFAULT 0;`);
+      await tryAlter(d, `ALTER TABLE messages ADD COLUMN tools TEXT;`);
+      await tryAlter(d, `ALTER TABLE messages ADD COLUMN sceneAnalysis TEXT;`);
+      await tryAlter(d, `ALTER TABLE messages ADD COLUMN tokenUsage TEXT;`);
+      // world_books
+      await tryAlter(d, `ALTER TABLE world_books ADD COLUMN worldBaseId TEXT NOT NULL DEFAULT '';`);
+      await tryAlter(d, `ALTER TABLE world_books ADD COLUMN customOpenings TEXT NOT NULL DEFAULT '[]';`);
+      // character_cards
+      await tryAlter(d, `ALTER TABLE character_cards ADD COLUMN personality TEXT DEFAULT '';`);
+      await tryAlter(d, `ALTER TABLE character_cards ADD COLUMN scenario TEXT DEFAULT '';`);
+      await tryAlter(d, `ALTER TABLE character_cards ADD COLUMN firstMes TEXT DEFAULT '';`);
+      await tryAlter(d, `ALTER TABLE character_cards ADD COLUMN mesExample TEXT DEFAULT '';`);
+      await tryAlter(d, `ALTER TABLE character_cards ADD COLUMN worldBookId TEXT DEFAULT NULL;`);
+      await tryAlter(d, `ALTER TABLE character_cards ADD COLUMN characterBookEntries TEXT DEFAULT '[]';`);
+      await tryAlter(d, `ALTER TABLE character_cards ADD COLUMN isExtracted INTEGER NOT NULL DEFAULT 0;`);
+      await tryAlter(d, `ALTER TABLE character_cards ADD COLUMN triggerWords TEXT DEFAULT '[]';`);
+      await tryAlter(d, `ALTER TABLE character_cards ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0;`);
+      await tryAlter(d, `ALTER TABLE character_cards ADD COLUMN deletedAt INTEGER;`);
+    },
+  },
+  {
+    version: 2,
+    description: "P0-11：messages.updatedAt + 同步墓碑表",
+    up: async (d) => {
+      await tryAlter(d, `ALTER TABLE messages ADD COLUMN updatedAt INTEGER;`);
+      await d.execute(`UPDATE messages SET updatedAt = createdAt WHERE updatedAt IS NULL;`);
+      await d.execute(`CREATE INDEX IF NOT EXISTS idx_messages_updated ON messages(sessionId, updatedAt);`);
+      await d.execute(`
+        CREATE TABLE IF NOT EXISTS sync_tombstones (
+          id TEXT PRIMARY KEY,
+          tableName TEXT NOT NULL,
+          deletedAt INTEGER NOT NULL
+        );
+      `);
+    },
+  },
+];
+
+/** 只执行比当前 user_version 新的迁移；失败记录日志并提示用户（数据库保持可用）。 */
+async function runMigrations(d: Database): Promise<void> {
+  let current = 0;
+  try {
+    const rows = await d.select<{ user_version: number }[]>("PRAGMA user_version;");
+    current = Number(rows[0]?.user_version ?? 0);
+  } catch (e) {
+    logError("[db] read user_version failed", String(e));
+  }
+  for (const m of MIGRATIONS) {
+    if (m.version <= current) continue;
+    try {
+      await m.up(d);
+      await d.execute(`PRAGMA user_version = ${m.version};`);
+      current = m.version;
+      console.log(`[db] migration ${m.version} applied (${m.description})`);
+    } catch (e) {
+      logError(`[db] migration ${m.version} failed (${m.description})`, String(e));
+      useUIStore.getState().notify(`数据库升级到 v${m.version} 失败，部分功能可能异常，请查看运行日志`, "settings");
+      break;
+    }
+  }
 }
 
 function getDb(): Database {
@@ -313,6 +391,7 @@ interface MessageRow {
   sceneAnalysis: string | null;
   tokenUsage: string | null;
   createdAt: number;
+  updatedAt?: number | null;
 }
 
 function rowToSession(r: SessionRow): Session {
@@ -354,6 +433,25 @@ function parseSessionEntries(raw: string | null | undefined) {
   }
 }
 
+/** 解析 JSON 字符串数组；兼容历史双重编码（解析结果仍是 JSON 字符串时再解析一次）。 */
+function parseStringArray(raw: string | null | undefined): string[] | undefined {
+  if (!raw) return undefined;
+  try {
+    let v: unknown = JSON.parse(raw);
+    if (typeof v === "string") {
+      const s = v;
+      try {
+        v = JSON.parse(s);
+      } catch {
+        return [s];
+      }
+    }
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function rowToMessage(r: MessageRow): Message {
   return {
     id: r.id,
@@ -363,7 +461,7 @@ function rowToMessage(r: MessageRow): Message {
     thinking: r.thinking ?? undefined,
     images: r.images ? (JSON.parse(r.images) as string[]) : undefined,
     opening: r.opening === 1 ? true : undefined,
-    tools: r.tools ? (JSON.parse(r.tools) as string[]) : undefined,
+    tools: parseStringArray(r.tools),
     sceneAnalysis: r.sceneAnalysis ?? null,
     tokenUsage: r.tokenUsage ? (JSON.parse(r.tokenUsage) as { input: number; output: number }) : null,
     createdAt: r.createdAt,
@@ -372,14 +470,39 @@ function rowToMessage(r: MessageRow): Message {
 
 /* ---------- Session CRUD ---------- */
 
-/** 加载全部会话（不含回收站），按 updatedAt 倒序。 */
+/** 加载全部会话（不含回收站），按 updatedAt 倒序；只查列表需要的轻量列（大字段打开时再加载） */
 export async function loadSessions(): Promise<Session[]> {
   console.log("[db] loadSessions...");
   const rows = await getDb().select<SessionRow[]>(
-    "SELECT * FROM sessions WHERE deleted = 0 ORDER BY updatedAt DESC;"
+    "SELECT id, title, systemPrompt, providerId, model, thinkingEnabled, createdAt, updatedAt, deleted, deletedAt, kind, summaryUpdatedAt, summaryCount, lastSummarizedMessageId, chainId, chainIndex, parentId, locked, formatEnabled FROM sessions WHERE deleted = 0 ORDER BY updatedAt DESC;"
   );
   console.log("[db] loadSessions returned", rows.length, "rows");
   return rows.map(rowToSession);
+}
+
+/** 会话大字段（打开会话时懒加载；避免列表查询把长文本全部读入内存） */
+export interface SessionHeavyFields {
+  contextSummary?: string;
+  archive?: string;
+  contextIndex?: string;
+  sessionEntries?: SessionEntry[];
+}
+
+export async function loadSessionHeavyFields(id: string): Promise<SessionHeavyFields | null> {
+  const rows = await getDb().select<
+    { contextSummary: string | null; archive: string | null; contextIndex: string | null; sessionEntries: string | null }[]
+  >(
+    "SELECT contextSummary, archive, contextIndex, sessionEntries FROM sessions WHERE id = $1 LIMIT 1;",
+    [id]
+  );
+  const r = rows[0];
+  if (!r) return null;
+  return {
+    contextSummary: r.contextSummary ?? undefined,
+    archive: r.archive ?? undefined,
+    contextIndex: r.contextIndex ?? undefined,
+    sessionEntries: parseSessionEntries(r.sessionEntries),
+  };
 }
 
 export async function insertSession(s: Session): Promise<void> {
@@ -395,17 +518,19 @@ export const TRASH_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 
 /** 删除会话（软删除，进入回收站，消息保留可恢复）。 */
 export async function deleteSession(id: string): Promise<void> {
+  const now = Date.now();
   await getDb().execute(
-    "UPDATE sessions SET deleted = 1, deletedAt = $2 WHERE id = $1;",
-    [id, Date.now()]
+    "UPDATE sessions SET deleted = 1, deletedAt = $2, updatedAt = $2 WHERE id = $1;",
+    [id, now]
   );
 }
 
 /** 删除所有会话（软删除，进入回收站）。 */
 export async function deleteAllSessions(): Promise<void> {
+  const now = Date.now();
   await getDb().execute(
-    "UPDATE sessions SET deleted = 1, deletedAt = $1 WHERE deleted = 0;",
-    [Date.now()]
+    "UPDATE sessions SET deleted = 1, deletedAt = $1, updatedAt = $1 WHERE deleted = 0;",
+    [now]
   );
 }
 
@@ -419,16 +544,29 @@ export async function loadTrashedSessions(): Promise<Session[]> {
 
 /** 从回收站恢复会话。 */
 export async function restoreSession(id: string): Promise<void> {
-  await getDb().execute(    "UPDATE sessions SET deleted = 0, deletedAt = NULL WHERE id = $1;",
-    [id]
+  await getDb().execute(
+    "UPDATE sessions SET deleted = 0, deletedAt = NULL, updatedAt = $2 WHERE id = $1;",
+    [id, Date.now()]
   );
+}
+
+/**
+ * 级联删除会话的全部关联数据（不可恢复）。
+ * session_characters / session_character_cards / character_arcs 没有指向 sessions 的外键，需手动清理。
+ */
+async function deleteSessionCascade(id: string): Promise<void> {
+  const tables = ["messages", "favorites", "session_character_cards", "session_characters", "character_arcs"];
+  // 先记录墓碑，再删除；否则同步时其他设备会把删掉的行重新插回
+  await recordSessionTombstones(id);
+  for (const t of tables) {
+    await getDb().execute(`DELETE FROM ${t} WHERE sessionId = $1;`, [id]);
+  }
+  await getDb().execute("DELETE FROM sessions WHERE id = $1;", [id]);
 }
 
 /** 彻底删除会话及其全部消息（不可恢复）。 */
 export async function purgeSession(id: string): Promise<void> {
-  await getDb().execute("DELETE FROM messages WHERE sessionId = $1;", [id]);
-  await getDb().execute("DELETE FROM favorites WHERE sessionId = $1;", [id]);
-  await getDb().execute("DELETE FROM sessions WHERE id = $1;", [id]);
+  await deleteSessionCascade(id);
 }
 
 /** 清理过期回收站条目，返回清除数量。 */
@@ -444,24 +582,20 @@ export async function purgeExpiredTrash(): Promise<number> {
 
 /** 硬删除会话（续集创建失败回滚用，连带消息/绑定级联）。 */
 export async function hardDeleteSession(id: string): Promise<void> {
-  await getDb().execute("DELETE FROM messages WHERE sessionId = $1;", [id]);
-  await getDb().execute("DELETE FROM session_character_cards WHERE sessionId = $1;", [id]);
-  await getDb().execute("DELETE FROM session_characters WHERE sessionId = $1;", [id]);
-  await getDb().execute("DELETE FROM session_character_cards WHERE sessionId = $1;", [id]);
-  await getDb().execute("DELETE FROM sessions WHERE id = $1;", [id]);
+  await deleteSessionCascade(id);
 }
 
-const SESSION_FIELDS = ["title", "systemPrompt", "providerId", "model", "thinkingEnabled", "updatedAt", "contextSummary", "summaryUpdatedAt", "summaryCount", "lastSummarizedMessageId", "chainId", "chainIndex", "parentId", "locked", "archive", "contextIndex", "formatEnabled", "sessionEntries"] as const;
+const SESSION_FIELDS = ["title", "systemPrompt", "providerId", "model", "thinkingEnabled", "kind", "updatedAt", "contextSummary", "summaryUpdatedAt", "summaryCount", "lastSummarizedMessageId", "chainId", "chainIndex", "parentId", "locked", "archive", "contextIndex", "formatEnabled", "sessionEntries"] as const;
 type SessionUpdateField = (typeof SESSION_FIELDS)[number];
 
 const SESSION_BOOL_FIELDS = new Set(["locked", "thinkingEnabled", "formatEnabled"]);
 
-/** 更新会话字段（白名单过滤，安全）。 */
+/** 更新会话字段（白名单过滤，安全）。布尔字段接受 boolean / 0 / 1。 */
 export async function updateSession(
   id: string,
-  fields: Partial<Pick<Session, SessionUpdateField>>
+  fields: Partial<Record<SessionUpdateField, string | number | boolean | null>>
 ): Promise<void> {
-  const valid = SESSION_FIELDS.filter((k) => k in fields);
+  const valid = SESSION_FIELDS.filter((k) => fields[k] !== undefined);
   if (valid.length === 0) return;
   const sets = valid.map((k, i) => `${k} = $${i + 1}`).join(", ");
   const values = valid.map((k) => (SESSION_BOOL_FIELDS.has(k) ? (fields[k] ? 1 : 0) : (fields[k] as string | number)));
@@ -487,40 +621,47 @@ export async function loadMessages(sessionId: string): Promise<Message[]> {
 export async function insertMessage(m: Message): Promise<void> {
   console.log("[db] insertMessage", m.id, m.role, "len=", m.content.length);
   await getDb().execute(
-    "INSERT INTO messages (id, sessionId, role, content, thinking, images, opening, tools, createdAt) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9);",
-    [m.id, m.sessionId, m.role, m.content, m.thinking ?? null, m.images ? JSON.stringify(m.images) : null, m.opening ? 1 : 0, m.tools ? JSON.stringify(m.tools) : null, m.createdAt]
+    "INSERT INTO messages (id, sessionId, role, content, thinking, images, opening, tools, createdAt, updatedAt) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10);",
+    [m.id, m.sessionId, m.role, m.content, m.thinking ?? null, m.images ? JSON.stringify(m.images) : null, m.opening ? 1 : 0, m.tools ? JSON.stringify(m.tools) : null, m.createdAt, m.createdAt]
   );
 }
 
 /** 更新消息内容（流式结束后写入最终文本）。 */
 export async function updateMessageContent(id: string, content: string): Promise<void> {
   console.log("[db] updateMessageContent", id, "len=", content.length);
-  await getDb().execute("UPDATE messages SET content = $1 WHERE id = $2;", [content, id]);
+  await getDb().execute("UPDATE messages SET content = $1, updatedAt = $3 WHERE id = $2;", [content, id, Date.now()]);
 }
 
 /** 更新消息思考内容。 */
 export async function updateMessageThinking(id: string, thinking: string): Promise<void> {
-  await getDb().execute("UPDATE messages SET thinking = $1 WHERE id = $2;", [thinking, id]);
+  await getDb().execute("UPDATE messages SET thinking = $1, updatedAt = $3 WHERE id = $2;", [thinking, id, Date.now()]);
 }
 
 /** 更新消息的格式分析结果（章节名/场景信息/对话推荐，JSON 文本）。 */
 export async function updateMessageSceneAnalysis(id: string, json: string): Promise<void> {
-  await getDb().execute("UPDATE messages SET sceneAnalysis = $1 WHERE id = $2;", [json, id]);
+  await getDb().execute("UPDATE messages SET sceneAnalysis = $1, updatedAt = $3 WHERE id = $2;", [json, id, Date.now()]);
 }
 
 /** 更新消息的 token 消耗估算（JSON：{ input, output }）。 */
 export async function updateMessageTokenUsage(id: string, json: string): Promise<void> {
-  await getDb().execute("UPDATE messages SET tokenUsage = $1 WHERE id = $2;", [json, id]);
+  await getDb().execute("UPDATE messages SET tokenUsage = $1, updatedAt = $3 WHERE id = $2;", [json, id, Date.now()]);
 }
 
-/** 删除单条消息。 */
+/** 删除单条消息（记录墓碑，避免同步时被其他设备重新插回）。 */
 export async function deleteMessage(id: string): Promise<void> {
   await getDb().execute("DELETE FROM messages WHERE id = $1;", [id]);
+  await addSyncTombstone(id, "messages");
 }
 
-/** 删除某会话的全部消息（清空对话）。 */
+/** 删除某会话的全部消息（清空对话，记录墓碑）。 */
 export async function deleteMessagesBySession(sessionId: string): Promise<void> {
-  await getDb().execute("DELETE FROM messages WHERE sessionId = $1;", [sessionId]);
+  const d = getDb();
+  const now = Date.now();
+  await d.execute(
+    "INSERT INTO sync_tombstones (id, tableName, deletedAt) SELECT id, 'messages', $2 FROM messages WHERE sessionId = $1 ON CONFLICT(id) DO UPDATE SET deletedAt = excluded.deletedAt WHERE excluded.deletedAt >= sync_tombstones.deletedAt;",
+    [sessionId, now]
+  );
+  await d.execute("DELETE FROM messages WHERE sessionId = $1;", [sessionId]);
 }
 
 
@@ -540,16 +681,18 @@ export interface SearchResult {
 export async function searchMessages(query: string): Promise<SearchResult[]> {
   const trimmed = query.trim();
   if (!trimmed) return [];
-  const like = `%${trimmed}%`;
+  // 转义 LIKE 通配符，避免用户输入 % / _ 被当作模式
+  const esc = trimmed.replace(/[\\%_]/g, (c) => "\\" + c);
+  const like = `%${esc}%`;
 
   const results: SearchResult[] = [];
 
-  // 1. 搜索消息内容
+  // 1. 搜索消息内容（排除回收站会话）
   const msgRows = await getDb().select<{ messageId: string; sessionId: string; role: string; content: string; createdAt: number; sessionTitle: string }[]>(
     `SELECT m.id AS messageId, m.sessionId, m.role, m.content, m.createdAt, s.title AS sessionTitle
      FROM messages m
      JOIN sessions s ON m.sessionId = s.id
-     WHERE m.content LIKE $1
+     WHERE m.content LIKE $1 ESCAPE '\\' AND s.deleted = 0
      ORDER BY m.createdAt DESC
      LIMIT 50;`,
     [like]
@@ -562,7 +705,7 @@ export async function searchMessages(query: string): Promise<SearchResult[]> {
   const titleRows = await getDb().select<{ sessionId: string; sessionTitle: string; updatedAt: number }[]>(
     `SELECT id AS sessionId, title AS sessionTitle, updatedAt
      FROM sessions
-     WHERE title LIKE $1
+     WHERE title LIKE $1 ESCAPE '\\' AND deleted = 0
      ORDER BY updatedAt DESC
      LIMIT 20;`,
     [like]
@@ -798,9 +941,10 @@ export async function updateCharacterCard(id: string, fields: { name?: string; d
 
 /** 删除角色卡（软删除进回收站，保留行与绑定，30 天后自动彻底清理）。 */
 export async function deleteCharacterCard(id: string): Promise<void> {
+  const now = Date.now();
   await getDb().execute(
-    "UPDATE character_cards SET deleted = 1, deletedAt = $2 WHERE id = $1;",
-    [id, Date.now()]
+    "UPDATE character_cards SET deleted = 1, deletedAt = $2, updatedAt = $2 WHERE id = $1;",
+    [id, now]
   );
 }
 
@@ -815,15 +959,21 @@ export async function loadTrashedCharacterCards(): Promise<CharacterCard[]> {
 /** 从回收站恢复角色卡。 */
 export async function restoreCharacterCard(id: string): Promise<void> {
   await getDb().execute(
-    "UPDATE character_cards SET deleted = 0, deletedAt = NULL WHERE id = $1;",
-    [id]
+    "UPDATE character_cards SET deleted = 0, deletedAt = NULL, updatedAt = $2 WHERE id = $1;",
+    [id, Date.now()]
   );
 }
 
 /** 彻底删除角色卡（级联删除会话绑定）。 */
 export async function purgeCharacterCard(id: string): Promise<void> {
+  const now = Date.now();
+  await getDb().execute(
+    "INSERT INTO sync_tombstones (id, tableName, deletedAt) SELECT id, 'session_character_cards', $2 FROM session_character_cards WHERE characterCardId = $1 ON CONFLICT(id) DO UPDATE SET deletedAt = excluded.deletedAt WHERE excluded.deletedAt >= sync_tombstones.deletedAt;",
+    [id, now]
+  );
   await getDb().execute("DELETE FROM session_character_cards WHERE characterCardId = $1;", [id]);
   await getDb().execute("DELETE FROM character_cards WHERE id = $1;", [id]);
+  await addSyncTombstone(id, "character_cards");
 }
 
 /** 清理回收站中过期的角色卡，返回清除数量。 */
@@ -1496,9 +1646,15 @@ export async function deleteWorldBook(id: string): Promise<void> {
   const now = Date.now();
   const expiredAt = now + 30 * 24 * 60 * 60 * 1000;
   await getDb().execute(
-    "INSERT INTO world_book_trash (id, data, deletedAt, expiredAt) VALUES ($1, $2, $3, $4);",
+    "INSERT OR REPLACE INTO world_book_trash (id, data, deletedAt, expiredAt) VALUES ($1, $2, $3, $4);",
     [id, JSON.stringify(data), now, expiredAt]
   );
+  // 记录墓碑：其他设备同步后会删除这本书与词条，而不是重新插回
+  await getDb().execute(
+    "INSERT INTO sync_tombstones (id, tableName, deletedAt) SELECT id, 'world_book_entries', $2 FROM world_book_entries WHERE bookId = $1 ON CONFLICT(id) DO UPDATE SET deletedAt = excluded.deletedAt WHERE excluded.deletedAt >= sync_tombstones.deletedAt;",
+    [id, now]
+  );
+  await addSyncTombstone(id, "world_books");
   await getDb().execute("DELETE FROM world_book_entries WHERE bookId = $1;", [id]);
   await getDb().execute("DELETE FROM world_books WHERE id = $1;", [id]);
 }
@@ -1537,13 +1693,29 @@ export async function insertWorldBookEntry(bookId: string, entry: WorldBookEntry
 }
 
 export async function batchInsertWorldBookEntries(bookId: string, entries: WorldBookEntry[]): Promise<void> {
+  if (entries.length === 0) return;
   const now = Date.now();
-  for (const entry of entries) {
-    await getDb().execute(
-      'INSERT INTO world_book_entries (id, bookId, uid, category, title, "key", keysecondary, content, constant, selective, "order", position, insertion_depth, disable, linkedCharacterIds, createdAt, updatedAt) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17);',
-      [crypto.randomUUID(), bookId, entry.uid, entry.category || "", entry.title, JSON.stringify(entry.key), JSON.stringify(entry.keysecondary || []), entry.content, entry.constant ? 1 : 0, entry.selective ? 1 : 0, entry.order, entry.position, entry.insertionDepth || 50, entry.disable ? 1 : 0, JSON.stringify(entry.linkedCharacterIds || []), entry.createdAt || now, entry.updatedAt || now]
-    );
-  }
+  const columns = ["id", "bookId", "uid", "category", "title", "key", "keysecondary", "content", "constant", "selective", "order", "position", "insertion_depth", "disable", "linkedCharacterIds", "createdAt", "updatedAt"];
+  const rows = entries.map((e) => ({
+    id: crypto.randomUUID(),
+    bookId,
+    uid: e.uid,
+    category: e.category || "",
+    title: e.title,
+    key: JSON.stringify(e.key),
+    keysecondary: JSON.stringify(e.keysecondary || []),
+    content: e.content,
+    constant: e.constant ? 1 : 0,
+    selective: e.selective ? 1 : 0,
+    order: e.order,
+    position: e.position,
+    insertion_depth: e.insertionDepth || 50,
+    disable: e.disable ? 1 : 0,
+    linkedCharacterIds: JSON.stringify(e.linkedCharacterIds || []),
+    createdAt: e.createdAt || now,
+    updatedAt: e.updatedAt || now,
+  }));
+  await batchInsertIgnore(getDb(), "world_book_entries", columns, rows);
 }
 
 export async function updateWorldBookEntry(id: string, fields: Partial<Omit<WorldBookEntry, "uid" | "createdAt" | "updatedAt">>): Promise<void> {
@@ -1573,6 +1745,7 @@ export async function updateWorldBookEntry(id: string, fields: Partial<Omit<Worl
 
 export async function deleteWorldBookEntry(id: string): Promise<void> {
   await getDb().execute("DELETE FROM world_book_entries WHERE id = $1;", [id]);
+  await addSyncTombstone(id, "world_book_entries");
 }
 
 /* ---------- World Book Trash ---------- */
@@ -1593,7 +1766,37 @@ export async function restoreFromTrash(id: string): Promise<void> {
   const trash = rows[0];
   const parsed = JSON.parse(trash.data);
   if (parsed.book) {
-    await insertWorldBook(parsed.book);
+    const bookId: string = parsed.book.id;
+    const now = Date.now();
+    // 1) 先补回/更新规则书本体。world_book_entries.bookId 有外键指向 world_books，
+    //    书不存在时先插词条会报 FOREIGN KEY constraint failed。
+    //    同时把 updatedAt 更新到恢复时间，晚于删除时记录的墓碑，避免下次同步又被删。
+    const bookExists = await getDb().select<{ id: string }[]>(
+      "SELECT id FROM world_books WHERE id = $1 LIMIT 1;",
+      [bookId]
+    );
+    if (bookExists.length === 0) {
+      await insertWorldBook({ ...parsed.book, entries: undefined, updatedAt: now });
+    } else {
+      await updateWorldBook(bookId, { updatedAt: now });
+    }
+    // 2) 再逐条补回词条：uid 为 null / undefined 才跳过（0 是合法值），已存在的 uid 不覆盖
+    const entries: WorldBookEntry[] = Array.isArray(parsed.entries) ? parsed.entries : [];
+    const existing = await getDb().select<{ uid: number }[]>(
+      "SELECT uid FROM world_book_entries WHERE bookId = $1;",
+      [bookId]
+    );
+    const existingUids = new Set(existing.map((r) => Number(r.uid)));
+    for (const entry of entries) {
+      if (entry?.uid == null || existingUids.has(Number(entry.uid))) continue;
+      await insertWorldBookEntry(bookId, entry);
+      existingUids.add(Number(entry.uid));
+    }
+    // 3) 清除这本书的墓碑，否则下次 WebDAV 同步时墓碑会把刚恢复的规则书再次删掉
+    await getDb().execute(
+      "DELETE FROM sync_tombstones WHERE id = $1 AND tableName = 'world_books';",
+      [bookId]
+    );
   }
   await getDb().execute("DELETE FROM world_book_trash WHERE id = $1;", [id]);
 }
@@ -1619,6 +1822,11 @@ export async function initBuiltinWorldBooks(): Promise<void> {
       await getDb().execute(
         "UPDATE world_books SET name = $2, theme = $3, description = $4, tags = $5, violationWords = $6, updatedAt = $7 WHERE id = $1;",
         [preset.id, preset.name, preset.theme, preset.description, JSON.stringify(preset.tags), JSON.stringify(preset.violationWords), now]
+      );
+      // 重建内置词条：旧词条 id 记为墓碑，避免同步到其他设备时新旧两份并存
+      await getDb().execute(
+        "INSERT INTO sync_tombstones (id, tableName, deletedAt) SELECT id, 'world_book_entries', $2 FROM world_book_entries WHERE bookId = $1 ON CONFLICT(id) DO UPDATE SET deletedAt = excluded.deletedAt WHERE excluded.deletedAt >= sync_tombstones.deletedAt;",
+        [preset.id, now]
       );
       await getDb().execute("DELETE FROM world_book_entries WHERE bookId = $1;", [preset.id]);
       let uid = 1;
@@ -1670,8 +1878,11 @@ export const SETTINGS_SNAPSHOT_TABLES: (keyof SettingsDbSnapshot)[] = [
   "worldBookEntries",
 ];
 
+/** 本机专属设置：不进备份、导入时保留本机值（换机恢复不应覆盖同步配置/口令） */
+export const LOCAL_ONLY_SETTING_KEYS = ["sync_config", "sync_state"] as const;
+
 const SETTINGS_TABLE_SELECTS: Record<keyof SettingsDbSnapshot, string> = {
-  appSettings: "SELECT * FROM app_settings ORDER BY key;",
+  appSettings: `SELECT * FROM app_settings WHERE key NOT IN (${LOCAL_ONLY_SETTING_KEYS.map((k) => `'${k}'`).join(", ")}) ORDER BY key;`,
   mcpServers: "SELECT * FROM mcp_servers ORDER BY createdAt ASC;",
   promptTemplates: "SELECT * FROM prompt_templates ORDER BY updatedAt DESC;",
   characterCards: "SELECT * FROM character_cards ORDER BY isBuiltin DESC, name ASC;",
@@ -1718,8 +1929,9 @@ export async function insertRowIgnore(
   columns: string[],
   row: Record<string, unknown>,
   defaults: Record<string, unknown> = {},
+  idColumn = "id",
 ): Promise<void> {
-  if (!row || typeof row !== "object" || !("id" in row)) return;
+  if (!row || typeof row !== "object" || !(idColumn in row)) return;
   const present = new Set<string>();
   for (const c of columns) if (c in row) present.add(c);
   for (const c of Object.keys(defaults)) present.add(c);
@@ -1735,6 +1947,204 @@ export async function insertRowIgnore(
   });
   const sql = `INSERT OR IGNORE INTO ${table} (${cols.map(sqlColName).join(", ")}) VALUES (${cols.map((_, i) => `$${i + 1}`).join(", ")});`;
   await db.execute(sql, values);
+}
+
+/* ---------- 同步墓碑与按行合并（P0-11 中期） ---------- */
+
+/** 允许墓碑删除的表 → 用于判断本地行是否比墓碑新的时间列 */
+const TOMBSTONE_TABLES: Record<string, string> = {
+  sessions: "updatedAt",
+  messages: "updatedAt",
+  world_books: "updatedAt",
+  world_book_entries: "updatedAt",
+  character_cards: "updatedAt",
+  favorites: "createdAt",
+  session_characters: "createdAt",
+  session_character_cards: "createdAt",
+  character_arcs: "createdAt",
+};
+
+export interface SyncTombstone {
+  id: string;
+  tableName: string;
+  deletedAt: number;
+  [key: string]: unknown;
+}
+
+/** 读取墓碑；传 tableNames 时只取这些表（各同步组只上传自己的墓碑）。 */
+export async function loadSyncTombstones(tableNames?: string[]): Promise<SyncTombstone[]> {
+  const d = getDb();
+  if (tableNames && tableNames.length > 0) {
+    const ph = tableNames.map((_, i) => `$${i + 1}`).join(", ");
+    return await d.select<SyncTombstone[]>(
+      `SELECT id, tableName, deletedAt FROM sync_tombstones WHERE tableName IN (${ph});`,
+      tableNames
+    );
+  }
+  return await d.select<SyncTombstone[]>("SELECT id, tableName, deletedAt FROM sync_tombstones;");
+}
+
+/** 记录墓碑（同 id 保留最新删除时间）。 */
+async function recordTombstones(list: SyncTombstone[]): Promise<void> {
+  const d = getDb();
+  for (const t of list) {
+    if (!t.id || !TOMBSTONE_TABLES[t.tableName]) continue;
+    await d.execute(
+      "INSERT INTO sync_tombstones (id, tableName, deletedAt) VALUES ($1, $2, $3) ON CONFLICT(id) DO UPDATE SET tableName = excluded.tableName, deletedAt = excluded.deletedAt WHERE excluded.deletedAt >= sync_tombstones.deletedAt;",
+      [t.id, t.tableName, Number(t.deletedAt) || 0]
+    );
+  }
+}
+
+/** 记录单条墓碑（删除消息等硬删除时调用）。 */
+export async function addSyncTombstone(id: string, tableName: string): Promise<void> {
+  await recordTombstones([{ id, tableName, deletedAt: Date.now() }]);
+}
+
+/** 会话级联删除前，把关联表里的行全部记为墓碑。 */
+async function recordSessionTombstones(sessionId: string): Promise<void> {
+  const d = getDb();
+  const now = Date.now();
+  for (const table of Object.keys(TOMBSTONE_TABLES)) {
+    if (table === "sessions") continue;
+    await d.execute(
+      `INSERT INTO sync_tombstones (id, tableName, deletedAt) SELECT id, $2, $3 FROM ${table} WHERE sessionId = $1 ON CONFLICT(id) DO UPDATE SET deletedAt = excluded.deletedAt WHERE excluded.deletedAt >= sync_tombstones.deletedAt;`,
+      [sessionId, table, now]
+    );
+  }
+  await d.execute(
+    "INSERT INTO sync_tombstones (id, tableName, deletedAt) VALUES ($1, 'sessions', $2) ON CONFLICT(id) DO UPDATE SET deletedAt = excluded.deletedAt WHERE excluded.deletedAt >= sync_tombstones.deletedAt;",
+    [sessionId, now]
+  );
+}
+
+/**
+ * 应用一组墓碑：只删除「不晚于墓碑时间」的本地行（本地之后重新修改/创建的行保留），
+ * 并把墓碑写回本地表，保证后续同步可以继续传播。
+ */
+export async function applySyncTombstones(list: SyncTombstone[]): Promise<number> {
+  const d = getDb();
+  let applied = 0;
+  const valid: SyncTombstone[] = [];
+  for (const t of list) {
+    const id = String(t?.id ?? "");
+    const tableName = String(t?.tableName ?? "");
+    const deletedAt = Number(t?.deletedAt) || 0;
+    if (!id || !TOMBSTONE_TABLES[tableName] || deletedAt <= 0) continue;
+    const timeCol = TOMBSTONE_TABLES[tableName];
+    const r = await d.execute(
+      `DELETE FROM ${tableName} WHERE id = $1 AND COALESCE(${timeCol}, 0) <= $2;`,
+      [id, deletedAt]
+    );
+    applied += r.rowsAffected;
+    valid.push({ id, tableName, deletedAt });
+  }
+  if (valid.length > 0) await recordTombstones(valid);
+  return applied;
+}
+
+/** 墓碑查找表：`table:id` → deletedAt */
+async function loadTombstoneCutoffs(): Promise<Map<string, number>> {
+  const rows = await getDb().select<SyncTombstone[]>("SELECT id, tableName, deletedAt FROM sync_tombstones;");
+  const m = new Map<string, number>();
+  for (const r of rows) m.set(`${r.tableName}:${r.id}`, Number(r.deletedAt) || 0);
+  return m;
+}
+
+function isTombstoned(map: Map<string, number>, table: string, id: string, ts: number): boolean {
+  const t = map.get(`${table}:${id}`);
+  return t !== undefined && t >= ts;
+}
+
+/** SQLite 单语句变量上限按 900 保守取值（实际常见上限 999） */
+const MAX_SQL_VARS = 900;
+
+/**
+ * 多行 INSERT OR IGNORE 批量写入（每批受变量上限约束）。
+ * 返回受影响行数。
+ */
+async function batchInsertIgnore(
+  db: Database,
+  table: string,
+  columns: string[],
+  rows: Record<string, unknown>[],
+  defaults: Record<string, unknown> = {},
+): Promise<number> {
+  if (rows.length === 0) return 0;
+  const perBatch = Math.max(1, Math.floor(MAX_SQL_VARS / columns.length));
+  let affected = 0;
+  for (let i = 0; i < rows.length; i += perBatch) {
+    const chunk = rows.slice(i, i + perBatch);
+    const values: unknown[] = [];
+    const tuples = chunk.map((row) => {
+      const ph = columns.map((c) => {
+        const v = row[c];
+        const val = v === undefined || v === null
+          ? (defaults[c] === undefined ? null : normalizeSettingValue(c, defaults[c]))
+          : normalizeSettingValue(c, v);
+        values.push(val);
+        return `$${values.length}`;
+      });
+      return `(${ph.join(", ")})`;
+    });
+    const sql = `INSERT OR IGNORE INTO ${table} (${columns.map(sqlColName).join(", ")}) VALUES ${tuples.join(", ")};`;
+    const r = await db.execute(sql, values);
+    affected += r.rowsAffected;
+  }
+  return affected;
+}
+
+/**
+ * 多行 upsert：谁新用谁（excluded.updatedAt > 本地 updatedAt 才覆盖）。
+ * 用于同步/恢复中带 updatedAt 的表（sessions/messages/词条/角色卡）。
+ */
+async function batchUpsertByUpdatedAt(
+  db: Database,
+  table: string,
+  columns: string[],
+  rows: Record<string, unknown>[],
+  defaults: Record<string, unknown> = {},
+): Promise<number> {
+  if (rows.length === 0) return 0;
+  const cols = columns.includes("updatedAt") ? columns : [...columns, "updatedAt"];
+  const perBatch = Math.max(1, Math.floor(MAX_SQL_VARS / cols.length));
+  const setClause = cols
+    .filter((c) => c !== "id")
+    .map((c) => `${sqlColName(c)} = excluded.${sqlColName(c)}`)
+    .join(", ");
+  let affected = 0;
+  for (let i = 0; i < rows.length; i += perBatch) {
+    const chunk = rows.slice(i, i + perBatch);
+    const values: unknown[] = [];
+    const tuples = chunk.map((row) => {
+      const ph = cols.map((c) => {
+        let val: unknown;
+        if (c === "updatedAt") {
+          // 旧备份/旧数据没有 updatedAt：用 createdAt 兜底
+          val = normalizeSettingValue(c, row.updatedAt ?? row.createdAt ?? defaults.updatedAt ?? 0);
+        } else {
+          const v = row[c];
+          val = v === undefined || v === null
+            ? (defaults[c] === undefined ? null : normalizeSettingValue(c, defaults[c]))
+            : normalizeSettingValue(c, v);
+        }
+        values.push(val);
+        return `$${values.length}`;
+      });
+      return `(${ph.join(", ")})`;
+    });
+    const sql = `INSERT INTO ${table} (${cols.map(sqlColName).join(", ")}) VALUES ${tuples.join(", ")} ON CONFLICT(id) DO UPDATE SET ${setClause} WHERE excluded.updatedAt > COALESCE(${table}.updatedAt, 0);`;
+    const r = await db.execute(sql, values);
+    affected += r.rowsAffected;
+  }
+  return affected;
+}
+
+/** 清理过期墓碑（默认 90 天）：设备离线超过该时长的删除将不再传播。 */
+const TOMBSTONE_RETENTION_MS = 90 * 24 * 60 * 60 * 1000;
+export async function pruneSyncTombstones(maxAgeMs = TOMBSTONE_RETENTION_MS): Promise<number> {
+  const r = await getDb().execute("DELETE FROM sync_tombstones WHERE deletedAt < $1;", [Date.now() - maxAgeMs]);
+  return r.rowsAffected;
 }
 
 /** 各设置表的列白名单（兼容导入用） */
@@ -1764,14 +2174,6 @@ export async function snapshotSettingsTables(
 /** 用备份数据替换「备份中包含」的设置表；未包含的表保持原样（先清空子表再清空父表，再按 FK 顺序写回） */
 export async function restoreSettingsTables(snap: Partial<SettingsDbSnapshot>): Promise<void> {
   const db = getDb();
-  if (snap.worldBookEntries !== undefined) await db.execute("DELETE FROM world_book_entries;");
-  if (snap.worldBooks !== undefined) await db.execute("DELETE FROM world_books;");
-  if (snap.worldRules !== undefined) await db.execute("DELETE FROM world_rules;");
-  if (snap.characterCards !== undefined) await db.execute("DELETE FROM character_cards;");
-  if (snap.characters !== undefined) await db.execute("DELETE FROM characters;");
-  if (snap.promptTemplates !== undefined) await db.execute("DELETE FROM prompt_templates;");
-  if (snap.mcpServers !== undefined) await db.execute("DELETE FROM mcp_servers;");
-  if (snap.appSettings !== undefined) await db.execute("DELETE FROM app_settings;");
 
   const tableOf: Record<keyof SettingsDbSnapshot, string> = {
     appSettings: "app_settings",
@@ -1783,14 +2185,48 @@ export async function restoreSettingsTables(snap: Partial<SettingsDbSnapshot>): 
     worldBooks: "world_books",
     worldBookEntries: "world_book_entries",
   };
+
+  // 预校验：全部行必须是对象且带主键（app_settings 用 key），避免清库后写不回去
   for (const key of SETTINGS_SNAPSHOT_TABLES) {
     const rows = snap[key];
     if (rows === undefined) continue;
-    const cfg = SETTINGS_TABLE_COLUMNS[tableOf[key]];
-    if (!cfg) continue;
-    for (const row of rows) {
-      await insertRowIgnore(db, tableOf[key], cfg.columns, row, cfg.defaults);
+    if (!Array.isArray(rows)) {
+      throw new Error(`备份数据格式错误：${tableOf[key]} 不是数组`);
     }
+    const idCol = key === "appSettings" ? "key" : "id";
+    rows.forEach((row, i) => {
+      if (!row || typeof row !== "object" || !(idCol in row)) {
+        throw new Error(`备份数据已损坏：${tableOf[key]} 第 ${i + 1} 行缺少 ${idCol}`);
+      }
+    });
+  }
+
+  if (snap.worldBookEntries !== undefined) await db.execute("DELETE FROM world_book_entries;");
+  if (snap.worldBooks !== undefined) await db.execute("DELETE FROM world_books;");
+  if (snap.worldRules !== undefined) await db.execute("DELETE FROM world_rules;");
+  if (snap.characterCards !== undefined) await db.execute("DELETE FROM character_cards;");
+  if (snap.characters !== undefined) await db.execute("DELETE FROM characters;");
+  if (snap.promptTemplates !== undefined) await db.execute("DELETE FROM prompt_templates;");
+  if (snap.mcpServers !== undefined) await db.execute("DELETE FROM mcp_servers;");
+  if (snap.appSettings !== undefined) {
+    // 本机专属配置（同步口令等）不随备份覆盖
+    await db.execute(
+      `DELETE FROM app_settings WHERE key NOT IN (${LOCAL_ONLY_SETTING_KEYS.map((k) => `'${k}'`).join(", ")});`
+    );
+  }
+
+  for (const key of SETTINGS_SNAPSHOT_TABLES) {
+    const rows = snap[key];
+    if (rows === undefined) continue;
+    const table = tableOf[key];
+    const cfg = SETTINGS_TABLE_COLUMNS[table];
+    if (!cfg) continue;
+    const idCol = key === "appSettings" ? "key" : "id";
+    const valid = rows.filter((row) =>
+      row && typeof row === "object" && idCol in row &&
+      !(key === "appSettings" && (LOCAL_ONLY_SETTING_KEYS as readonly string[]).includes(String(row.key)))
+    );
+    await batchInsertIgnore(db, table, cfg.columns, valid, cfg.defaults);
   }
 }
 
@@ -1803,6 +2239,8 @@ export interface ConversationsSnapshot {
   sessionCharacters: Record<string, unknown>[];
   sessionCharacterCards: Record<string, unknown>[];
   characterArcs: Record<string, unknown>[];
+  /** 删除墓碑（随本组一起同步，合并时先按墓碑删除再 upsert） */
+  tombstones?: Record<string, unknown>[];
 }
 
 /** 导出会话与消息等对话数据（原始行，含回收站状态与角色弧光）。 */
@@ -1815,98 +2253,121 @@ export async function snapshotConversations(): Promise<ConversationsSnapshot> {
     sessionCharacters: await q("SELECT * FROM session_characters;"),
     sessionCharacterCards: await q("SELECT * FROM session_character_cards;"),
     characterArcs: await q("SELECT * FROM character_arcs;"),
+    tombstones: await q(
+      `SELECT id, tableName, deletedAt FROM sync_tombstones WHERE tableName IN ('sessions','messages','favorites','session_characters','session_character_cards','character_arcs');`
+    ),
   };
 }
 
-/** 用备份数据合并恢复对话数据：同 ID 的会话/消息跳过（不覆盖现有），缺失的插入；回收站状态按备份还原。 */
+function toTombstoneList(rows: unknown): SyncTombstone[] {
+  if (!Array.isArray(rows)) return [];
+  return rows
+    .filter((r): r is Record<string, unknown> => !!r && typeof r === "object")
+    .map((r) => ({ id: String(r.id ?? ""), tableName: String(r.tableName ?? ""), deletedAt: Number(r.deletedAt) || 0 }));
+}
+
+/**
+ * 合并恢复对话数据：先应用墓碑删除，再按 updatedAt 逐行 upsert（谁新用谁）；
+ * 无 updatedAt 的关联表保持「同 ID 跳过」，但会跳过已被墓碑删除且未重建的行。
+ */
 export async function restoreConversations(snap: ConversationsSnapshot): Promise<void> {
   const db = getDb();
+
+  await applySyncTombstones(toTombstoneList(snap.tombstones));
+  const cutoffs = await loadTombstoneCutoffs();
 
   const sessionsCfg = {
     columns: ["id", "title", "systemPrompt", "providerId", "model", "thinkingEnabled", "createdAt", "updatedAt", "deleted", "deletedAt", "kind", "contextSummary", "summaryUpdatedAt", "summaryCount", "lastSummarizedMessageId", "chainId", "chainIndex", "parentId", "locked", "archive", "contextIndex", "formatEnabled", "sessionEntries"],
     defaults: { title: "会话", systemPrompt: "", providerId: "", model: "", thinkingEnabled: 1, createdAt: 0, updatedAt: 0, deleted: 0, deletedAt: null, kind: "adventure", contextSummary: null, summaryUpdatedAt: null, summaryCount: 0, lastSummarizedMessageId: null, chainId: null, chainIndex: null, parentId: null, locked: 0, archive: null, contextIndex: null, formatEnabled: 0, sessionEntries: "[]" },
   };
-  for (const row of snap.sessions ?? []) {
-    await insertRowIgnore(db, "sessions", sessionsCfg.columns, row, sessionsCfg.defaults);
-  }
+  const sessionRows = (snap.sessions ?? []).filter((row) =>
+    !!row && typeof row === "object" && row.id != null &&
+    !isTombstoned(cutoffs, "sessions", String(row.id), Number(row.updatedAt ?? row.createdAt ?? 0) || 0)
+  );
+  await batchUpsertByUpdatedAt(db, "sessions", sessionsCfg.columns, sessionRows, sessionsCfg.defaults);
 
   const messagesCfg = {
-    columns: ["id", "sessionId", "role", "content", "thinking", "images", "opening", "tools", "sceneAnalysis", "tokenUsage", "createdAt"],
-    defaults: { sessionId: "", role: "assistant", content: "", thinking: null, images: null, opening: 0, tools: null, sceneAnalysis: null, tokenUsage: null, createdAt: 0 },
+    columns: ["id", "sessionId", "role", "content", "thinking", "images", "opening", "tools", "sceneAnalysis", "tokenUsage", "createdAt", "updatedAt"],
+    defaults: { sessionId: "", role: "assistant", content: "", thinking: null, images: null, opening: 0, tools: null, sceneAnalysis: null, tokenUsage: null, createdAt: 0, updatedAt: 0 },
   };
-  for (const row of snap.messages ?? []) {
-    await insertRowIgnore(db, "messages", messagesCfg.columns, row, messagesCfg.defaults);
-  }
+  const messageRows = (snap.messages ?? []).filter((row) =>
+    !!row && typeof row === "object" && row.id != null &&
+    !isTombstoned(cutoffs, "messages", String(row.id), Number(row.updatedAt ?? row.createdAt ?? 0) || 0)
+  );
+  await batchUpsertByUpdatedAt(db, "messages", messagesCfg.columns, messageRows, messagesCfg.defaults);
 
   const favoritesCfg = { columns: ["id", "sessionId", "createdAt"], defaults: { sessionId: "", createdAt: 0 } };
-  for (const row of snap.favorites ?? []) {
-    await insertRowIgnore(db, "favorites", favoritesCfg.columns, row, favoritesCfg.defaults);
-  }
+  await batchInsertIgnore(db, "favorites", favoritesCfg.columns, (snap.favorites ?? []).filter((row) =>
+    !!row && typeof row === "object" && row.id != null &&
+    !isTombstoned(cutoffs, "favorites", String(row.id), Number(row.createdAt ?? 0) || 0)
+  ), favoritesCfg.defaults);
 
   const sessionCharsCfg = { columns: ["id", "sessionId", "characterId", "worldContext", "arcClearedAt", "createdAt"], defaults: { sessionId: "", characterId: "", worldContext: "", arcClearedAt: null, createdAt: 0 } };
-  for (const row of snap.sessionCharacters ?? []) {
-    await insertRowIgnore(db, "session_characters", sessionCharsCfg.columns, row, sessionCharsCfg.defaults);
-  }
+  await batchInsertIgnore(db, "session_characters", sessionCharsCfg.columns, (snap.sessionCharacters ?? []).filter((row) =>
+    !!row && typeof row === "object" && row.id != null &&
+    !isTombstoned(cutoffs, "session_characters", String(row.id), Number(row.createdAt ?? 0) || 0)
+  ), sessionCharsCfg.defaults);
 
   const sessionCardsCfg = { columns: ["id", "sessionId", "characterCardId", "worldBookId", "createdAt"], defaults: { sessionId: "", characterCardId: "", worldBookId: null, createdAt: 0 } };
-  for (const row of snap.sessionCharacterCards ?? []) {
-    await insertRowIgnore(db, "session_character_cards", sessionCardsCfg.columns, row, sessionCardsCfg.defaults);
-  }
+  await batchInsertIgnore(db, "session_character_cards", sessionCardsCfg.columns, (snap.sessionCharacterCards ?? []).filter((row) =>
+    !!row && typeof row === "object" && row.id != null &&
+    !isTombstoned(cutoffs, "session_character_cards", String(row.id), Number(row.createdAt ?? 0) || 0)
+  ), sessionCardsCfg.defaults);
 
   const arcsCfg = { columns: ["id", "characterId", "sessionId", "worldContext", "event", "description", "turnCount", "createdAt"], defaults: { characterId: "", sessionId: "", worldContext: "", event: "", description: "", turnCount: 0, createdAt: 0 } };
-  for (const row of snap.characterArcs ?? []) {
-    await insertRowIgnore(db, "character_arcs", arcsCfg.columns, row, arcsCfg.defaults);
-  }
+  await batchInsertIgnore(db, "character_arcs", arcsCfg.columns, (snap.characterArcs ?? []).filter((row) =>
+    !!row && typeof row === "object" && row.id != null &&
+    !isTombstoned(cutoffs, "character_arcs", String(row.id), Number(row.createdAt ?? 0) || 0)
+  ), arcsCfg.defaults);
 }
 
 /* ---------- 同步合并导入（WebDAV 云端下载用，INSERT OR IGNORE 不覆盖现有） ---------- */
 
-/** 合并导入规则书 + 词条；返回 (新规则书数, 新词条数) */
+/** 合并导入规则书 + 词条（按 updatedAt upsert：谁新用谁；先应用墓碑删除）；返回受影响行数 */
 export async function mergeWorldBooks(snap: {
   worldBooks?: Record<string, unknown>[];
   worldBookEntries?: Record<string, unknown>[];
+  tombstones?: Record<string, unknown>[];
 }): Promise<{ books: number; entries: number }> {
   const db = getDb();
-  let books = 0;
-  let entries = 0;
-  for (const row of snap.worldBooks ?? []) {
-    const r = await db.execute(
-      "INSERT OR IGNORE INTO world_books (id, name, theme, description, tags, isActive, isBuiltin, violationWords, worldBaseId, customOpenings, createdAt, updatedAt) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12);",
-      ["id", "name", "theme", "description", "tags", "isActive", "isBuiltin", "violationWords", "worldBaseId", "customOpenings", "createdAt", "updatedAt"].map((c) => normalizeSettingValue(c, row[c]))
-    );
-    books += r.rowsAffected;
-  }
-  for (const row of snap.worldBookEntries ?? []) {
-    const r = await db.execute(
-      'INSERT OR IGNORE INTO world_book_entries (id, bookId, uid, category, title, "key", keysecondary, content, constant, selective, "order", position, insertion_depth, disable, linkedCharacterIds, createdAt, updatedAt) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17);',
-      ["id", "bookId", "uid", "category", "title", "key", "keysecondary", "content", "constant", "selective", "order", "position", "insertion_depth", "disable", "linkedCharacterIds", "createdAt", "updatedAt"].map((c) => normalizeSettingValue(c, row[c]))
-    );
-    entries += r.rowsAffected;
-  }
+  await applySyncTombstones(toTombstoneList(snap.tombstones));
+  const cutoffs = await loadTombstoneCutoffs();
+  const bookColumns = ["id", "name", "theme", "description", "tags", "isActive", "isBuiltin", "violationWords", "worldBaseId", "customOpenings", "createdAt", "updatedAt"];
+  const bookDefaults = { name: "", theme: "", description: "", tags: "[]", isActive: 0, isBuiltin: 0, violationWords: "[]", worldBaseId: "", customOpenings: "[]", createdAt: 0, updatedAt: 0 };
+  const entryColumns = ["id", "bookId", "uid", "category", "title", "key", "keysecondary", "content", "constant", "selective", "order", "position", "insertion_depth", "disable", "linkedCharacterIds", "createdAt", "updatedAt"];
+  const entryDefaults = { bookId: "", uid: 0, category: "", title: "", key: "[]", keysecondary: "[]", content: "", constant: 0, selective: 0, order: 100, position: "system", insertion_depth: 50, disable: 0, linkedCharacterIds: "[]", createdAt: 0, updatedAt: 0 };
+  const bookRows = (snap.worldBooks ?? []).filter((row) =>
+    !!row && typeof row === "object" && row.id != null &&
+    !isTombstoned(cutoffs, "world_books", String(row.id), Number(row.updatedAt ?? row.createdAt ?? 0) || 0)
+  );
+  const entryRows = (snap.worldBookEntries ?? []).filter((row) =>
+    !!row && typeof row === "object" && row.id != null &&
+    !isTombstoned(cutoffs, "world_book_entries", String(row.id), Number(row.updatedAt ?? row.createdAt ?? 0) || 0)
+  );
+  const books = await batchUpsertByUpdatedAt(db, "world_books", bookColumns, bookRows, bookDefaults);
+  const entries = await batchUpsertByUpdatedAt(db, "world_book_entries", entryColumns, entryRows, entryDefaults);
   return { books, entries };
 }
 
-/** 合并导入角色卡（含提取卡）；返回新角色卡数 */
-export async function mergeCharacterCards(rows: Record<string, unknown>[]): Promise<number> {
+/** 合并导入角色卡（含提取卡，按 updatedAt upsert）；返回受影响行数 */
+export async function mergeCharacterCards(
+  rows: Record<string, unknown>[],
+  tombstones: Record<string, unknown>[] = [],
+): Promise<number> {
   const db = getDb();
-  let count = 0;
-  for (const row of rows) {
-    const ccVal = (c: string, fallback: string | number | null) =>
-      row[c] === undefined || row[c] === null ? fallback : normalizeSettingValue(c, row[c]);
-    const r = await db.execute(
-      'INSERT OR IGNORE INTO character_cards (id, name, description, systemPrompt, emoji, tags, isBuiltin, createdAt, updatedAt, personality, scenario, firstMes, mesExample, worldBookId, characterBookEntries, isExtracted, triggerWords, deleted, deletedAt) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19);',
-      [
-        ccVal("id", ""), ccVal("name", ""), ccVal("description", ""), ccVal("systemPrompt", ""),
-        ccVal("emoji", "🎭"), ccVal("tags", "[]"), ccVal("isBuiltin", 0), ccVal("createdAt", 0),
-        ccVal("updatedAt", 0), ccVal("personality", ""), ccVal("scenario", ""), ccVal("firstMes", ""),
-        ccVal("mesExample", ""), ccVal("worldBookId", null), ccVal("characterBookEntries", "[]"),
-        ccVal("isExtracted", 0), ccVal("triggerWords", "[]"),
-        ccVal("deleted", 0), ccVal("deletedAt", null),
-      ]
-    );
-    count += r.rowsAffected;
-  }
-  return count;
+  await applySyncTombstones(toTombstoneList(tombstones));
+  const cutoffs = await loadTombstoneCutoffs();
+  const columns = ["id", "name", "description", "systemPrompt", "emoji", "tags", "isBuiltin", "createdAt", "updatedAt", "personality", "scenario", "firstMes", "mesExample", "worldBookId", "characterBookEntries", "isExtracted", "triggerWords", "deleted", "deletedAt"];
+  const defaults = {
+    name: "", description: "", systemPrompt: "", emoji: "🎭", tags: "[]", isBuiltin: 0, createdAt: 0, updatedAt: 0,
+    personality: "", scenario: "", firstMes: "", mesExample: "", worldBookId: null, characterBookEntries: "[]",
+    isExtracted: 0, triggerWords: "[]", deleted: 0, deletedAt: null,
+  };
+  const validRows = rows.filter((row) =>
+    !!row && typeof row === "object" && row.id != null &&
+    !isTombstoned(cutoffs, "character_cards", String(row.id), Number(row.updatedAt ?? row.createdAt ?? 0) || 0)
+  );
+  return await batchUpsertByUpdatedAt(db, "character_cards", columns, validRows, defaults);
 }
 
 /** 创建分支会话：把 sourceId 会话中 upToMessageId（含）及之前的所有消息复制到新会话（消息重新生成 id），并复制会话角色绑定；返回新会话 id。 */
@@ -1922,32 +2383,48 @@ export async function createBranchSession(
   );
   const idx = rows.findIndex((r) => r.id === upToMessageId);
   const copy = idx < 0 ? rows : rows.slice(0, idx + 1);
-  for (const r of copy) {
-    await getDb().execute(
-      "INSERT INTO messages (id, sessionId, role, content, thinking, images, opening, tools, createdAt) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9);",
-      [crypto.randomUUID(), newSession.id, r.role, r.content, r.thinking, r.images, r.opening ?? 0, r.tools ? JSON.stringify(r.tools) : null, r.createdAt]
-    );
-  }
+  // 多行批量写入（每批不超过 SQLite 变量上限），万条消息也不至于一条一次 IPC
+  const insertRows = async (table: string, cols: string[], data: unknown[][], ignore = false) => {
+    if (data.length === 0) return;
+    const perBatch = Math.max(1, Math.floor(MAX_SQL_VARS / cols.length));
+    for (let i = 0; i < data.length; i += perBatch) {
+      const chunk = data.slice(i, i + perBatch);
+      const values: unknown[] = [];
+      const tuples = chunk.map((vals) =>
+        `(${vals.map((v) => { values.push(v); return `$${values.length}`; }).join(", ")})`
+      );
+      await getDb().execute(
+        `INSERT ${ignore ? "OR IGNORE " : ""}INTO ${table} (${cols.map(sqlColName).join(", ")}) VALUES ${tuples.join(", ")};`,
+        values
+      );
+    }
+  };
+
+  await insertRows(
+    "messages",
+    ["id", "sessionId", "role", "content", "thinking", "images", "opening", "tools", "sceneAnalysis", "tokenUsage", "createdAt", "updatedAt"],
+    copy.map((r) => [crypto.randomUUID(), newSession.id, r.role, r.content, r.thinking, r.images, r.opening ?? 0, r.tools, r.sceneAnalysis, r.tokenUsage, r.createdAt, r.updatedAt ?? r.createdAt])
+  );
   const binds = await getDb().select<{ characterId: string; worldContext: string; arcClearedAt: number | null; createdAt: number }[]>(
     "SELECT characterId, worldContext, arcClearedAt, createdAt FROM session_characters WHERE sessionId = $1;",
     [sourceId]
   );
-  for (const b of binds) {
-    await getDb().execute(
-      "INSERT OR IGNORE INTO session_characters (id, sessionId, characterId, worldContext, arcClearedAt, createdAt) VALUES ($1, $2, $3, $4, $5, $6);",
-      [crypto.randomUUID(), newSession.id, b.characterId, b.worldContext, b.arcClearedAt, b.createdAt]
-    );
-  }
+  await insertRows(
+    "session_characters",
+    ["id", "sessionId", "characterId", "worldContext", "arcClearedAt", "createdAt"],
+    binds.map((b) => [crypto.randomUUID(), newSession.id, b.characterId, b.worldContext, b.arcClearedAt, b.createdAt]),
+    true
+  );
   // 复制提取角色卡绑定
   const cardBinds = await getDb().select<{ characterCardId: string; worldBookId: string | null; createdAt: number }[]>(
     "SELECT characterCardId, worldBookId, createdAt FROM session_character_cards WHERE sessionId = $1;",
     [sourceId]
   );
-  for (const b of cardBinds) {
-    await getDb().execute(
-      "INSERT OR IGNORE INTO session_character_cards (id, sessionId, characterCardId, worldBookId, createdAt) VALUES ($1, $2, $3, $4, $5);",
-      [crypto.randomUUID(), newSession.id, b.characterCardId, b.worldBookId, b.createdAt]
-    );
-  }
+  await insertRows(
+    "session_character_cards",
+    ["id", "sessionId", "characterCardId", "worldBookId", "createdAt"],
+    cardBinds.map((b) => [crypto.randomUUID(), newSession.id, b.characterCardId, b.worldBookId, b.createdAt]),
+    true
+  );
   return newSession.id;
 }

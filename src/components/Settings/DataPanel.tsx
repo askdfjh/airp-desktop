@@ -2,7 +2,8 @@ import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { Download, Upload, ShieldAlert, CheckCircle2, Loader2, Check, Globe, CloudUpload, CloudDownload, RefreshCw, Clock, Bug } from "lucide-react";
 import { buildDebugExport } from "@/lib/debugExport";
-import { testConnection, listCloudBackups, uploadCloudBackup, downloadCloudBackup, cleanupCloudBackups, findLatestCloudBackup, summarizeBackup, type CloudBackupMeta } from "@/lib/webdavClient";
+import { bg } from "@/lib/bg";
+import { testConnection, listCloudBackups, uploadCloudBackup, downloadCloudBackup, cleanupCloudBackups, findLatestCloudBackup, type CloudBackupMeta } from "@/lib/webdavClient";
 import { loadSyncConfig, saveSyncConfig, loadBackupRetention, saveBackupRetention, type SyncConfig, type BackupRetention } from "@/lib/webdavSync";
 import { save, open } from "@tauri-apps/plugin-dialog";
 import { writeTextFile, readTextFile } from "@tauri-apps/plugin-fs";
@@ -10,6 +11,9 @@ import {
   exportAllData,
   importAllData,
   validateSettingsBackup,
+  encryptBackup,
+  decryptBackup,
+  isEncryptedBackup,
   summarizeGroups,
   getBackupGroups,
   backupContentEquals,
@@ -17,6 +21,7 @@ import {
   BACKUP_GROUP_LABELS,
   DEVICE_LABELS,
   type SettingsBackup,
+  type EncryptedBackupEnvelope,
   type BackupGroupKey,
 } from "@/lib/settingsBackup";
 import { useUIStore } from "@/stores/uiStore";
@@ -58,10 +63,15 @@ export function DataPanel() {
 
   const handleExport = async () => {
     if (busy || selectedGroups.size === 0) return;
+    const pwd = exportPassword.trim();
+    if (pwd && pwd.length < 6) {
+      notify("加密密码至少 6 位");
+      return;
+    }
     setBusy("export");
     setImportError(null);
     try {
-      const defaultName = `narra-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      const defaultName = `narra-backup-${new Date().toISOString().slice(0, 10)}${pwd ? "-encrypted" : ""}.json`;
       const path = await save({
         title: "导出所选数据",
         defaultPath: defaultName,
@@ -70,8 +80,9 @@ export function DataPanel() {
       if (!path) return;
       const picked = ALL_BACKUP_GROUPS.filter((k) => selectedGroups.has(k));
       const data = await exportAllData(picked);
-      await writeTextFile(path, JSON.stringify(data, null, 2));
-      notify(`已导出 ${data.groups.length} 项数据`);
+      const payload = pwd ? await encryptBackup(data, pwd) : data;
+      await writeTextFile(path, JSON.stringify(payload, null, 2));
+      notify(pwd ? `已导出并加密 ${data.groups.length} 项数据（请牢记密码）` : `已导出 ${data.groups.length} 项数据`);
     } catch (e) {
       console.error("[settings] export failed:", e);
       notify("导出失败：" + (e instanceof Error ? e.message : String(e)));
@@ -117,6 +128,11 @@ export function DataPanel() {
       if (!path || Array.isArray(path)) return;
       const raw = await readTextFile(path);
       const parsed: unknown = JSON.parse(raw);
+      if (isEncryptedBackup(parsed)) {
+        setDecryptFile({ env: parsed, source: `本地文件 ${path.split(/[\\/]/).pop() || path}` });
+        setDecryptPassword("");
+        return;
+      }
       if (!validateSettingsBackup(parsed)) {
         setImportError("不是有效的备份文件");
         return;
@@ -125,6 +141,20 @@ export function DataPanel() {
     } catch (e) {
       console.error("[settings] import failed:", e);
       setImportError("读取文件失败，请确认文件格式正确");
+    }
+  };
+
+  // 解密加密备份 → 打开导入确认
+  const handleDecrypt = async () => {
+    if (!decryptFile || !decryptPassword) return;
+    try {
+      const data = await decryptBackup(decryptFile.env, decryptPassword);
+      const source = decryptFile.source;
+      setDecryptFile(null);
+      setDecryptPassword("");
+      openImportDialog(data, source);
+    } catch (e) {
+      setImportError(e instanceof Error ? e.message : "解密失败");
     }
   };
 
@@ -161,13 +191,18 @@ export function DataPanel() {
   const [syncNotice, setSyncNotice] = useState<{ type: "ok" | "error"; text: string } | null>(null);
   const [backups, setBackups] = useState<CloudBackupMeta[] | null>(null);
   const [backupLoading, setBackupLoading] = useState(false);
+  // 加密导出密码（可选）：填写后备份文件用 AES-GCM 加密
+  const [exportPassword, setExportPassword] = useState("");
+  // 导入加密备份时的待解密文件
+  const [decryptFile, setDecryptFile] = useState<{ env: EncryptedBackupEnvelope; source: string } | null>(null);
+  const [decryptPassword, setDecryptPassword] = useState("");
   const [showAll, setShowAll] = useState(false);
   const [retention, setRetention] = useState<BackupRetention>({ mode: "limit", count: 30 });
   const cfgValid = syncCfg.url.trim() && syncCfg.username.trim() && syncCfg.password;
 
   useEffect(() => {
-    loadSyncConfig().then((c) => setSyncCfg(c)).catch(() => {});
-    loadBackupRetention().then((r) => setRetention(r)).catch(() => {});
+    bg(loadSyncConfig().then((c) => setSyncCfg(c)), "DataPanel:loadSyncConfig");
+    bg(loadBackupRetention().then((r) => setRetention(r)), "DataPanel:loadRetention");
   }, []);
 
   const checkCfg = (): boolean => {
@@ -233,7 +268,7 @@ export function DataPanel() {
         setSyncNotice({ type: "ok", text: "内容未变化，已是最新备份，无需重复上传" });
         return;
       }
-      const name = await uploadCloudBackup(syncCfg, data);
+      await uploadCloudBackup(syncCfg, data);
       // 按保留策略清理旧备份
       const removed = await cleanupCloudBackups(syncCfg, retention);
       setSyncNotice({ type: "ok", text: `已上传备份 ${formatTime(Date.now())}（${data.groups.length} 项内容）` + (removed > 0 ? `，已清理 ${removed} 个旧备份` : "") });
@@ -305,7 +340,7 @@ export function DataPanel() {
           display: "flex", flexDirection: "column",
           padding: "26px 26px 22px", background: "var(--seed-surface)",
           border: "1px solid var(--seed-border)", borderRadius: 18,
-          boxShadow: "0 16px 64px rgba(0,0,0,0.5)", animation: "seed-fade-in-up 0.22s ease-out",
+          boxShadow: "0 4px 24px rgba(0,0,0,0.15)", animation: "seed-fade-in-up 0.22s ease-out",
         }}
         onClick={(e) => e.stopPropagation()}
       >
@@ -382,7 +417,7 @@ export function DataPanel() {
         <div style={{ display: "flex", gap: 8, padding: "10px 12px", borderRadius: 12, background: "color-mix(in srgb, #f59e0b 7%, transparent)", border: "1px solid color-mix(in srgb, #f59e0b 28%, transparent)", marginBottom: 16 }}>
           <ShieldAlert size={13} style={{ color: "#f59e0b", flexShrink: 0, marginTop: 1 }} />
           <span style={{ fontSize: "var(--fs-10)", color: "var(--seed-muted)", lineHeight: 1.55 }}>
-             设置类内容（模型服务 / 界面偏好 / 提示词等）将覆盖现有配置；规则书 / 角色卡 / 会话以合并方式导入，已存在的保留不覆盖
+             设置类内容（模型服务 / 界面偏好 / 提示词等）将覆盖现有配置；规则书 / 角色卡 / 会话以合并方式导入，已存在的保留不覆盖。会话与消息为合并导入，导入失败时只能回滚设置项。
           </span>
         </div>
 
@@ -484,6 +519,19 @@ export function DataPanel() {
           </div>
         )}
 
+        <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 14, flexWrap: "wrap" }}>
+          <input
+            type="password"
+            value={exportPassword}
+            onChange={(e) => setExportPassword(e.target.value)}
+            placeholder="加密密码（可选，至少 6 位）"
+            style={{ flex: 1, minWidth: 200, padding: "9px 14px", borderRadius: 999, border: "1px solid var(--seed-border)", background: "var(--seed-input-bg)", color: "var(--seed-fg)", fontSize: "var(--fs-12)", outline: "none" }}
+          />
+          <span style={{ fontSize: "var(--fs-10)", color: "var(--seed-muted)" }}>
+            填写后导出文件会加密，导入时需输入同一密码
+          </span>
+        </div>
+
         <button
           onClick={handleExport}
           disabled={busy !== null || selectedGroups.size === 0}
@@ -543,6 +591,34 @@ export function DataPanel() {
           </div>
         )}
 
+        {decryptFile && (
+          <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "10px 12px", borderRadius: 12, background: "color-mix(in srgb, #f59e0b 8%, transparent)", border: "1px solid color-mix(in srgb, #f59e0b 30%, transparent)", marginBottom: 14, flexWrap: "wrap" }}>
+            <ShieldAlert size={14} style={{ color: "#f59e0b", flexShrink: 0 }} />
+            <span style={{ fontSize: "var(--fs-11)", color: "var(--seed-muted)" }}>该备份已加密，请输入密码</span>
+            <input
+              type="password"
+              value={decryptPassword}
+              onChange={(e) => setDecryptPassword(e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Enter") void handleDecrypt(); }}
+              placeholder="解密密码"
+              style={{ flex: 1, minWidth: 140, padding: "7px 12px", borderRadius: 999, border: "1px solid var(--seed-border)", background: "var(--seed-input-bg)", color: "var(--seed-fg)", fontSize: "var(--fs-11)", outline: "none" }}
+            />
+            <button
+              onClick={() => void handleDecrypt()}
+              disabled={!decryptPassword}
+              style={{ padding: "6px 14px", borderRadius: 999, border: "1px solid var(--seed-accent-border)", cursor: decryptPassword ? "pointer" : "not-allowed", background: "var(--seed-accent-bg)", color: "var(--seed-accent)", fontSize: "var(--fs-11)", fontWeight: 600, opacity: decryptPassword ? 1 : 0.5 }}
+            >
+              解密并导入
+            </button>
+            <button
+              onClick={() => { setDecryptFile(null); setDecryptPassword(""); }}
+              style={{ padding: "6px 12px", borderRadius: 999, border: "1px solid var(--seed-border)", cursor: "pointer", background: "transparent", color: "var(--seed-muted)", fontSize: "var(--fs-11)" }}
+            >
+              取消
+            </button>
+          </div>
+        )}
+
         <button
           onClick={handlePickImport}
           disabled={busy !== null}
@@ -580,6 +656,13 @@ export function DataPanel() {
             <div style={{ flex: 1 }}>{syncInput("password", "应用密码", "password")}</div>
           </div>
         </div>
+
+        {/^http:\/\//i.test((syncCfg.url || "").trim()) && (
+          <div style={{ display: "flex", alignItems: "flex-start", gap: 6, marginBottom: 12, fontSize: "var(--fs-11)", color: "#ef4444", lineHeight: 1.4 }}>
+            <ShieldAlert size={13} style={{ flexShrink: 0, marginTop: 1 }} />
+            <span>当前是 http:// 明文连接，账号与密码会以明文传输，建议改用 https://。</span>
+          </div>
+        )}
 
         {syncNotice && (
           <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "10px 12px", borderRadius: 12, marginBottom: 12, background: syncNotice.type === "ok" ? "color-mix(in srgb, #22c55e 8%, transparent)" : "color-mix(in srgb, #ef4444 8%, transparent)", border: syncNotice.type === "ok" ? "1px solid color-mix(in srgb, #22c55e 30%, transparent)" : "1px solid color-mix(in srgb, #ef4444 30%, transparent)" }}>
@@ -735,7 +818,7 @@ export function DataPanel() {
                         )}
                       </div>
                     ) : (
-                      <span style={{ fontSize: "var(--fs-10)", color: "var(--seed-muted)" }}>内容摘要读取失败</span>
+                      <span style={{ fontSize: "var(--fs-10)", color: "var(--seed-muted)" }}>点「查看并导入」后可预览内容明细</span>
                     )}
                   </div>
                 ))}

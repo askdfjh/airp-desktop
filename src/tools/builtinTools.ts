@@ -25,13 +25,13 @@ const toolRegistry: Record<string, BuiltinTool> = {
       type: "function",
       function: {
         name: "web_search",
-        description: "搜索互联网获取实时信息。当用户询问最新新闻、当前事件、实时数据、具体事实核查、最新动态、需要引用来源或任何需要联网查询的信息时，必须调用此工具。工具会自动使用当前日期搜索，你不需要在 query 中包含日期。",
+        description: "搜索互联网获取实时信息。当用户询问最新新闻、当前事件、实时数据、具体事实核查、最新动态、需要引用来源或任何需要联网查询的信息时，必须调用此工具。",
         parameters: {
           type: "object",
           properties: {
             query: {
               type: "string",
-              description: "搜索关键词。用简洁的中文短语描述要查找的内容和实体名称即可，不需要包含日期（工具会自动注入当前日期）。",
+              description: "搜索关键词。用简洁的中文短语描述要查找的内容和实体名称即可。",
             },
           },
           required: ["query"],
@@ -39,28 +39,9 @@ const toolRegistry: Record<string, BuiltinTool> = {
       },
     },
     execute: async (args) => {
-      let query = String(args.query ?? "");
-      if (!query.trim()) return "请提供搜索关键词";
-
-      const now = new Date();
-      const y = now.getFullYear();
-      const m = now.getMonth() + 1;
-      const d = now.getDate();
-      const dateStr = `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
-
-      // Strip hallucinated old years but KEEP current year (model may now know the date from system prompt)
-      query = query
-        .replace(/\b(19|20)\d{2}\b/g, (match) => {
-          const yr = parseInt(match);
-          // Keep current year and previous year (model might correctly use these)
-          if (yr >= y - 1 && yr <= y + 1) return match;
-          return "";
-        })
-        .replace(/\s+/g, " ")
-        .trim();
-
-      // Append current date so search engines return fresh, relevant results
-      query = `${query} ${dateStr}`.trim();
+      // 不删年份、不追加当天日期：会破坏历史类查询并降低各引擎的搜索质量
+      const query = String(args.query ?? "").trim();
+      if (!query) return "请提供搜索关键词";
 
       console.log("[web_search] final query:", query);
 

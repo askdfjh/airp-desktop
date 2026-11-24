@@ -7,11 +7,39 @@ import {
   loadTrashedSessions, restoreSession as restoreSessionDb,
   purgeSession as purgeSessionDb, purgeExpiredTrash,
   createBranchSession,
+  loadSessionHeavyFields,
   loadFavorites, addFavorite as addFavoriteDb,
   removeFavorite as removeFavoriteDb, searchMessages as searchMessagesDb,
   loadSessionCharacterCards, duplicateCharacterCard, insertMessage,
   type Favorite, type SearchResult,
 } from "@/lib/db";
+
+/** 会话大字段加载任务缓存：同一会话并发/重复调用只发一次请求 */
+const hydrateTasks = new Map<string, Promise<void>>();
+
+/** 懒加载会话大字段（摘要/档案/索引/临时条目）并合并回 store；父卷也要加载（续集注入会用到上卷档案） */
+function hydrateSessionHeavyFields(
+  id: string,
+  get: () => SessionState,
+  set: (fn: (st: SessionState) => Partial<SessionState>) => void,
+): Promise<void> {
+  const cached = hydrateTasks.get(id);
+  if (cached) return cached;
+  const task = (async () => {
+    const fields = await loadSessionHeavyFields(id);
+    if (fields) {
+      set((st) => ({
+        sessions: st.sessions.map((s) => (s.id === id ? { ...s, ...fields } : s)),
+      }));
+    }
+    const s = get().sessions.find((x) => x.id === id);
+    if (s?.parentId) {
+      await hydrateSessionHeavyFields(s.parentId, get, set);
+    }
+  })().catch((e) => console.error("[db] loadSessionHeavyFields failed:", e));
+  hydrateTasks.set(id, task);
+  return task;
+}
 
 interface SessionState {
   sessions: Session[];
@@ -27,6 +55,8 @@ interface SessionState {
   add: (s: Session) => void;
   remove: (id: string) => { ok: boolean; reason?: string };
   removeAll: () => void;
+  /** 仅移除内存中的会话（不回写数据库；续集创建失败回滚用），可指定恢复的 activeId */
+  removeLocal: (id: string, restoreActiveId?: string) => void;
   rename: (id: string, title: string) => void;
   setActive: (id: string) => void;
   updateTimestamp: (id: string) => void;
@@ -56,7 +86,7 @@ interface SessionState {
   /** 创建续集会话（继承设定 + 复制前卷基线卡 + 写入档案/索引 + 继承临时条目），返回新会话 id */
   createContinuationSession: (source: Session, opts: { archive: string; contextIndex: string; sessionEntries?: SessionEntry[] }) => Promise<string>;
   /** 锁定会话（压缩后只读，可分支） */
-  lockSession: (id: string) => void;
+  lockSession: (id: string) => Promise<void>;
   /** 创建角色扮演会话（AI 扮演该角色，空白会话类型 + 自动开场自我介绍），返回新会话 id */
   createRoleplaySession: (role: { name: string; systemPrompt: string; intro?: string }) => Promise<string>;
 }
@@ -94,16 +124,37 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   },
 
   removeAll: () => {
+    const favIds = new Set(get().favorites.map((f) => f.sessionId));
+    const removed = get().sessions.filter((s) => !favIds.has(s.id));
+    const kept = get().sessions.length - removed.length;
+    if (removed.length === 0) {
+      if (kept > 0) useUIStore.getState().notify(`已保留 ${kept} 个收藏的会话`);
+      return;
+    }
     set((st) => ({
-      sessions: [],
+      sessions: st.sessions.filter((s) => favIds.has(s.id)),
       trash: [
-        ...st.sessions.map((s) => ({ ...s, deletedAt: Date.now() })),
+        ...removed.map((s) => ({ ...s, deletedAt: Date.now() })),
         ...st.trash,
       ],
-      activeId: null,
-      favorites: [],
+      activeId: st.activeId && favIds.has(st.activeId) ? st.activeId : null,
     }));
-    deleteAllSessions().catch((e) => console.error("[db] deleteAllSessions failed:", e));
+    // 收藏的会话跳过删除（与单个删除一致），其余逐条软删除
+    if (kept === 0) {
+      deleteAllSessions().catch((e) => console.error("[db] deleteAllSessions failed:", e));
+    } else {
+      Promise.all(removed.map((s) => deleteSession(s.id))).catch((e) =>
+        console.error("[db] deleteSession failed:", e)
+      );
+    }
+    if (kept > 0) useUIStore.getState().notify(`已保留 ${kept} 个收藏的会话`);
+  },
+
+  removeLocal: (id, restoreActiveId) => {
+    set((st) => ({
+      sessions: st.sessions.filter((s) => s.id !== id),
+      activeId: restoreActiveId ?? (st.activeId === id ? null : st.activeId),
+    }));
   },
 
   rename: (id, title) => {
@@ -122,6 +173,8 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     // 压缩期间禁止切换会话，防止状态混乱
     if (useUIStore.getState().compressing) return;
     set({ activeId: id });
+    // 列表只查轻量列：打开会话时补加载摘要/档案/索引/临时条目
+    void hydrateSessionHeavyFields(id, get, set);
   },
 
   updateTimestamp: (id) => {
@@ -141,7 +194,13 @@ export const useSessionStore = create<SessionState>((set, get) => ({
         s.id === id ? { ...s, providerId, model, thinkingEnabled: thinkingSupported !== undefined ? !!thinkingSupported : s.thinkingEnabled, updatedAt: now } : s
       ),
     }));
-    updateSession(id, { providerId, model, thinkingEnabled: thinkingSupported !== undefined ? (thinkingSupported ? 1 : 0) : undefined, updatedAt: now } as any).catch((e) =>
+    // 思考开关未指定时不要写入该键（否则会被布尔转换写成 0，重启后思考模式被关闭）
+    updateSession(id, {
+      providerId,
+      model,
+      ...(thinkingSupported !== undefined ? { thinkingEnabled: thinkingSupported ? 1 : 0 } : {}),
+      updatedAt: now,
+    }).catch((e) =>
       console.error("[db] updateSessionModel failed:", e)
     );
   },
@@ -153,7 +212,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
         s.id === id ? { ...s, kind, updatedAt: now } : s
       ),
     }));
-    updateSession(id, { kind, updatedAt: now } as any).catch((e) =>
+    updateSession(id, { kind, updatedAt: now }).catch((e) =>
       console.error("[db] setSessionKind failed:", e)
     );
   },
@@ -165,7 +224,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
         s.id === id ? { ...s, formatEnabled: enabled, updatedAt: now } : s
       ),
     }));
-    updateSession(id, { formatEnabled: enabled ? 1 : 0, updatedAt: now } as any).catch((e) =>
+    updateSession(id, { formatEnabled: enabled ? 1 : 0, updatedAt: now }).catch((e) =>
       console.error("[db] setFormatEnabled failed:", e)
     );
   },
@@ -251,6 +310,13 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       summaryCount: source.summaryCount,
       lastSummarizedMessageId: source.lastSummarizedMessageId,
       sessionEntries: source.sessionEntries,
+      // 分支会话继承剧情档案、关键词索引与上卷关联（从续集会话分支时不再丢失上下文）
+      archive: source.archive,
+      contextIndex: source.contextIndex,
+      parentId: source.id,
+      chainId: source.chainId,
+      chainIndex: source.chainIndex,
+      formatEnabled: source.formatEnabled,
       createdAt: now,
       updatedAt: now,
     };
@@ -286,6 +352,8 @@ export const useSessionStore = create<SessionState>((set, get) => ({
 
   jumpToMessage: (sessionId, messageId, keyword) => {
     set({ activeId: sessionId, targetMessageId: messageId, targetKeyword: keyword || null });
+    // 搜索结果直接 set activeId，绕过了 setActive：这里也要补加载大字段（档案/摘要/临时条目）
+    void hydrateSessionHeavyFields(sessionId, get, set);
   },
 
   clearTargetMessage: () => set({ targetMessageId: null, targetKeyword: null }),
@@ -343,18 +411,21 @@ export const useSessionStore = create<SessionState>((set, get) => ({
         console.warn("[continuation] copy baseline cards failed:", e);
       }
     }
-    insertSession(session).catch((e) => console.error("[db] insertSession(continuation) failed:", e));
+    await insertSession(session);
     set((st) => ({ sessions: [session, ...st.sessions], activeId: id }));
     return id;
   },
 
-  lockSession: (id) => {
+  lockSession: async (id) => {
+    const now = Date.now();
     set((st) => ({
-      sessions: st.sessions.map((s) => (s.id === id ? { ...s, locked: true, updatedAt: Date.now() } : s)),
+      sessions: st.sessions.map((s) => (s.id === id ? { ...s, locked: true, updatedAt: now } : s)),
     }));
-    updateSession(id, { locked: true, updatedAt: Date.now() }).catch((e) =>
-      console.error("[db] lockSession failed:", e)
-    );
+    try {
+      await updateSession(id, { locked: true, updatedAt: now });
+    } catch (e) {
+      console.error("[db] lockSession failed:", e);
+    }
   },
 
   createRoleplaySession: async (role) => {
@@ -411,7 +482,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       sessions: st.sessions.map((s) => {
         if (s.id !== id) return s;
         const next = !s.thinkingEnabled;
-        updateSession(id, { thinkingEnabled: next ? 1 : 0, updatedAt: now } as any).catch((e) =>
+        updateSession(id, { thinkingEnabled: next ? 1 : 0, updatedAt: now }).catch((e) =>
           console.error("[db] toggleThinking failed:", e)
         );
         return { ...s, thinkingEnabled: next, updatedAt: now };
@@ -426,8 +497,16 @@ export const useSessionStore = create<SessionState>((set, get) => ({
         s.id === id ? { ...s, thinkingEnabled: enabled, updatedAt: now } : s
       ),
     }));
-    updateSession(id, { thinkingEnabled: enabled ? 1 : 0, updatedAt: now } as any).catch((e) =>
+    updateSession(id, { thinkingEnabled: enabled ? 1 : 0, updatedAt: now }).catch((e) =>
       console.error("[db] setThinkingEnabled failed:", e)
     );
   },
 }));
+
+/**
+ * 等待会话大字段（档案/摘要/临时条目/父卷档案）加载完成。
+ * 发送消息、重新生成前调用，避免切换会话后立刻请求时用到空档案。
+ */
+export function ensureSessionHydrated(id: string): Promise<void> {
+  return hydrateSessionHeavyFields(id, useSessionStore.getState, (fn) => useSessionStore.setState(fn));
+}

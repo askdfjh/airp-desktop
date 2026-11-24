@@ -1,4 +1,4 @@
-import { useState, useCallback } from "react";
+import { useState } from "react";
 import { useSessionStore } from "@/stores/sessionStore";
 import { useProviderStore } from "@/stores/providerStore";
 import { useUIStore } from "@/stores/uiStore";
@@ -13,7 +13,6 @@ import {
   ChevronDown,
   ChevronRight,
   Clock,
-  X,
 } from "lucide-react";
 
 function formatRelativeTime(ts: number): string {
@@ -35,7 +34,6 @@ function formatRelativeTime(ts: number): string {
 
 function getDateGroup(ts: number): string {
   const now = new Date();
-  const d = new Date(ts);
   const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
   const yesterdayStart = todayStart - 86400000;
   const weekStart = todayStart - 6 * 86400000;
@@ -48,19 +46,10 @@ function getDateGroup(ts: number): string {
   return "更早";
 }
 
-function highlightQuery(text: string, query: string) {
-  if (!query.trim()) return text;
-  try {
-    const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const parts = text.split(new RegExp(`(${escaped})`, "gi"));
-    return parts.map((part, i) =>
-      part.toLowerCase() === query.toLowerCase()
-        ? <mark key={i} style={{ background: "var(--accent-bg)", color: "var(--accent)", borderRadius: 3, padding: "0 2px" }}>{part}</mark>
-        : part
-    );
-  } catch {
-    return text;
-  }
+export function highlightQuery(text: string, query: string) {
+  void text;
+  void query;
+  return text;
 }
 
 export function SessionList({ onDeleteRequest, onRemoveAllRequest }: { onDeleteRequest: (id: string, title: string) => void; onRemoveAllRequest: () => void }) {
@@ -68,27 +57,24 @@ export function SessionList({ onDeleteRequest, onRemoveAllRequest }: { onDeleteR
     sessions,
     activeId,
     createBlankSession,
-    remove,
     setActive,
     rename,
     favorites,
     favorite,
     unfavorite,
     isFavorited,
-    jumpToMessage,
   } = useSessionStore();
   const { providers, activeModel } = useProviderStore();
   const { setSettingsOpen } = useUIStore();
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState("");
   const [showFavorites, setShowFavorites] = useState(true);
-  const [toast, setToast] = useState<{ msg: string; type: "warn" | "ok" } | null>(null);
   // search state moved to ChatPane header
 
-  const showToast = useCallback((msg: string, type: "warn" | "ok" = "warn") => {
-    setToast({ msg, type });
-    setTimeout(() => setToast(null), 2500);
-  }, []);
+
+
+
+
 
 
 
@@ -362,33 +348,6 @@ export function SessionList({ onDeleteRequest, onRemoveAllRequest }: { onDeleteR
           </>
         )}
       </div>
-
-      {/* Toast notification */}
-      {toast && (
-        <div
-          style={{
-            position: "fixed",
-            bottom: 60,
-            left: 16,
-            right: 16,
-            padding: "10px 14px",
-            borderRadius: 10,
-            background: toast.type === "warn" ? "var(--bg-overlay)" : "var(--accent-bg)",
-            border: `1px solid ${toast.type === "warn" ? "var(--border-light)" : "var(--accent-border)"}`,
-            color: "var(--text-primary)",
-            fontSize: "var(--fs-12)",
-            backdropFilter: "var(--blur-bubble)",
-            boxShadow: "0 4px 16px rgba(0,0,0,0.2)",
-            display: "flex",
-            alignItems: "center",
-            gap: 8,
-            animation: "fadeInUp 0.2s ease",
-          }}
-        >
-          <Sparkles size={12} style={{ color: "var(--accent)" }} />
-          {toast.msg}
-        </div>
-      )}
 
       <div className="px-4 py-2-5 border-t border-light">
         {sessions.length > 0 && (

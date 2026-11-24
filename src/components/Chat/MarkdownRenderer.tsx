@@ -2,9 +2,65 @@
 import remarkGfm from "remark-gfm";
 import rehypeHighlight from "rehype-highlight";
 import rehypeRaw from "rehype-raw";
+import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
+import { visit, SKIP } from "unist-util-visit";
+import type { Root, Element, Text } from "hast";
 import "highlight.js/styles/github-dark.css";
 import { useCallback, useState, isValidElement } from "react";
 import { Copy, Check } from "lucide-react";
+
+// 允许的 style 属性值：只放开常见排版属性，禁止 url()/expression 等可执行或可追踪写法
+const STYLE_ALLOWED =
+  /^(?![\s\S]*(?:url\s*\(|expression\s*\(|@import|javascript:))(?:\s*(?:color|background(?:-color)?|font(?:-weight|-style|-size|-family)?|text-align|text-decoration|line-height|white-space|opacity|letter-spacing)\s*:[^;<]*(?:;\s*)?)+$/i;
+
+const sanitizeSchema = {
+  ...defaultSchema,
+  tagNames: [
+    ...(defaultSchema.tagNames ?? []),
+    "span",
+    "div",
+    "details",
+    "summary",
+    "ruby",
+    "rt",
+    "font",
+  ],
+  attributes: {
+    ...defaultSchema.attributes,
+    "*": [...(defaultSchema.attributes?.["*"] ?? []), "className", ["style", STYLE_ALLOWED]],
+    span: [...(defaultSchema.attributes?.span ?? []), "className", ["style", STYLE_ALLOWED]],
+    div: [...(defaultSchema.attributes?.div ?? []), "className", ["style", STYLE_ALLOWED]],
+    font: [...(defaultSchema.attributes?.font ?? []), "color", "size", "face"],
+  },
+};
+
+/** rehype 插件：搜索结果关键词高亮（在 code 内不高亮）。 */
+function rehypeMarkText(term?: string) {
+  return () => (tree: Root) => {
+    if (!term) return;
+    const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const re = new RegExp(`(${escaped})`, "ig");
+    const lower = term.toLowerCase();
+    visit(tree, "text", (node: Text, index, parent) => {
+      if (!parent || index === undefined) return;
+      if ((parent as Element).tagName === "code") return;
+      const parts = node.value.split(re).filter(Boolean);
+      if (parts.length <= 1 && parts[0]?.toLowerCase() !== lower) return;
+      const kids = parts.map((p) =>
+        p.toLowerCase() === lower
+          ? ({
+              type: "element",
+              tagName: "mark",
+              properties: { className: ["seed-hl"] },
+              children: [{ type: "text", value: p }],
+            } as Element)
+          : ({ type: "text", value: p } as Text)
+      );
+      parent.children.splice(index, 1, ...(kids as never[]));
+      return [SKIP, index + kids.length];
+    });
+  };
+}
 
 const fg = "var(--seed-fg)";
 const muted = "var(--seed-muted)";
@@ -59,41 +115,25 @@ function extractText(node: React.ReactNode): string {
 }
 
 export default function MarkdownRenderer({ content, highlight }: { content: string; highlight?: string }) {
-  const highlightParts = highlight
-    ? (() => {
-        const escaped = highlight.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-        const lower = highlight.toLowerCase();
-        return { re: new RegExp(`(${escaped})`, "ig"), lower };
-      })()
-    : null;
-
   return (
     <ReactMarkdown
       remarkPlugins={[remarkGfm]}
-      rehypePlugins={[rehypeHighlight, rehypeRaw]}
+      rehypePlugins={[
+        rehypeRaw,
+        [rehypeSanitize, sanitizeSchema],
+        rehypeHighlight,
+        rehypeMarkText(highlight),
+      ]}
       components={{
-        text({ children }) {
-          // 搜索结果关键词高亮：对每个纯文本节点拆分匹配词，用 <mark> 标记
-          if (highlightParts) {
-            const parts = String(children).split(highlightParts.re);
-            return (
-              <>
-                {parts.map((part, i) =>
-                  part.toLowerCase() === highlightParts.lower ? (
-                    <mark key={i} className="seed-hl">{part}</mark>
-                  ) : (
-                    part
-                  ),
-                )}
-              </>
-            );
-          }
-          return <>{children}</>;
-        },
-        code({ className, children, ...props }) {
+        code({ node, className, children, ...props }) {
           const match = /language-(\w+)/.exec(className ?? "");
           const textContent = extractText(children);
-          if (match) {
+          // 无语言标记也可能来自块级代码：用节点位置/换行判断，避免被当成行内代码
+          const isBlock =
+            !!match ||
+            (node?.position && node.position.start.line !== node.position.end.line) ||
+            String(children).includes("\n");
+          if (isBlock) {
             return (
               <div
                 style={{
@@ -116,7 +156,7 @@ export default function MarkdownRenderer({ content, highlight }: { content: stri
                     borderBottom: `1px solid ${border}`,
                   }}
                 >
-                  <span style={{ fontFamily: "var(--font-mono)" }}>{match[1]}</span>
+                  <span style={{ fontFamily: "var(--font-mono)" }}>{match ? match[1] : "代码"}</span>
                   <CopyButton text={textContent} />
                 </div>
                 <pre

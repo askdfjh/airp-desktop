@@ -15,6 +15,7 @@ import { useTemplateStore } from "@/stores/templateStore";
 import { useCharacterStore } from "@/stores/characterStore";
 import { useMcpStore } from "@/stores/mcpStore";
 import { useSessionStore } from "@/stores/sessionStore";
+import { bg } from "./bg";
 
 /** 备份文件标识与版本 */
 export const SETTINGS_BACKUP_TYPE = "airp-settings-backup";
@@ -166,6 +167,96 @@ export function validateSettingsBackup(data: unknown): data is SettingsBackup {
   return true;
 }
 
+/** 加密备份文件的外层结构（密码加密导出，导入时需输入同一密码） */
+export interface EncryptedBackupEnvelope {
+  app: "AIRP";
+  type: "encrypted-backup";
+  version: 1;
+  kdf: "PBKDF2-SHA256";
+  iterations: number;
+  salt: string;
+  iv: string;
+  data: string;
+}
+
+const PBKDF2_ITERATIONS = 210000;
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let bin = "";
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin);
+}
+
+function base64ToBytes(s: string): Uint8Array {
+  const bin = atob(s);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+export function isEncryptedBackup(v: unknown): v is EncryptedBackupEnvelope {
+  if (!v || typeof v !== "object") return false;
+  const e = v as Record<string, unknown>;
+  return e.type === "encrypted-backup" && typeof e.salt === "string" && typeof e.iv === "string" && typeof e.data === "string";
+}
+
+async function deriveBackupKey(password: string, salt: Uint8Array, iterations: number): Promise<CryptoKey> {
+  const material = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(password),
+    "PBKDF2",
+    false,
+    ["deriveKey"],
+  );
+  return crypto.subtle.deriveKey(
+    { name: "PBKDF2", salt: salt as BufferSource, iterations, hash: "SHA-256" },
+    material,
+    { name: "AES-GCM", length: 256 },
+    false,
+    ["encrypt", "decrypt"],
+  );
+}
+
+/** 用密码加密备份（AES-256-GCM + PBKDF2-SHA256）。 */
+export async function encryptBackup(data: SettingsBackup, password: string): Promise<EncryptedBackupEnvelope> {
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const key = await deriveBackupKey(password, salt, PBKDF2_ITERATIONS);
+  const cipher = await crypto.subtle.encrypt(
+    { name: "AES-GCM", iv: iv as BufferSource },
+    key,
+    new TextEncoder().encode(JSON.stringify(data)),
+  );
+  return {
+    app: "AIRP",
+    type: "encrypted-backup",
+    version: 1,
+    kdf: "PBKDF2-SHA256",
+    iterations: PBKDF2_ITERATIONS,
+    salt: bytesToBase64(salt),
+    iv: bytesToBase64(iv),
+    data: bytesToBase64(new Uint8Array(cipher)),
+  };
+}
+
+/** 解密备份并校验结构；密码错误会抛出可读错误。 */
+export async function decryptBackup(env: EncryptedBackupEnvelope, password: string): Promise<SettingsBackup> {
+  let plain: ArrayBuffer;
+  try {
+    const key = await deriveBackupKey(password, base64ToBytes(env.salt), env.iterations || PBKDF2_ITERATIONS);
+    plain = await crypto.subtle.decrypt(
+      { name: "AES-GCM", iv: base64ToBytes(env.iv) as BufferSource },
+      key,
+      base64ToBytes(env.data) as BufferSource,
+    );
+  } catch {
+    throw new Error("密码错误或备份文件已损坏");
+  }
+  const parsed: unknown = JSON.parse(new TextDecoder().decode(plain));
+  if (!validateSettingsBackup(parsed)) throw new Error("解密后的内容不是有效的备份");
+  return parsed;
+}
+
 /** 备份实际包含的数据项（兼容旧版备份文件：无 groups 字段时按内容推导；localStorage/database 可能缺失） */
 export function getBackupGroups(data: SettingsBackup): BackupGroupKey[] {
   if (Array.isArray(data.groups) && data.groups.length > 0) {
@@ -262,9 +353,61 @@ export function backupContentEquals(a: SettingsBackup, b: SettingsBackup, groups
   return true;
 }
 
-/** 导入备份：按勾选的组写回（localStorage + SQLite 表 + 会话合并），并重新水合各 store；不传 groups 则导入备份包含的全部组 */
+/** 导入前快照留档：写入 $APPDATA/backups/pre-import-<时间戳>.json，仅保留最近 5 份（失败不阻塞导入） */
+async function writePreImportSnapshot(data: SettingsBackup): Promise<void> {
+  try {
+    const { appDataDir } = await import("@tauri-apps/api/path");
+    const { mkdir, writeTextFile, readDir, remove } = await import("@tauri-apps/plugin-fs");
+    const base = (await appDataDir()).replace(/[\\/]+$/, "");
+    const dir = `${base}/backups`;
+    await mkdir(dir, { recursive: true });
+    const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+    await writeTextFile(`${dir}/pre-import-${stamp}.json`, JSON.stringify(data, null, 2));
+    const names = (await readDir(dir))
+      .map((e) => e.name ?? "")
+      .filter((n) => n.startsWith("pre-import-") && n.endsWith(".json"))
+      .sort();
+    while (names.length > 5) {
+      const old = names.shift()!;
+      await bg(remove(`${dir}/${old}`), "settingsBackup:removeOldSnapshot");
+    }
+  } catch (e) {
+    console.warn("[backup] pre-import snapshot file failed:", e);
+  }
+}
+
+/** 导入备份：按勾选的组写回（localStorage + SQLite 表 + 会话合并），并重新水合各 store；不传 groups 则导入备份包含的全部组。
+ *  导入前先做内存快照 + 文件快照；任一环节失败自动回滚到导入前状态并抛出错误。 */
 export async function importAllData(data: SettingsBackup, groups?: BackupGroupKey[]): Promise<void> {
-  const selected = new Set(groups ?? getBackupGroups(data));
+  const selected = groups ?? getBackupGroups(data);
+  let rollback: SettingsBackup | null = null;
+  try {
+    rollback = await exportAllData(selected);
+  } catch (e) {
+    console.warn("[backup] pre-import snapshot failed:", e);
+  }
+  // 没有导入前快照就不继续：失败时无法回滚，可能把现有数据改坏
+  if (!rollback) {
+    const msg = "导入前备份失败，已终止导入以保护现有数据";
+    useUIStore.getState().notify(msg);
+    throw new Error(msg);
+  }
+  await writePreImportSnapshot(rollback);
+  try {
+    await importAllDataUnsafe(data, selected);
+  } catch (e) {
+    console.error("[backup] import failed, rolling back:", e);
+    try {
+      await importAllDataUnsafe(rollback, selected);
+    } catch (re) {
+      console.error("[backup] rollback failed:", re);
+    }
+    throw e;
+  }
+}
+
+async function importAllDataUnsafe(data: SettingsBackup, groups: BackupGroupKey[]): Promise<void> {
+  const selected = new Set(groups);
   const lsData = data.localStorage ?? {};
   const dbData = data.database ?? {};
   // 1. localStorage（仅处理选中组的键，未选中的不动；旧备份缺失时跳过）

@@ -1,4 +1,3 @@
-import type { ApiMessage } from "@/providers/openai";
 import { useSessionStore } from "@/stores/sessionStore";
 import { useProviderStore } from "@/stores/providerStore";
 import { useWorldStore } from "@/stores/worldStore";
@@ -226,12 +225,15 @@ export async function buildRequestPreview(): Promise<{
   };
 
   const totalChars = systems.reduce((t, s) => t + s.chars, 0) + history.reduce((t, h) => t + h.chars, 0);
+  const estimatedTokens = estimateTokens(
+    [...systems.map((s) => s.content), ...history.map((h) => h.content)].join("\n"),
+  );
   return {
     systems,
     history,
     params,
     totalChars,
-    estimatedTokens: estimateTokens(String(totalChars)),
+    estimatedTokens,
   };
 }
 
@@ -244,12 +246,13 @@ export async function buildDebugExport(): Promise<Record<string, unknown>> {
   const hist: Message[] = session ? await loadMessages(session.id) : [];
 
   // 历史统计 + 重复检测
+  const totalChars = hist.reduce((t, m) => t + m.content.length, 0);
   const stats = {
     messageCount: hist.length,
     assistantCount: hist.filter((m) => m.role === "assistant").length,
     userCount: hist.filter((m) => m.role === "user").length,
-    totalChars: hist.reduce((t, m) => t + m.content.length, 0),
-    estimatedTokens: estimateTokens(String(hist.reduce((t, m) => t + m.content.length, 0))),
+    totalChars,
+    estimatedTokens: estimateTokens(hist.map((m) => m.content).join("\n")),
     duplicateMessages: [] as string[],
     repetitionFindings: [] as { messageId: string; hits: string[] }[],
   };

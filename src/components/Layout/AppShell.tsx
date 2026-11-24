@@ -6,6 +6,8 @@ import { useMcpStore } from "@/stores/mcpStore";
 import { useWorldStore } from "@/stores/worldStore";
 import { useProviderStore } from "@/stores/providerStore";
 import { initDb } from "@/lib/db";
+import { bg } from "@/lib/bg";
+import { logError, flushLogsAsync } from "@/lib/appLog";
 import { DialogueNovel } from "@/components/Chat/DialogueNovel";
 import { OnboardingFlow } from "@/components/Onboarding/OnboardingFlow";
 import { ProviderConfigPanel } from "@/components/Settings/ProviderConfig";
@@ -26,7 +28,6 @@ export function AppShell() {
     sidebarOpen,
     settingsOpen,
     theme,
-    setTheme,
     effectiveTheme,
     setWebSearchOn,
     setMcpActive,
@@ -68,7 +69,6 @@ export function AppShell() {
     }
   });
   const providerCount = useProviderStore((s) => s.providers.length);
-  const setSettingsOpen = useUIStore((s) => s.setSettingsOpen);
   // 设置面板进出场动画：300ms 与 .anim-sheet-in/out 时长一致（全屏面板档）
   const settingsAnim = useAnimatedVisibility(settingsOpen, 300);
   const [welcomeView, setWelcomeView] = useState<"home" | "setup">("home");
@@ -90,31 +90,38 @@ export function AppShell() {
 
   // 应用启动：初始化 SQLite 并加载历史会话
   useEffect(() => {
-    initDb()
-      .then(() => loadFromDb())
-      .then(() => loadTemplates())
-      .then(() => loadCharacters())
-      .then(() => loadMcps())
-      .then(() => loadWorldRules())
-      .then(() => clearExpiredTrash())
-      .then(() => loadTrashFromDb())
-      .then(() => clearCardTrash())
-      .then(() => loadCardTrash())
-      .then(() => clearWorldTrash())
-      .then(() => loadWorldTrash())
-      .then(async () => {
+    (async () => {
+      try {
+        await initDb();
+        // 各数据源互不依赖，并行加载（回收站先清理过期项再读列表），缩短启动白屏时间
+        // 单项失败只记录日志，不阻塞应用进入（数据库本身可用即可）
+        const tasks: Array<[string, () => Promise<unknown>]> = [
+          ["sessions", () => loadFromDb()],
+          ["templates", () => loadTemplates()],
+          ["characters", () => loadCharacters()],
+          ["mcp", () => loadMcps()],
+          ["worldRules", () => loadWorldRules()],
+          ["trash", () => clearExpiredTrash().then(() => loadTrashFromDb())],
+          ["cardTrash", () => clearCardTrash().then(() => loadCardTrash())],
+          ["worldTrash", () => clearWorldTrash().then(() => loadWorldTrash())],
+        ];
+        const settled = await Promise.allSettled(tasks.map(([, fn]) => fn()));
+        settled.forEach((r, i) => {
+          if (r.status === "rejected") {
+            logError(`[startup] ${tasks[i][0]} 加载失败`, r.reason instanceof Error ? r.reason.message : String(r.reason), r.reason);
+          }
+        });
+
         // Initialize tools enabled flag from DB
         try {
           const { getAppSetting, setAppSetting } = await import("@/lib/db");
-          const { setToolsEnabled } = await import("@/hooks/useChat");
           const webSearchOn = await getAppSetting("web_search_enabled");
-          // 未设置过时默认开启联网搜索（并写库，避免空数据目录下功能静默失效）
-          const isOn = webSearchOn === null ? true : webSearchOn === "1";
+          // 首次启动默认关闭联网搜索：不支持 tools 的模型会在开启后直接 400
+          const isOn = webSearchOn === "1";
           if (webSearchOn === null) {
-            setAppSetting("web_search_enabled", "1").catch(() => {});
+            bg(setAppSetting("web_search_enabled", "0"), "AppShell:setWebSearchOff");
           }
           setWebSearchOn(isOn);
-          setToolsEnabled(isOn);
           const mcpIdsRaw = await getAppSetting("mcp_active_server_ids");
           if (mcpIdsRaw) {
             try {
@@ -144,11 +151,11 @@ export function AppShell() {
         }
 
         setDbReady(true);
-      })
-      .catch((e) => {
+      } catch (e) {
         console.error("[db] init failed:", e);
         setDbReady(false);
-      });
+      }
+    })();
   }, [loadFromDb, loadTemplates, loadCharacters, loadMcps, loadWorldRules, loadTrashFromDb, clearExpiredTrash, loadCardTrash, clearCardTrash, loadWorldTrash, clearWorldTrash]);
 
   useEffect(() => {
@@ -247,6 +254,8 @@ export function AppShell() {
     let unlisten: (() => void) | undefined;
     getCurrentWindow().onCloseRequested(async (event) => {
       event.preventDefault();
+      // 关闭前先落盘待写日志，避免最后一批丢失（失败不阻塞退出）
+      void flushLogsAsync().catch(() => {});
       if (disposed) return;
       if (!exitConfirmRef.current) {
         exitConfirmRef.current = true;
@@ -262,9 +271,14 @@ export function AppShell() {
     };
   }, []);
 
-  const handleExitConfirm = () => {
+  const handleExitConfirm = async () => {
     exitConfirmRef.current = false;
     setShowExitConfirm(false);
+    try {
+      await flushLogsAsync();
+    } catch {
+      // 日志落盘失败也要退出
+    }
     getCurrentWindow().destroy();
   };
 

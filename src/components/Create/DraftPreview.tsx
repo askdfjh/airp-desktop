@@ -36,7 +36,7 @@ export function DraftPreview() {
   const ui = useUIStore();
   // 桌面端避开 40px 自绘标题栏（TitleBar z-index 5000 恒在最上层）
   const isAndroid = typeof navigator !== "undefined" && /Android/i.test(navigator.userAgent);
-  const { type, preview, savedDraft, setPreview, setSavedDraft, commitHistory } = useCreateStore();
+  const { type, preview, setPreview, setSavedDraft, commitHistory } = useCreateStore();
   const addCard = useCharacterStore((s) => s.addCard);
   const addBook = useWorldStore((s) => s.addBook);
   const addEntry = useWorldStore((s) => s.addEntry);

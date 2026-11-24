@@ -24,10 +24,18 @@ import {
   type SettingsBackup,
   type BackupGroupKey,
 } from "@/lib/settingsBackup";
+import { pruneSyncTombstones } from "@/lib/db";
 
 /** WebDAV 客户端：上传/下载/冲突检测（AIRP-移动端开发日志 P1 架构） */
 
-export type ConflictChoice = "upload" | "download" | "cancel";
+/**
+ * 冲突选择：
+ * - "upload"    推荐：先下载合并云端到本地，再把合并结果上传（另一端的新数据不会丢）
+ * - "download"  以云端为准（合并，不覆盖本地）
+ * - "overwrite" 高级：直接用本地覆盖云端（会丢失另一端的修改，需二次确认）
+ * - "cancel"    取消本次及后续组
+ */
+export type ConflictChoice = "upload" | "download" | "overwrite" | "cancel";
 
 export interface SyncOutcome {
   group: SyncGroup;
@@ -144,9 +152,20 @@ export async function runSync(
       if (localChanged && remoteChanged) {
         const choice = await onConflict(group, localUpdatedAt, remoteUpdatedAt);
         if (choice === "upload") {
+          // 先合并云端独有数据再上传：直接覆盖会丢掉另一台设备刚写入的内容
+          await mergeSyncData(group, remote!.data);
+          const merged = await buildGroupData(group);
+          await uploadGroup(cfg, group, merged);
+          state.lastSyncedAt[group] = Math.max(
+            localUpdatedAt,
+            remoteUpdatedAt,
+            computeGroupUpdatedAt(group, merged),
+          );
+          outcomes.push({ group, status: "merged", detail: "已合并云端数据后上传（另一端内容保留）" });
+        } else if (choice === "overwrite") {
           await uploadGroup(cfg, group, data);
           state.lastSyncedAt[group] = localUpdatedAt;
-          outcomes.push({ group, status: "uploaded", detail: "云端已覆盖为本地版本" });
+          outcomes.push({ group, status: "uploaded", detail: "已用本地版本覆盖云端（云端原有修改已丢弃）" });
         } else if (choice === "download") {
           await mergeSyncData(group, remote!.data);
           state.lastSyncedAt[group] = Math.max(localUpdatedAt, remoteUpdatedAt);
@@ -176,6 +195,12 @@ export async function runSync(
   }
 
   await saveSyncState(state);
+  // 墓碑保留 90 天，过期清理避免同步元数据无限增长（失败不影响本次同步结果）
+  try {
+    await pruneSyncTombstones();
+  } catch {
+    // 清理失败下一次同步再试
+  }
   return outcomes;
 }
 
@@ -242,7 +267,8 @@ export interface CloudBackupMeta {
   summary: string[];
 }
 
-/** 列出云端备份：PROPFIND 目录 → 解析 backup-*.json → 按时间倒序 */
+/** 列出云端备份：PROPFIND 目录 → 解析 backup-*.json 文件名与时间 → 按时间倒序。
+ *  只读取目录元信息，不下载文件内容（内容摘要在用户点开某个备份时再加载）。 */
 export async function listCloudBackups(cfg: SyncConfig): Promise<CloudBackupMeta[]> {
   await ensureAirpDir(cfg);
   const dirRes = await wd("MKCOL", backupDirUrl(cfg), cfg);
@@ -258,16 +284,7 @@ export async function listCloudBackups(cfg: SyncConfig): Promise<CloudBackupMeta
       if (time > 0) names.push({ name, time });
     }
     names.sort((a, b) => b.time - a.time);
-    const metas: CloudBackupMeta[] = [];
-    for (const n of names) {
-      try {
-        const file = await downloadCloudBackup(cfg, n.name);
-        metas.push({ name: n.name, time: n.time, device: file.device ?? "unknown", summary: summarizeBackup(file) });
-      } catch {
-        metas.push({ name: n.name, time: n.time, device: "unknown", summary: [] });
-      }
-    }
-    return metas;
+    return names.map((n) => ({ name: n.name, time: n.time, device: "unknown", summary: [] }));
   }
   throw new Error(authError(res.status));
 }

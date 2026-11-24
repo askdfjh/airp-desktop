@@ -1,7 +1,6 @@
 import { useState, useEffect } from "react";
-import { Search, Wifi, Globe, ExternalLink } from "lucide-react";
+import { Search, Wifi, ExternalLink } from "lucide-react";
 import { getAppSetting, setAppSetting } from "@/lib/db";
-import { setToolsEnabled } from "@/hooks/useChat";
 import { useUIStore } from "@/stores/uiStore";
 import { SEARCH_PROVIDERS, type SearchProvider } from "@/tools/search";
 import { ComplianceNotice } from "./ComplianceNotice";
@@ -21,7 +20,7 @@ export function ToolsPanel() {
       const k = await getAppSetting("search_api_key");
       const isOn = e === "1";
       setEnabled(isOn);
-      setToolsEnabled(isOn);
+      useUIStore.getState().setWebSearchOn(isOn);
       if (p && PROVIDER_KEYS.includes(p as SearchProvider)) setProvider(p as SearchProvider);
       setApiKey(k || "");
     })();
@@ -30,7 +29,7 @@ export function ToolsPanel() {
   const toggleEnabled = async () => {
     const next = !enabled;
     setEnabled(next);
-    setToolsEnabled(next);
+    useUIStore.getState().setWebSearchOn(next);
     await setAppSetting("web_search_enabled", next ? "1" : "0");
   };
 

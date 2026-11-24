@@ -1,5 +1,6 @@
 import type { ChatStreamChunk, ToolDefinition, ToolCall } from "@/types";
 import { logError, logWarn } from "@/lib/appLog";
+import { parseCommandError } from "@/lib/commandError";
 
 export async function fetchAvailableModels(
   baseUrl: string,
@@ -94,7 +95,13 @@ interface PartialToolCall {
 }
 
 /** 从 API 读取流式响应的统一抽象：返回 { done, value } */
-type NextChunk = () => Promise<{ done: boolean; value: Uint8Array | null }>;
+
+export interface ChatStreamOptions {
+  /** thinking 参数发送策略，默认 auto（仅思考模型发送） */
+  thinkingParam?: "auto" | "send" | "omit";
+  /** 降级重试成功后回调：用于把服务商能力写回配置 */
+  onDegraded?: (result: { toolsOmitted: boolean; thinkingOmitted: boolean }) => void;
+}
 
 export async function* chatStream(
   messages: ApiMessage[],
@@ -105,16 +112,27 @@ export async function* chatStream(
   tools?: ToolDefinition[],
   signal?: AbortSignal,
   params?: Record<string, unknown>,
+  options?: ChatStreamOptions,
 ): AsyncGenerator<ChatStreamChunk> {
   const url = `${baseUrl.replace(/\/+$/, "")}/chat/completions`;
-  const hasTools = tools && tools.length > 0;
+  const hasTools = !!(tools && tools.length > 0);
+
+  // 降级开关：makeBody 读取这些标志决定字段是否写入
+  let omitThinking = false;
+  let omitTools = false;
+  const applied = new Set<string>();
+
+  const thinkingMode = options?.thinkingParam ?? "auto";
+  const shouldSendThinking = () =>
+    thinkingMode === "send" || (thinkingMode === "auto" && isThinkingModel(model));
 
   const makeBody = (p: Record<string, unknown>) => {
     const b: Record<string, unknown> = { model, messages, stream: true, ...p };
-    if (thinkingEnabled && !hasTools) {
-      b.thinking = { type: "enabled" };
+    // thinking：auto 下只对思考模型发送；有工具时只能关闭思考（API 不接受工具 + 思考同时开启）
+    if (!omitThinking && shouldSendThinking()) {
+      b.thinking = { type: thinkingEnabled && !hasTools ? "enabled" : "disabled" };
     }
-    if (hasTools) {
+    if (hasTools && !omitTools) {
       b.tools = tools;
       b.tool_choice = "auto";
       if (thinkingEnabled) {
@@ -124,34 +142,61 @@ export async function* chatStream(
     return b;
   };
 
-  // 400 降级步骤：部分上游（如 Gemini 中转）不接受非标准参数/特定参数，被拒后依次剔除重试一次
-  const DEGRADE_STEPS: ((b: Record<string, unknown>) => void)[] = [
-    (b) => { delete b.top_k; delete b.min_p; },
-    (b) => { delete b.thinking; },
-    (b) => { delete b.max_tokens; },
+  // 400 降级步骤：部分上游不接受非标准参数，被拒后依次剔除重试。
+  // 顺序：tools → 采样参数 → thinking → max_tokens；错误信息指向工具时优先剔除 tools。
+  const current: Record<string, unknown> = { ...(params || {}) };
+  const DEGRADE_STEPS: { key: string; apply: () => void }[] = [
+    { key: "tools", apply: () => { omitTools = true; } },
+    { key: "sampling", apply: () => { delete current.top_k; delete current.min_p; } },
+    { key: "thinking", apply: () => { omitThinking = true; } },
+    { key: "maxTokens", apply: () => { delete current.max_tokens; } },
   ];
 
-  let current = { ...(params || {}) };
   for (let attempt = 0; attempt <= DEGRADE_STEPS.length; attempt++) {
     const body = makeBody(current);
     console.log("[chatStream] body:", JSON.stringify({ ...body, messages: undefined }, null, 2).slice(0, 500));
-    if (tools && tools.length > 0) {
-      console.log("[chatStream] tools sent:", tools.map((t) => t.function?.name));
+    if (body.tools) {
+      console.log("[chatStream] tools sent:", tools!.map((t) => t.function?.name));
     }
     try {
-      yield* readStream(body, url, apiKey, signal);
+      let degradedNotified = false;
+      for await (const chunk of readStream(body, url, apiKey, signal)) {
+        // 首个分块到达即视为降级成功，立刻写回配置（消费方中途 break 也不会漏掉）
+        if (!degradedNotified) {
+          degradedNotified = true;
+          if (applied.size > 0) {
+            options?.onDegraded?.({
+              toolsOmitted: applied.has("tools"),
+              thinkingOmitted: applied.has("thinking"),
+            });
+          }
+        }
+        yield chunk;
+      }
       return;
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
-      const is400 = /400|Bad Request|invalid argument|not supported|unsupported|unknown parameter|unknown argument|Unrecognized request argument/i.test(msg);
-      if (is400 && attempt < DEGRADE_STEPS.length) {
-        console.log(`[chatStream] 400 降级重试 (${attempt + 1}/${DEGRADE_STEPS.length}):`, msg.slice(0, 150));
-        logWarn("chatStream", "400 降级重试", { attempt: attempt + 1, of: DEGRADE_STEPS.length, reason: msg.slice(0, 300) });
-        DEGRADE_STEPS[attempt](current);
-        continue;
+      // Rust 返回格式：API error 400 Bad Request: ...；避免把 "4000 tokens" 之类误判为 400
+      const is400 = /\bAPI error 400\b/.test(msg) ||
+        /(invalid argument|not supported|unsupported|unknown parameter|unknown argument|Unrecognized request argument)/i.test(msg);
+      if (!is400) {
+        logError("chatStream", "流式请求失败（非 400）", { reason: msg.slice(0, 300) });
+        throw e;
       }
-      logError("chatStream", "流式请求失败（已穷尽降级）", { reason: msg.slice(0, 300) });
-      throw e;
+      // 错误指向 tools/function 时优先剔除 tools，否则把 tools 放到最后
+      const toolRelated = /tool|function/i.test(msg);
+      const order = toolRelated
+        ? DEGRADE_STEPS
+        : [...DEGRADE_STEPS.filter((s) => s.key !== "tools"), ...DEGRADE_STEPS.filter((s) => s.key === "tools")];
+      const next = order.find((s) => !applied.has(s.key) && (s.key !== "tools" || hasTools));
+      if (!next) {
+        logError("chatStream", "流式请求失败（已穷尽降级）", { reason: msg.slice(0, 300) });
+        throw e;
+      }
+      applied.add(next.key);
+      next.apply();
+      console.log(`[chatStream] 400 降级重试 (${applied.size}/${DEGRADE_STEPS.length})，已移除 ${next.key}:`, msg.slice(0, 150));
+      logWarn("chatStream", "400 降级重试", { step: next.key, applied: applied.size, reason: msg.slice(0, 300) });
     }
   }
   yield { content: "", done: true };
@@ -164,30 +209,36 @@ async function* readStream(
   apiKey: string,
   signal?: AbortSignal,
 ): AsyncGenerator<ChatStreamChunk> {
+  // 已中止：直接抛出统一的中止错误，不要当成正常空流返回
+  if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
   const requestId = crypto.randomUUID();
 
   // 统一走 Rust 后端流式转发（chat_completions_stream）：绕过 WebView2 CORS，
   // 所有 Provider 行为一致，错误信息明确（不再出现模糊的 Failed to fetch）
   const { invoke, Channel } = await import("@tauri-apps/api/core");
-  const channel = new Channel<number[]>();
-  const queue: Uint8Array[] = [];
-  let waiter: ((v: { done: boolean; value: Uint8Array | null }) => void) | null = null;
+  // Rust 端已按 SSE 行解析并做增量 UTF-8 解码，这里收到的是 data 负载字符串（含 [DONE]）
+  const channel = new Channel<string>();
+  const queue: string[] = [];
+  let waiter: (() => void) | null = null;
   let streamDone = false;
   let streamError: Error | null = null;
 
-  channel.onmessage = (chunk: number[]) => {
-    const u8 = Uint8Array.from(chunk);
+  const wake = () => {
     if (waiter) {
       const w = waiter;
       waiter = null;
-      w({ done: false, value: u8 });
-    } else {
-      queue.push(u8);
+      w();
     }
+  };
+
+  channel.onmessage = (payload: string) => {
+    queue.push(payload);
+    wake();
   };
 
   const onAbort = () => {
     void invoke("chat_stream_abort", { requestId });
+    wake();
   };
   signal?.addEventListener("abort", onAbort);
 
@@ -198,112 +249,146 @@ async function* readStream(
     body: JSON.stringify(body),
     onChunk: channel,
   })
-    .then(() => { streamDone = true; })
+    .then(() => { streamDone = true; wake(); })
     .catch((err: unknown) => {
-      streamError = err instanceof Error ? err : new Error(String(err));
+      // 新后端返回结构化 { code, status, message }；统一转成可读 Error 供上层展示
+      const info = parseCommandError(err);
+      if (info.code !== "unknown") logError("chatStream", `Rust 流式失败 (${info.code}${info.status ? ` ${info.status}` : ""})`, info.message.slice(0, 300));
+      streamError = new Error(info.message);
       streamDone = true;
+      wake();
     });
 
-  const next = async (): Promise<{ done: boolean; value: Uint8Array | null }> => {
-    while (!streamDone && queue.length === 0 && !streamError) {
-      if (signal?.aborted) return { done: true, value: null };
-      await new Promise<void>((resolve) => setTimeout(resolve, 15));
+  // 事件驱动读取：无数据时挂起等待 Channel 唤醒，不做轮询
+  const next = async (): Promise<string | null> => {
+    for (;;) {
+      if (signal?.aborted) return null;
+      if (queue.length > 0) return queue.shift()!;
+      if (streamError) {
+        throw streamError;
+      }
+      if (streamDone) return null;
+      await new Promise<void>((resolve) => { waiter = resolve; });
     }
-    if (streamError) {
-      logError("chatStream", "Rust 后端流式失败", { reason: streamError.message.slice(0, 300) });
-      throw streamError;
-    }
-    if (queue.length > 0) return { done: false, value: queue.shift()! };
-    return { done: true, value: null };
   };
 
-  const decoder = new TextDecoder();
-  let buffer = "";
   const toolCallsMap = new Map<number, PartialToolCall>();
+  // 是否已把整条流解析完：false 表示消费方提前 break（组件卸载/切会话），需要主动通知 Rust 中止
+  let parsedOk = false;
 
-  try {
-    while (true) {
-      const { done, value } = await next();
-      if (done) break;
+  const collectToolCalls = (): ToolCall[] => {
+    const toolCalls: ToolCall[] = [];
+    for (const [, tc] of toolCallsMap) {
+      toolCalls.push({
+        id: tc.id || "",
+        type: "function",
+        function: {
+          name: tc.function?.name || "",
+          arguments: tc.function?.arguments || "{}",
+        },
+      });
+    }
+    toolCallsMap.clear();
+    return toolCalls;
+  };
 
-      buffer += decoder.decode(value ?? new Uint8Array(), { stream: true });
-      const lines = buffer.split("\n");
-      buffer = lines.pop() ?? "";
+  /** 解析单条 SSE data 负载：累积 tool_calls 增量，返回本次可输出的文本/思考/工具调用/用量 */
+  const handleData = (
+    raw: string,
+  ): { content: string; thinking: string; toolCalls?: ToolCall[]; usage?: { input: number; output: number }; done?: boolean } => {
+    // 容错：兼容带 "data:" 前缀、前后空白、大小写 [DONE]、[DONE] 前有空行
+    let data = raw.trim();
+    if (data.startsWith("data:")) data = data.slice(5).trim();
+    if (/^\[done\]$/i.test(data)) return { content: "", thinking: "", done: true };
+    let parsed: Record<string, unknown>;
+    try {
+      parsed = JSON.parse(data);
+    } catch {
+      return { content: "", thinking: "" };
+    }
+    // 服务端在流里返回错误对象（部分中转/服务商以 200 + error 帧表示失败）
+    const errObj = parsed.error as { message?: string; msg?: string } | string | undefined;
+    if (errObj) {
+      const msg = typeof errObj === "string" ? errObj : (errObj.message || errObj.msg || JSON.stringify(errObj));
+      throw new Error("流式响应错误: " + msg.slice(0, 300));
+    }
+    const choice = (parsed.choices as Array<{ delta?: Record<string, unknown>; finish_reason?: string }> | undefined)?.[0];
+    const delta = choice?.delta as {
+      content?: string;
+      reasoning_content?: string;
+      reasoning?: string;
+      tool_calls?: Array<{ index?: number; id?: string; function?: { name?: string; arguments?: string } }>;
+    } | undefined;
+    const usageRaw = parsed.usage as { prompt_tokens?: number; completion_tokens?: number } | undefined;
+    const usage =
+      usageRaw && (usageRaw.prompt_tokens != null || usageRaw.completion_tokens != null)
+        ? {
+            input: Number(usageRaw.prompt_tokens ?? 0),
+            output: Number(usageRaw.completion_tokens ?? 0),
+          }
+        : undefined;
+    if (!delta) return { content: "", thinking: "", usage };
 
-      for (const line of lines) {
-        const trimmed = line.trim();
-        if (!trimmed || !trimmed.startsWith("data: ")) continue;
-        const data = trimmed.slice(6);
-        if (data === "[DONE]") {
-          yield { content: "", done: true };
-          return;
+    if (delta.tool_calls) {
+      for (const tc of delta.tool_calls) {
+        const idx = tc.index ?? 0;
+        if (!toolCallsMap.has(idx)) {
+          toolCallsMap.set(idx, { id: "", type: "function", function: { name: "", arguments: "" } });
         }
-        try {
-          const parsed = JSON.parse(data);
-          const choice = parsed.choices?.[0];
-          const delta = choice?.delta;
-          if (!delta) continue;
-
-          const content = delta?.content ?? "";
-          const thinking = delta?.reasoning_content ?? "";
-
-          if (delta?.tool_calls) {
-            for (const tc of delta.tool_calls) {
-              const idx = tc.index ?? 0;
-              if (!toolCallsMap.has(idx)) {
-                toolCallsMap.set(idx, { id: "", type: "function", function: { name: "", arguments: "" } });
-              }
-              const existing = toolCallsMap.get(idx)!;
-              if (tc.id) existing.id = tc.id;
-              if (tc.function?.name) existing.function.name += tc.function.name;
-              if (tc.function?.arguments) existing.function.arguments += tc.function.arguments;
-            }
-          }
-
-          if (content || thinking) {
-            yield { content, thinking: thinking || undefined, done: false };
-          }
-
-          if (choice?.finish_reason === "tool_calls" && toolCallsMap.size > 0) {
-            const toolCalls: ToolCall[] = [];
-            for (const [, tc] of toolCallsMap) {
-              toolCalls.push({
-                id: tc.id || "",
-                type: "function",
-                function: {
-                  name: tc.function?.name || "",
-                  arguments: tc.function?.arguments || "{}",
-                },
-              });
-            }
-            console.log("[chatStream] tool_calls received:", toolCalls.map((t) => t.function?.name));
-            toolCallsMap.clear();
-            yield { content: "", done: true, toolCalls };
-            return;
-          }
-        } catch { /* skip */ }
-      }
-
-      if (toolCallsMap.size > 0) {
-        const toolCalls: ToolCall[] = [];
-        for (const [, tc] of toolCallsMap) {
-          toolCalls.push({
-            id: tc.id || "",
-            type: "function",
-            function: {
-              name: tc.function?.name || "",
-              arguments: tc.function?.arguments || "{}",
-            },
-          });
-        }
-        console.log("[chatStream] tool_calls recovered (no finish_reason):", toolCalls.map((t) => t.function?.name));
-        toolCallsMap.clear();
-        yield { content: "", done: true, toolCalls };
-        return;
+        const existing = toolCallsMap.get(idx)!;
+        if (tc.id) existing.id = tc.id;
+        if (tc.function?.name) existing.function.name += tc.function.name;
+        if (tc.function?.arguments) existing.function.arguments += tc.function.arguments;
       }
     }
+
+    const content = delta.content ?? "";
+    // OpenRouter 用 delta.reasoning，多数服务商用 delta.reasoning_content
+    const thinking = delta.reasoning_content ?? delta.reasoning ?? "";
+    if (choice?.finish_reason === "tool_calls" && toolCallsMap.size > 0) {
+      return { content, thinking, toolCalls: collectToolCalls(), usage };
+    }
+    return { content, thinking, usage };
+  };
+
+  try {
+    // 读流循环只负责累积工具调用增量，不提前返回（否则 arguments 会被截断）
+    let finished = false;
+    while (!finished) {
+      const payload = await next();
+      if (payload === null) break;
+      const out = handleData(payload);
+      if (out.usage) {
+        yield { content: "", done: false, usage: out.usage };
+      }
+      if (out.content || out.thinking) {
+        yield { content: out.content, thinking: out.thinking || undefined, done: false };
+      }
+      if (out.toolCalls) {
+        console.log("[chatStream] tool_calls received:", out.toolCalls.map((t) => t.function?.name));
+        parsedOk = true;
+        yield { content: "", done: true, toolCalls: out.toolCalls };
+        return;
+      }
+      if (out.done) { finished = true; break; }
+    }
+
+    // 中止：next() 因 abort 返回 null 时不能当正常结束，必须抛出统一中止错误
+    if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
+
+    // 兜底：部分服务商不返回 finish_reason，流真正结束后再统一输出已累积的工具调用
+    if (toolCallsMap.size > 0) {
+      const toolCalls = collectToolCalls();
+      console.log("[chatStream] tool_calls recovered (no finish_reason):", toolCalls.map((t) => t.function?.name));
+      parsedOk = true;
+      yield { content: "", done: true, toolCalls };
+      return;
+    }
+    parsedOk = true;
   } finally {
     signal?.removeEventListener("abort", onAbort);
+    // 消费方提前 break（切会话/组件卸载）时流仍在上游，主动中止，避免连接与内存泄漏
+    if (!parsedOk) void invoke("chat_stream_abort", { requestId });
   }
   yield { content: "", done: true };
 }

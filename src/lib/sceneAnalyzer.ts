@@ -57,6 +57,33 @@ export async function analyzeScene(params: {
   body: string;
   currentChapterTitle?: string;
   includeHiddenProgress?: boolean;
+  /** 失败是否重试一次（默认 true；用主模型分析时可传 false 控制成本） */
+  retry?: boolean;
+  signal?: AbortSignal;
+}): Promise<SceneAnalysisResult> {
+  const { signal } = params;
+  let lastError: string | undefined;
+  const maxAttempts = params.retry === false ? 1 : 2;
+  // 失败重试一次（超时/请求失败等瞬时问题）；用户主动中止不重试
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const result = await analyzeSceneOnce(params);
+    if (result.analysis || !result.error || signal?.aborted) return result;
+    lastError = result.error;
+    if (attempt < maxAttempts) {
+      console.warn(`[sceneAnalyze] 第 ${attempt} 次失败（${result.error}），重试 1 次`);
+      await new Promise((r) => setTimeout(r, 300));
+    }
+  }
+  return { analysis: null, error: lastError };
+}
+
+async function analyzeSceneOnce(params: {
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+  body: string;
+  currentChapterTitle?: string;
+  includeHiddenProgress?: boolean;
   signal?: AbortSignal;
 }): Promise<SceneAnalysisResult> {
   const { baseUrl, apiKey, model, body, currentChapterTitle, includeHiddenProgress, signal } = params;
@@ -71,7 +98,8 @@ export async function analyzeScene(params: {
   const timer = setTimeout(() => controller.abort(new Error("场景分析请求超时")), timeoutMs);
   const onOuterAbort = () => controller.abort();
   signal?.addEventListener("abort", onOuterAbort);
-  let out = "";
+  let contentOut = "";
+  let thinkingOut = "";
   try {
     for await (const chunk of chatStream(
       messages,
@@ -81,14 +109,13 @@ export async function analyzeScene(params: {
       false,
       undefined,
       controller.signal,
-      { temperature: 0.3, max_tokens: 1500 },
+      { temperature: 0.3, max_tokens: 3000 },
     )) {
       if (controller.signal.aborted) break;
       if (chunk.done) break;
-      out += chunk.content;
-      // 兼容思考型模型（如 deepseek-v4 系列经中转）：输出可能走 reasoning_content 通道，
-      // content 为空时收集 thinking 作为分析结果，避免「模型未返回任何内容」
-      if (!chunk.content && chunk.thinking) out += chunk.thinking;
+      // content 与 thinking 分开收集：思考内容里常含 {，混入正文会导致 JSON 解析失败
+      if (chunk.content) contentOut += chunk.content;
+      if (chunk.thinking) thinkingOut += chunk.thinking;
     }
     if (controller.signal.aborted) {
       // 外层用户主动中止：视为放弃分析，不算失败
@@ -105,6 +132,8 @@ export async function analyzeScene(params: {
     clearTimeout(timer);
     signal?.removeEventListener("abort", onOuterAbort);
   }
+  // 仅当 content 完全为空时，才回退用 thinking 尝试解析（兼容只输出 reasoning_content 的中转）
+  const out = contentOut.trim() ? contentOut : thinkingOut;
   if (!out.trim()) {
     console.error("[sceneAnalyze] 未返回任何内容");
     logError("sceneAnalyze", "场景分析未返回任何内容", { model, bodyLen: body.length });

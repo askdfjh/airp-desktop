@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useProviderStore } from "@/stores/providerStore";
 import { PRESETS, PRESET_ORDER, PresetIcon } from "@/components/Settings/ProviderConfig";
+import { inferVisionModels } from "@/lib/vision";
 import type { ProviderType } from "@/types";
 
 const INPUT_STYLE: React.CSSProperties = {
@@ -181,7 +182,8 @@ export function WelcomeApiSetup({
       apiKey: key,
       baseUrl: url,
       models,
-      supportsImages: false,
+      // 按模型名自动推断视觉能力（qwen-vl/gpt-4o/gemini/claude 等），可在设置中手动勾选调整
+      visionModels: inferVisionModels(models),
       thinkingModels: [],
     });
     setActiveProvider(newId);

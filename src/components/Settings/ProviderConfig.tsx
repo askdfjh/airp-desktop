@@ -3,14 +3,15 @@ import { useProviderStore } from "@/stores/providerStore";
 import { useUIStore } from "@/stores/uiStore";
 import { fetchAvailableModels } from "@/providers/openai";
 import {
-  Plus, Trash2, Eye, EyeOff, Sparkles, Download, Check, ChevronDown, ChevronLeft,
-  Server, Brain, Users, Globe, Search, Bot, Settings2, Zap, Wrench, Shield, Cpu,
-  Wifi, Loader2, Code2, Filter, Image, Cog, ChevronRight, Pencil, X, SlidersHorizontal, RotateCcw, Database,
+  Plus, Trash2, Eye, EyeOff, Sparkles, Download, Check, ChevronDown,
+  Server, Brain, Globe, Search, Bot, Settings2, Zap, Wrench, Shield, Cpu,
+  Wifi, Loader2, Code2, Filter, Image, Cog, ChevronRight, Pencil, X,
   Info,
 } from "lucide-react";
 import { NarraModel, NarraCharacter, NarraWorld, NarraAppearance, NarraTools, NarraMcp, NarraData } from "@/components/icons/NarraIcon";
 import type { ProviderType } from "@/types";
 import type { AnimPhase } from "@/hooks/useAnimatedVisibility";
+import { visionModelsOf } from "@/lib/vision";
 import { DataPanel } from "./DataPanel";
 import { CharacterPanel } from "./CharacterPanel";
 import { WorldPanel } from "./WorldPanel";
@@ -47,14 +48,14 @@ const NAV_SUBTITLES: Record<NavKey, string> = {
   generation: "调节 AI 的创意与输出风格", data: "导出与导入全部设置", about: "免费说明与合规风险提醒",
 };
 
-export const PRESETS: Record<string, { name: string; baseUrl: string; models: string[]; supportsImages: boolean; thinkingModels: string[]; color: string }> = {
-  openai: { name: "OpenAI", baseUrl: "https://api.openai.com/v1", models: ["gpt-4o", "gpt-4o-mini"], supportsImages: true, thinkingModels: [], color: "#10a37f" },
-  deepseek: { name: "DeepSeek", baseUrl: "https://api.deepseek.com/v1", models: ["deepseek-chat", "deepseek-reasoner"], supportsImages: false, thinkingModels: ["deepseek-reasoner"], color: "#4f46e5" },
-  anthropic: { name: "Anthropic", baseUrl: "https://api.anthropic.com/v1", models: ["claude-3-5-sonnet-latest", "claude-3-5-haiku-latest", "claude-3-opus-latest"], supportsImages: true, thinkingModels: [], color: "#e879f9" },
-  google: { name: "Google", baseUrl: "https://generativelanguage.googleapis.com/v1beta", models: ["gemini-2.5-pro-exp", "gemini-2.0-flash-exp"], supportsImages: true, thinkingModels: [], color: "#ef4444" },
-  moonshot: { name: "Moonshot", baseUrl: "https://api.moonshot.cn/v1", models: ["moonshot-v1-8k", "moonshot-v1-32k", "moonshot-v1-128k"], supportsImages: false, thinkingModels: [], color: "#f97316" },
-  dashscope: { name: "DashScope", baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1", models: ["qwen-plus", "qwen-max", "qwen-turbo"], supportsImages: true, thinkingModels: [], color: "#0ea5e9" },
-  zhipuai: { name: "ZhipuAI", baseUrl: "https://open.bigmodel.cn/api/paas/v4", models: ["glm-4", "glm-4-flash", "glm-3-turbo"], supportsImages: false, thinkingModels: [], color: "#8b5cf6" },
+export const PRESETS: Record<string, { name: string; baseUrl: string; models: string[]; visionModels: string[]; thinkingModels: string[]; color: string }> = {
+  openai: { name: "OpenAI", baseUrl: "https://api.openai.com/v1", models: ["gpt-4o", "gpt-4o-mini"], visionModels: ["gpt-4o", "gpt-4o-mini"], thinkingModels: [], color: "#10a37f" },
+  deepseek: { name: "DeepSeek", baseUrl: "https://api.deepseek.com/v1", models: ["deepseek-chat", "deepseek-reasoner"], visionModels: [], thinkingModels: ["deepseek-reasoner"], color: "#4f46e5" },
+  anthropic: { name: "Anthropic", baseUrl: "https://api.anthropic.com/v1", models: ["claude-3-5-sonnet-latest", "claude-3-5-haiku-latest", "claude-3-opus-latest"], visionModels: ["claude-3-5-sonnet-latest", "claude-3-5-haiku-latest", "claude-3-opus-latest"], thinkingModels: [], color: "#e879f9" },
+  google: { name: "Google", baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai", models: ["gemini-2.5-pro-exp", "gemini-2.0-flash-exp"], visionModels: ["gemini-2.5-pro-exp", "gemini-2.0-flash-exp"], thinkingModels: [], color: "#ef4444" },
+  moonshot: { name: "Moonshot", baseUrl: "https://api.moonshot.cn/v1", models: ["moonshot-v1-8k", "moonshot-v1-32k", "moonshot-v1-128k"], visionModels: [], thinkingModels: [], color: "#f97316" },
+  dashscope: { name: "DashScope", baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1", models: ["qwen-plus", "qwen-max", "qwen-turbo", "qwen-vl-max", "qwen-vl-plus"], visionModels: ["qwen-vl-max", "qwen-vl-plus"], thinkingModels: [], color: "#0ea5e9" },
+  zhipuai: { name: "ZhipuAI", baseUrl: "https://open.bigmodel.cn/api/paas/v4", models: ["glm-4", "glm-4-flash", "glm-3-turbo", "glm-4v"], visionModels: ["glm-4v"], thinkingModels: [], color: "#8b5cf6" },
   openrouter: {
     name: "OpenRouter",
     baseUrl: "https://openrouter.ai/api/v1",
@@ -67,7 +68,7 @@ export const PRESETS: Record<string, { name: string; baseUrl: string; models: st
       "google/gemini-2.5-flash",
       "meta-llama/llama-3.3-70b-instruct"
     ],
-    supportsImages: true,
+    visionModels: ["openai/gpt-4o", "openai/gpt-4o-mini", "anthropic/claude-3.5-sonnet", "google/gemini-2.5-flash"],
     thinkingModels: [],
     color: "#f59e0b"
   },
@@ -87,11 +88,11 @@ export const PRESETS: Record<string, { name: string; baseUrl: string; models: st
       "kimi-k3",
       "qwen3.7-max"
     ],
-    supportsImages: true,
+    visionModels: ["gpt-5.5", "gpt-5.4-pro", "claude-opus-5", "claude-sonnet-5", "claude-sonnet-4.6", "gemini-3.6-flash"],
     thinkingModels: ["gpt-5.5", "gpt-5.4-pro", "claude-opus-5", "deepseek-v4-pro"],
     color: "#06b6d4"
   },
-  custom: { name: "自定义", baseUrl: "", models: [], supportsImages: false, thinkingModels: [], color: "#6b7280" },
+  custom: { name: "自定义", baseUrl: "", models: [], visionModels: [], thinkingModels: [], color: "#6b7280" },
 };
 
 export const PRESET_ORDER: ProviderType[] = ["openai", "deepseek", "anthropic", "google", "moonshot", "dashscope", "zhipuai", "openrouter", "opencode"];
@@ -278,8 +279,8 @@ function ModelsSection() {
     const newId = crypto.randomUUID();
     addProvider({
       id: newId, type, name: p.name,
-      apiKey: '', baseUrl: p.baseUrl, models: [...p.models],
-      supportsImages: p.supportsImages,
+      apiKey: "", baseUrl: p.baseUrl, models: [...p.models],
+      visionModels: [...p.visionModels],
       thinkingModels: [...p.thinkingModels],
     });
     setSelectedId(newId);
@@ -605,7 +606,9 @@ interface ProviderDetailProps {
   setActiveModel: (m: string) => void;
   updateProvider: (id: string, p: Partial<{
     id: string; name: string; type: ProviderType; apiKey: string; baseUrl: string;
-    models: string[]; supportsImages: boolean; thinkingModels: string[];
+    models: string[]; visionModels: string[]; supportsImages: boolean; thinkingModels: string[];
+    thinkingParam: "auto" | "send" | "omit"; toolsUnsupportedModels: string[];
+    contextWindow: number;
   }>) => void;
   removeProvider: (id: string) => void;
   toggleModel: (providerId: string, model: string) => void;
@@ -648,8 +651,7 @@ function ProviderDetail({
   const hasFetched = fetched.length > 0;
   const fetchingNow = !!fetching[p.id];
   const fetchErr = fetchError[p.id] || '';
-  const Icon = PRESET_ICONS[p.type] || Server;
-  const autoImages = PRESETS[p.type]?.supportsImages ?? false;
+  const visionModels = visionModelsOf(p);
   const enabled = enabledProviders[p.id] ?? true;
 
   const [editingName, setEditingName] = useState(false);
@@ -657,10 +659,6 @@ function ProviderDetail({
   const [showFetchModal, setShowFetchModal] = useState(false);
   const [modalSearch, setModalSearch] = useState("");
 
-  const statusLabelMap: Record<ConnectionStatus, string> = {
-    unknown: '未检测', checking: '检测中...', online: '连接正常',
-    offline: '连接失败', invalid_key: 'API Key 无效',
-  };
   const statusColor = status === 'online' ? '#22c55e' : status === 'offline' ? '#ef4444' : status === 'invalid_key' ? '#f59e0b' : 'var(--seed-muted)';
 
   const modelGroups = useMemo<{ group: string; items: string[] }[]>(() => groupModels(p.models), [p.models]);
@@ -843,6 +841,51 @@ function ProviderDetail({
           )}
         </div>
 
+        {/* Thinking 参数策略 */}
+        <div>
+          <label style={{ fontSize: 'var(--fs-12)', fontWeight: 600, color: 'var(--seed-fg)', display: 'block', marginBottom: 8 }}>
+            思考参数（thinking）
+          </label>
+          <CustomSelect
+            value={p.thinkingParam ?? 'auto'}
+            onChange={(v) => updateProvider(p.id, { thinkingParam: v })}
+            options={[
+              { value: 'auto', label: '自动（仅思考模型发送）' },
+              { value: 'send', label: '始终发送' },
+              { value: 'omit', label: '不发送（兼容严格接口）' },
+            ]}
+          />
+          <div style={{ fontSize: 'var(--fs-10)', color: 'var(--seed-muted)', marginTop: 6 }}>
+            接口因 thinking 字段返回 400 时会自动切换为「不发送」。
+          </div>
+        </div>
+
+        {/* 上下文窗口 */}
+        <div>
+          <label style={{ fontSize: 'var(--fs-12)', fontWeight: 600, color: 'var(--seed-fg)', display: 'block', marginBottom: 8 }}>
+            上下文窗口（token）
+          </label>
+          <input
+            type="number"
+            min={1000}
+            step={1000}
+            value={p.contextWindow ?? 128000}
+            onChange={(e) => {
+              const n = Number(e.target.value);
+              updateProvider(p.id, { contextWindow: Number.isFinite(n) && n > 0 ? Math.floor(n) : 128000 });
+            }}
+            placeholder="128000"
+            style={{
+              width: '100%', color: 'var(--seed-fg)', background: 'var(--seed-input-bg)',
+              fontSize: 'var(--fs-12)', padding: '10px 12px', borderRadius: 14,
+              border: '1px solid var(--seed-border)', outline: 'none',
+            }}
+          />
+          <div style={{ fontSize: 'var(--fs-10)', color: 'var(--seed-muted)', marginTop: 6 }}>
+            达到窗口 90% 时提示整理记忆；默认 128000。
+          </div>
+        </div>
+
         {/* Models Section */}
         <div>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
@@ -852,15 +895,20 @@ function ProviderDetail({
                 fontSize: 'var(--fs-10)', color: 'var(--seed-muted)',
                 background: 'var(--seed-hover-bg)', padding: '1px 7px', borderRadius: 10,
               }}>{p.models.length}</span>
+              <span style={{
+                fontSize: 'var(--fs-10)', color: 'var(--seed-accent)',
+                background: 'var(--seed-accent-bg)', padding: '1px 7px', borderRadius: 10,
+              }}>
+                <Image size={10} style={{ verticalAlign: -1, marginRight: 3 }} />视觉 {visionModels.length}
+              </span>
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
               <button
-                onClick={() => updateProvider(p.id, { supportsImages: !p.supportsImages })}
-                title='视觉支持'
+                onClick={() => updateProvider(p.id, { visionModels: [] })}
+                title='清除全部视觉标记'
                 style={{
                   width: 24, height: 24, borderRadius: 6, border: 'none', cursor: 'pointer',
-                  background: p.supportsImages ? 'var(--seed-accent-bg)' : 'var(--seed-surface)',
-                  color: p.supportsImages ? 'var(--seed-accent)' : 'var(--seed-muted)',
+                  background: 'transparent', color: 'var(--seed-muted)',
                   display: 'flex', alignItems: 'center', justifyContent: 'center',
                 }}
               >
@@ -963,6 +1011,24 @@ function ProviderDetail({
                             fontWeight: isActive ? 600 : 400,
                             overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
                           }}>{m}</span>
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              const vm = visionModelsOf(p);
+                              const has = vm.includes(m);
+                              updateProvider(p.id, { visionModels: has ? vm.filter((x) => x !== m) : [...vm, m] });
+                            }}
+                            title={visionModels.includes(m) ? '该模型支持图片，点击取消' : '点击标记为支持图片'}
+                            style={{
+                              width: 20, height: 20, borderRadius: 4, border: 'none', cursor: 'pointer',
+                              background: 'transparent',
+                              color: visionModels.includes(m) ? 'var(--seed-accent)' : 'var(--seed-muted)',
+                              display: 'flex', alignItems: 'center', justifyContent: 'center',
+                              opacity: visionModels.includes(m) ? 1 : 0.45,
+                            }}
+                          >
+                            <Image size={10} />
+                          </button>
                           <button
                             onClick={(e) => {
                               e.stopPropagation();
@@ -1276,11 +1342,9 @@ export function ProviderConfigPanel({ phase = "in" }: { phase?: AnimPhase }) {
   // Android 无自绘标题栏（TitleBar 不渲染），设置面板需从顶部 0 开始
   const isAndroid = typeof navigator !== "undefined" && /Android/i.test(navigator.userAgent);
   const { setSettingsOpen } = useUIStore();
-  const { providers, activeProviderId, activeModel, setActiveProvider, setActiveModel } = useProviderStore();
+  const { activeProviderId } = useProviderStore();
   const [activeTab, setActiveTab] = useState<NavKey>("models");
   const rightContentRef = useRef<HTMLDivElement>(null);
-
-  const activeProvider = providers.find((p) => p.id === activeProviderId);
 
   useEffect(() => {
     const el = rightContentRef.current;

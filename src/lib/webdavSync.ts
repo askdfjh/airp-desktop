@@ -4,9 +4,11 @@ import {
   mergeWorldBooks,
   mergeCharacterCards,
   restoreConversations,
+  loadSyncTombstones,
   getAppSetting,
   setAppSetting,
   type ConversationsSnapshot,
+  type SyncTombstone,
 } from "@/lib/db";
 
 /** WebDAV 云端同步：三组独立文件（对应 AIRP-移动端开发日志 P1 同步架构） */
@@ -40,50 +42,70 @@ export interface SyncFile {
 export interface WorldBooksData {
   worldBooks: Record<string, unknown>[];
   worldBookEntries: Record<string, unknown>[];
+  tombstones?: SyncTombstone[];
 }
 
 export interface CharacterCardsData {
   characterCards: Record<string, unknown>[];
+  tombstones?: SyncTombstone[];
 }
 
-/** 生成本组数据快照（原始行，含 isBuiltin 等标记） */
+/** 生成本组数据快照（原始行，含 isBuiltin 等标记；墓碑随组上传，删除才能传播） */
 export async function buildWorldBooksData(): Promise<WorldBooksData> {
-  const s = await snapshotSettingsTables(["worldBooks", "worldBookEntries"]);
-  return { worldBooks: s.worldBooks ?? [], worldBookEntries: s.worldBookEntries ?? [] };
+  const [s, tombstones] = await Promise.all([
+    snapshotSettingsTables(["worldBooks", "worldBookEntries"]),
+    loadSyncTombstones(["world_books", "world_book_entries"]),
+  ]);
+  return { worldBooks: s.worldBooks ?? [], worldBookEntries: s.worldBookEntries ?? [], tombstones };
 }
 
 export async function buildCharacterCardsData(): Promise<CharacterCardsData> {
-  const s = await snapshotSettingsTables(["characterCards"]);
-  return { characterCards: s.characterCards ?? [] };
+  const [s, tombstones] = await Promise.all([
+    snapshotSettingsTables(["characterCards"]),
+    loadSyncTombstones(["character_cards"]),
+  ]);
+  return { characterCards: s.characterCards ?? [], tombstones };
 }
 
 export async function buildConversationsData(): Promise<ConversationsSnapshot> {
   return snapshotConversations();
 }
 
-/** 组级时间戳：本组所有行的最新修改时间（无 updatedAt 的表用 createdAt） */
+/** 取行集最大时间戳（reduce 实现，避免 Math.max 展开超大数组触发 RangeError） */
+function maxTimestamp(rows: Record<string, unknown>[] | undefined, field: string): number {
+  return (rows ?? []).reduce((max, r) => Math.max(max, Number(r[field]) || 0), 0);
+}
+
+/** 组级时间戳：本组所有行（含墓碑）的最新修改时间（无 updatedAt 的用 createdAt） */
 export function computeGroupUpdatedAt(group: SyncGroup, data: unknown): number {
   if (group === "worldbooks") {
     const d = data as WorldBooksData;
     return Math.max(
-      0,
-      ...(d.worldBooks ?? []).map((r) => Number(r.updatedAt) || 0),
-      ...(d.worldBookEntries ?? []).map((r) => Number(r.updatedAt) || 0)
+      maxTimestamp(d.worldBooks, "updatedAt"),
+      maxTimestamp(d.worldBookEntries, "updatedAt"),
+      maxTimestamp(d.tombstones, "deletedAt"),
     );
   }
   if (group === "charactercards") {
     const d = data as CharacterCardsData;
-    return Math.max(0, ...(d.characterCards ?? []).map((r) => Number(r.updatedAt) || 0));
+    return Math.max(
+      maxTimestamp(d.characterCards, "updatedAt"),
+      maxTimestamp(d.tombstones, "deletedAt"),
+    );
   }
   const d = data as ConversationsSnapshot;
-  return Math.max(
+  const messageTs = (d.messages ?? []).reduce(
+    (max, r) => Math.max(max, Number(r.updatedAt ?? r.createdAt) || 0),
     0,
-    ...(d.sessions ?? []).map((r) => Number(r.updatedAt) || 0),
-    ...(d.messages ?? []).map((r) => Number(r.createdAt) || 0),
-    ...(d.favorites ?? []).map((r) => Number(r.createdAt) || 0),
-    ...(d.sessionCharacters ?? []).map((r) => Number(r.createdAt) || 0),
-    ...(d.sessionCharacterCards ?? []).map((r) => Number(r.createdAt) || 0),
-    ...(d.characterArcs ?? []).map((r) => Number(r.createdAt) || 0)
+  );
+  return Math.max(
+    maxTimestamp(d.sessions, "updatedAt"),
+    messageTs,
+    maxTimestamp(d.favorites, "createdAt"),
+    maxTimestamp(d.sessionCharacters, "createdAt"),
+    maxTimestamp(d.sessionCharacterCards, "createdAt"),
+    maxTimestamp(d.characterArcs, "createdAt"),
+    maxTimestamp(d.tombstones, "deletedAt"),
   );
 }
 
@@ -102,18 +124,19 @@ export function parseSyncFile(raw: string): SyncFile {
   return f as SyncFile;
 }
 
-/** 合并导入（INSERT OR IGNORE，同 ID 跳过，不覆盖现有）；返回中文摘要 */
+/** 合并导入（按 updatedAt 逐行 upsert：谁新用谁；先应用墓碑删除）；返回中文摘要 */
 export async function mergeSyncData(group: SyncGroup, data: unknown): Promise<string> {
   if (group === "worldbooks") {
     const { books, entries } = await mergeWorldBooks(data as WorldBooksData);
-    return `规则书 ${books} 本 / 词条 ${entries} 条`;
+    return `规则书 ${books} 本 / 词条 ${entries} 条（含更新）`;
   }
   if (group === "charactercards") {
-    const n = await mergeCharacterCards((data as CharacterCardsData).characterCards ?? []);
-    return `角色卡 ${n} 张`;
+    const d = data as CharacterCardsData;
+    const n = await mergeCharacterCards(d.characterCards ?? [], d.tombstones ?? []);
+    return `角色卡 ${n} 张（含更新）`;
   }
   await restoreConversations(data as ConversationsSnapshot);
-  return "会话与消息已合并（同 ID 跳过）";
+  return "会话与消息已按修改时间合并（删除已同步）";
 }
 
 /* ---------- 同步配置与状态持久化（app_settings） ---------- */

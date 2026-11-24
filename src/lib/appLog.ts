@@ -24,6 +24,10 @@ let memLogs: RuntimeLogEntry[] = [];
 let pending: RuntimeLogEntry[] = [];
 let flushTimer: ReturnType<typeof setTimeout> | null = null;
 let logPathPromise: Promise<string> | null = null;
+// 串行化落盘：定时 flush 与退出 flush 可能并发，避免 append 交错丢行
+let flushChain: Promise<void> = Promise.resolve();
+// 日志文件行数（内存计数，-1 表示尚未探测）：避免每次落盘都读取整个文件
+let fileLineCount = -1;
 
 /** 惰性解析 LOG 文件绝对路径（AppData 下，落在 fs:scope $APPDATA/** 允许范围） */
 async function resolveLogPath(): Promise<string> {
@@ -56,7 +60,7 @@ function safeStringify(v: unknown): string {
   }
 }
 
-/** 把一批日志追加到 LOG 文件；文件行数超上限时重写为仅保留末尾（避免无限膨胀） */
+/** 把一批日志追加到 LOG 文件；行数用内存计数维护，超过上限时才读取并截断 */
 async function flushBatch(lines: string[]): Promise<void> {
   if (lines.length === 0) return;
   try {
@@ -64,15 +68,27 @@ async function flushBatch(lines: string[]): Promise<void> {
     if (!path) return;
     const { writeTextFile, readTextFile } = await import("@tauri-apps/plugin-fs");
     await writeTextFile(path, lines.join("\n") + "\n", { append: true });
-    try {
-      const raw = await readTextFile(path);
-      const all = raw.split("\n");
-      if (all.length > MAX_FILE_LINES + 500) {
+    if (fileLineCount < 0) {
+      // 首次落盘探测一次文件行数，之后只在内存里累加
+      try {
+        const raw = await readTextFile(path);
+        fileLineCount = raw.split("\n").length;
+      } catch {
+        fileLineCount = lines.length;
+      }
+    } else {
+      fileLineCount += lines.length;
+    }
+    if (fileLineCount > MAX_FILE_LINES + 500) {
+      try {
+        const raw = await readTextFile(path);
+        const all = raw.split("\n");
         const tail = all.slice(-MAX_FILE_LINES);
         await writeTextFile(path, tail.join("\n") + (tail.length ? "\n" : ""));
+        fileLineCount = tail.length;
+      } catch {
+        /* 截断失败不影响主流程 */
       }
-    } catch {
-      /* 截断失败不影响主流程 */
     }
   } catch {
     /* LOG 写入失败不应影响应用 */
@@ -83,7 +99,8 @@ function doFlush(): void {
   if (pending.length === 0) return;
   const batch = pending;
   pending = [];
-  void flushBatch(batch.map(formatLine));
+  const lines = batch.map(formatLine);
+  flushChain = flushChain.then(() => flushBatch(lines));
 }
 
 function scheduleFlush(): void {
@@ -118,15 +135,25 @@ export function getLogs(n = 200): RuntimeLogEntry[] {
   return memLogs.slice(-n).reverse();
 }
 
+/** 内存中已有的日志条数（日志面板/诊断用） */
+export function getLogCount(): number {
+  return memLogs.length;
+}
+
 /** 格式化日志文本（供导出/复制，不含任何密钥） */
 export function logsToText(entries = memLogs): string {
   return entries.map(formatLine).join("\n") + (entries.length ? "\n" : "");
 }
 
-/** 立即落盘 + 清空内存（清空按钮 / 退出前调用） */
+/** 立即落盘（保留内存日志，避免日志面板内容消失）；退出/切后台前调用 */
 export function flushLogs(): void {
   doFlush();
-  memLogs = [];
+}
+
+/** 立即落盘并等待写入完成（窗口关闭前调用，确保最后一批日志不丢） */
+export async function flushLogsAsync(): Promise<void> {
+  doFlush();
+  await flushChain;
 }
 
 export function clearLogs(): void {
@@ -148,5 +175,13 @@ export function initRuntimeLog(): void {
   window.addEventListener("unhandledrejection", (ev) => {
     const reason = ev.reason instanceof Error ? `${ev.reason.message}${ev.reason.stack ? `\n${ev.reason.stack}` : ""}` : String(ev.reason ?? "未捕获的 Promise 拒绝");
     logError("unhandled-rejection", reason);
+  });
+
+  // 关闭/切后台时把待写日志立即落盘，避免丢失最后一批（Android WebView 尤其容易直接被杀）
+  const flushOnExit = () => flushLogs();
+  window.addEventListener("pagehide", flushOnExit);
+  window.addEventListener("beforeunload", flushOnExit);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") flushLogs();
   });
 }

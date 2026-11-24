@@ -41,7 +41,12 @@ Copy-Item dist\assets gen\android\app\src\main\assets\ -Recurse -Force
 # 6. 打包（在 gen\android 目录）
 # 必须跳过 rust 任务（本机无 npm.bat，Tauri gradle 插件启动 npm 失败；.so 已手动就位）
 # jniLibs 变化后 gradle 增量会漏 → 用 clean 或 --rerun-tasks
-gradlew.bat clean assembleArm64Release -Pairp.android.allowDebugReleaseSigning=true -x rustBuildArm64Release -x rustBuildUniversalRelease
+# release 构建最耗时的两步：R8 minify（不可跳过）+ lintVital（对打包无用，跳过可省 30s-1min）
+# lintVitalArm64Release 是聚合任务，跳过它整条 lint 链即被切断
+# 注意：环境变量已设置（AIRP_KEYSTORE_PASS / AIRP_KEYSTORE_ALIAS_PASS）时正式签名自动生效，不要带 -P 回退参数
+# （-Pairp.android.allowDebugReleaseSigning=true 在 PowerShell 会被拆坏报 "Task '.android...' not found"，
+#   仅当环境变量缺失需 debug 签名回退时才用，且必须加引号："-Pairp.android.allowDebugReleaseSigning=true"）
+gradlew.bat clean assembleArm64Release -x rustBuildArm64Release -x rustBuildUniversalRelease -x lintVitalArm64Release -x lintVitalReportArm64Release -x lintVitalAnalyzeArm64Release
 
 # 7. 安装
 adb install -r app\build\outputs\apk\arm64\release\app-arm64-release.apk

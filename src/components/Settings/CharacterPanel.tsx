@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { Users, Trash2, Edit3, Sparkles, User, RefreshCw, Search, Send, Wand2 } from "lucide-react";
+import { Users, Trash2, Edit3, Sparkles, User, Search, Send, Wand2 } from "lucide-react";
 import { useCharacterStore } from "@/stores/characterStore";
 import { useSessionStore } from "@/stores/sessionStore";
 import { useUIStore } from "@/stores/uiStore";
@@ -31,7 +31,7 @@ function buildCharacterPrompt(c: Character, arcs: CharacterArc[]): string {
 }
 
 export function CharacterPanel() {
-  const { characters, loadCharactersFromDb, updateCharacter, removeCharacter, loadArcs, arcs, clearWorldArcs, restoreDefaultCharacters, cards, loadFromDb, updateCard, removeCard, trashCards, loadTrashFromDb, restoreCardFromTrash, purgeCardFromTrash, clearExpiredTrash } = useCharacterStore();
+  const { characters, loadCharactersFromDb, updateCharacter, removeCharacter, loadArcs, arcs, clearWorldArcs, cards, loadFromDb, updateCard, removeCard, trashCards, loadTrashFromDb, restoreCardFromTrash, purgeCardFromTrash } = useCharacterStore();
   const [viewTab, setViewTab] = useState<"char" | "extracted" | "trash">("char");
   const isAndroid = typeof navigator !== "undefined" && /Android/i.test(navigator.userAgent);
   // 窄屏（手机）：左右分栏改为上下堆叠
@@ -50,7 +50,6 @@ export function CharacterPanel() {
   const [searchQuery, setSearchQuery] = useState("");
 
   const setCreateMode = useUIStore((s) => s.setCreateMode);
-  const notify = useUIStore((s) => s.notify);
   const openCreateMode = () => {
     useCreateStore.getState().open("character");
     setCreateMode("character");
@@ -86,8 +85,6 @@ export function CharacterPanel() {
     : characters;
   const builtinChars = filtered.filter(c => c.isBuiltin);
   const myChars = filtered.filter(c => !c.isBuiltin);
-
-  const resetForm = () => {};
 
   const startEdit = (c: Character) => {
     setEditName(c.name); setEditAppearance(c.appearance);

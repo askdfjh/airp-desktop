@@ -1,15 +1,13 @@
 import { useState, useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
-import { Brain, ChevronDown, Check, Feather, Search, WrapText, Square, Wifi, Settings, Sparkles } from "lucide-react";
-import { NarraTheme, NarraFont, NarraSession, NarraWorldInfo } from "@/components/icons/NarraIcon";
+import { Brain, ChevronDown, Check, Feather, WrapText, Square, Wifi, Settings, Sparkles } from "lucide-react";
+import { NarraSession, NarraWorldInfo } from "@/components/icons/NarraIcon";
 import { useUIStore } from "@/stores/uiStore";
 import { useProviderStore } from "@/stores/providerStore";
 import { useSessionStore } from "@/stores/sessionStore";
 import { useGenerationStore } from "@/stores/generationStore";
-import { setToolsEnabled } from "@/hooks/useChat";
 import { setAppSetting } from "@/lib/db";
-import { runCompression, stopCompress, CONTEXT_WINDOW_TOKENS, COMPRESS_ALLOW_PCT } from "@/lib/contextCompress";
-import { isThinkingModel } from "@/providers/openai";
+import { runCompression, stopCompress, getContextWindowTokens, COMPRESS_ALLOW_PCT } from "@/lib/contextCompress";
 import { SessionPopup } from "./SessionPopup";
 import { SearchPanel } from "./SearchPanel";
 import { WorldInfoPanel } from "./WorldInfoPanel";
@@ -21,7 +19,7 @@ type OpenMenu = "provider" | "model" | "style" | null;
 type FunctionBarMode = "adventure" | "blank";
 
 export function FunctionBar({ mode = "adventure", historyTokens = 0 }: { mode?: FunctionBarMode; historyTokens?: number }) {
-  const { theme, setTheme, messageFontSize, setMessageFontSize, settingsOpen, setSettingsOpen, webSearchOn, setWebSearchOn, effectiveTheme, toast, toastAction, notify } = useUIStore();
+  const { settingsOpen, setSettingsOpen, webSearchOn, setWebSearchOn, effectiveTheme, toast, toastAction, notify } = useUIStore();
   const { providers, activeProviderId, activeModel, setActiveProvider, setActiveModel, enabledProviders } = useProviderStore();
   const { presets, activePresetId, setActivePreset } = useGenerationStore();
   const activePreset = presets.find((p) => p.id === activePresetId) || null;
@@ -93,8 +91,8 @@ export function FunctionBar({ mode = "adventure", historyTokens = 0 }: { mode?: 
   const isBlank = mode === "blank" || (activeSession?.kind ?? "adventure") === "blank";
   // 文本格式开启：冒险会话，或空白会话开启了格式开关（formatEnabled）
   const hasFormat = !isBlank || !!activeSession?.formatEnabled;
-  // 上下文占用百分比（基于 128K 上下文窗口；达到 90% 才允许保存记忆）
-  const pct = Math.min(100, Math.round((historyTokens || 0) / CONTEXT_WINDOW_TOKENS * 100));
+  // 上下文占用百分比（按当前模型的上下文窗口计算；达到 90% 才允许保存记忆）
+  const pct = Math.min(100, Math.round((historyTokens || 0) / getContextWindowTokens() * 100));
 
   // 点击外部 / Esc 关闭下拉
   useEffect(() => {
@@ -145,28 +143,11 @@ export function FunctionBar({ mode = "adventure", historyTokens = 0 }: { mode?: 
   }, [showSessionPopup, showSearch, showWorldInfo, openMenu]);
 
   // Cycle theme
-  const cycleTheme = () => {
-    const next = theme === "dark" ? "light" : theme === "light" ? "system" : "dark";
-    setTheme(next);
-    const labels = { dark: "深色", light: "浅色", system: "跟随系统" };
-    showToast(`已切换至${labels[next]}主题`);
-  };
-
   // Cycle font size
-  const fontSizes = ["xs", "sm", "md", "lg", "xl"] as const;
-  const fontLabels: Record<string, string> = { xs: "最小", sm: "小", md: "中", lg: "大", xl: "最大" };
-  const cycleFontSize = () => {
-    const currentIdx = fontSizes.indexOf(messageFontSize);
-    const nextIdx = (currentIdx + 1) % fontSizes.length;
-    setMessageFontSize(fontSizes[nextIdx]);
-    showToast(`字体大小：${fontLabels[fontSizes[nextIdx]]}`);
-  };
-
   // Toggle web search
   const toggleWebSearch = () => {
     const next = !webSearchOn;
     setWebSearchOn(next);
-    setToolsEnabled(next);
     setAppSetting("web_search_enabled", next ? "1" : "0");
     showToast(next ? "联网搜索已开启" : "联网搜索已关闭");
   };
@@ -323,24 +304,9 @@ export function FunctionBar({ mode = "adventure", historyTokens = 0 }: { mode?: 
           <Settings size={16} />
         </button>
 
-        {/* Theme */}
-        <button className="seed-func-btn" disabled={compressing} data-tooltip="深/浅主题" onClick={cycleTheme}>
-          <NarraTheme size={16} />
-        </button>
-
-        {/* Font size */}
-        <button className="seed-func-btn" disabled={compressing} data-tooltip="字体大小" onClick={cycleFontSize}>
-          <NarraFont size={16} />
-        </button>
-
         {/* Session management */}
         <button className="seed-func-btn" disabled={compressing} data-tooltip="会话管理" onClick={() => setShowSessionPopup(true)}>
           <NarraSession size={16} />
-        </button>
-
-        {/* Search messages */}
-        <button className={"seed-func-btn" + (showSearch ? " seed-func-btn--active" : "")} disabled={compressing} data-tooltip="搜索消息" onClick={() => { setOpenMenu(null); setShowSearch((v) => !v); }}>
-          <Search size={16} />
         </button>
 
         {/* 章节排版开关：仅空白会话显示（开启后仅启用章节分隔线）；冒险会话固定格式排版，不显示 */}

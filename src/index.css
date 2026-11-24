@@ -2564,3 +2564,214 @@ details > :not(summary) { margin-top: 6px; }
     animation: none;
   }
 }
+
+/* --- 附件选择器样式 --- */
+.seed-attachment-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.seed-attachment-btns {
+  display: flex;
+  gap: 4px;
+}
+
+.seed-attachment-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--seed-muted);
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+
+.seed-attachment-btn:hover:not(:disabled) {
+  background: var(--seed-hover-bg);
+  color: var(--seed-text);
+}
+
+.seed-attachment-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+/* 紧凑模式：输入框左侧按钮 */
+.seed-attachment-compact {
+  display: flex;
+  flex-direction: row;
+}
+
+.seed-attachment-compact-btns {
+  display: flex;
+  gap: 2px;
+}
+
+.seed-attachment-compact-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border: none;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--seed-muted);
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+
+.seed-attachment-compact-btn:hover:not(:disabled) {
+  background: var(--seed-hover-bg);
+  color: var(--seed-text);
+}
+
+.seed-attachment-compact-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+/* 附件预览行（输入框下方） */
+.seed-attachment-preview-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 0;
+  border-top: 1px solid var(--seed-border);
+  margin-top: 4px;
+}
+
+.seed-attachment-preview {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.seed-attachment-item {
+  position: relative;
+}
+
+.seed-attachment-image {
+  position: relative;
+  width: 64px;
+  height: 64px;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid var(--seed-border);
+}
+
+.seed-attachment-image img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.seed-attachment-file {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--seed-surface);
+  border: 1px solid var(--seed-border);
+  color: var(--seed-text);
+  font-size: 12px;
+  max-width: 200px;
+}
+
+.seed-attachment-filename {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.seed-attachment-remove {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: none;
+  background: var(--danger, #ef4444);
+  color: white;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.15s;
+  z-index: 1;
+}
+
+.seed-attachment-item:hover .seed-attachment-remove {
+  opacity: 1;
+}
+
+.seed-attachment-remove:hover {
+  background: color-mix(in srgb, var(--danger, #ef4444) 80%, black);
+}
+
+.seed-attachment-error {
+  font-size: 11px;
+  color: var(--danger, #ef4444);
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--danger-bg, rgba(239,68,68,0.12));
+}
+
+.seed-spin {
+  animation: seed-spin 1s linear infinite;
+}
+
+@keyframes seed-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+/* --- 消息中的图片样式 --- */
+.seed-msg-images {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.seed-msg-image {
+  max-width: 240px;
+  max-height: 240px;
+  border-radius: 10px;
+  border: 1px solid var(--seed-border);
+  object-fit: contain;
+  cursor: pointer;
+  transition: transform 0.15s;
+}
+
+.seed-msg-image:hover {
+  transform: scale(1.02);
+}
+
+/* 移动端适配 */
+@media (max-width: 640px) {
+  .seed-msg-image {
+    max-width: 180px;
+    max-height: 180px;
+  }
+  
+  .seed-attachment-image {
+    width: 56px;
+    height: 56px;
+  }
+  
+  .seed-attachment-file {
+    max-width: 150px;
+    font-size: 11px;
+    padding: 5px 8px;
+  }
+}

@@ -232,7 +232,6 @@ export const useUIStore = create<UIState>()(
       // appPhase/onboardingStep/selected* 每次启动由 AppShell 根据有无活跃会话重新判定
       partialize: (s) => ({
         sidebarOpen: s.sidebarOpen,
-        settingsOpen: s.settingsOpen,
         theme: s.theme,
         messageFontSize: s.messageFontSize,
         webSearchOn: s.webSearchOn,
@@ -243,6 +242,12 @@ export const useUIStore = create<UIState>()(
         ensembleGuardOn: s.ensembleGuardOn,
         hiddenProgressOn: s.hiddenProgressOn,
         randomWorldEventOn: s.randomWorldEventOn,
+      }),
+      // 旧版本曾持久化 settingsOpen；恢复时强制关闭，避免启动直接弹设置面板
+      merge: (persisted, current) => ({
+        ...current,
+        ...((persisted ?? {}) as Partial<UIState>),
+        settingsOpen: false,
       }),
     },
   ),

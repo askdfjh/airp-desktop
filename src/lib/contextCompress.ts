@@ -1,17 +1,26 @@
 import type { Message, Session, SessionEntry } from "@/types";
 import { chatStream } from "@/providers/openai";
-import { loadMessages, updateSession, hardDeleteSession } from "./db";
+import { loadMessages, hardDeleteSession } from "./db";
 import { extractCharacters, saveExtractedCharacters, estimateTokens, type ExtractedCharacterInfo } from "./characterExtract";
 import { extractSessionEntries, mergeSessionEntries } from "./sessionEntryExtract";
 import { useProviderStore } from "@/stores/providerStore";
 import { useSessionStore } from "@/stores/sessionStore";
 import { useUIStore } from "@/stores/uiStore";
 import { useWorldStore } from "@/stores/worldStore";
+import { bg } from "./bg";
 
 /** 压缩时保留的最近消息条数（原文不摘要） */
 export const KEEP_RECENT = 30;
-/** 模型上下文窗口（token）基准：按主流 128K 计（上下文占用百分比的分母） */
-export const CONTEXT_WINDOW_TOKENS = 128000;
+/** 模型上下文窗口（token）基准：读当前模型配置，读不到按主流 128K 计 */
+export const DEFAULT_CONTEXT_WINDOW_TOKENS = 128000;
+
+/** 读取当前模型配置的上下文窗口；未配置时回退 128K。 */
+export function getContextWindowTokens(): number {
+  const ps = useProviderStore.getState();
+  const p = ps.providers.find((x) => x.id === ps.activeProviderId);
+  const v = p?.contextWindow;
+  return typeof v === "number" && v > 0 ? v : DEFAULT_CONTEXT_WINDOW_TOKENS;
+}
 /** 达到窗口的此百分比（%）才提示 / 允许保存记忆 */
 export const COMPRESS_ALLOW_PCT = 90;
 /** 压缩超时（毫秒） */
@@ -20,6 +29,8 @@ export const COMPRESS_TIMEOUT_MS = 90_000;
 export const REMIND_COOLDOWN_MS = 30 * 60 * 1000;
 /** 摘要窗口文本总字符上限 */
 const SUMMARY_WINDOW_CHARS = 20000;
+/** 分块摘要的单块字符上限（超出则分块 map-reduce，避免只总结窗口开头） */
+const SUMMARY_CHUNK_CHARS = 15000;
 /** 提取 + 摘要两段 prompt 的固定开销（token 粗估） */
 const PROMPT_OVERHEAD_TOKENS = 1600;
 
@@ -92,14 +103,83 @@ function buildSummaryWindowText(window: Message[]): string {
   return out.join("\n");
 }
 
+/** 把摘要窗口均匀切成多块（每块约 15000 字符），用于 map-reduce 摘要。 */
+function buildSummaryWindowChunks(window: Message[]): string[] {
+  const chunks: string[] = [];
+  let lines: string[] = [];
+  let total = 0;
+  for (const m of window) {
+    if (m.role === "system") continue;
+    const label = m.role === "user" ? "玩家" : "AI";
+    const text = (m.content || "").slice(0, 800);
+    const line = `${label}：${text}`;
+    if (total + line.length > SUMMARY_CHUNK_CHARS && lines.length > 0) {
+      chunks.push(lines.join("\n"));
+      lines = [];
+      total = 0;
+    }
+    lines.push(line);
+    total += line.length + 1;
+  }
+  if (lines.length > 0) chunks.push(lines.join("\n"));
+  return chunks;
+}
+
+/** 单块摘要：把一段对话压缩成剧情要点。 */
+async function summarizeChunk(
+  chunkText: string,
+  index: number,
+  total: number,
+  provider: { model: string; baseUrl: string; apiKey: string },
+  signal?: AbortSignal,
+): Promise<string> {
+  const user =
+    `这是长对话的第 ${index}/${total} 段。请提取该段的剧情要点（300-500 字，按事件顺序，含角色行动与未解悬念），只输出要点正文：\n` +
+    `====\n${chunkText}\n====`;
+  let out = "";
+  for await (const chunk of chatStream(
+    [
+      { role: "system", content: "你是一位小说编辑，擅长把对话压缩成剧情要点。" },
+      { role: "user", content: user },
+    ],
+    provider.model,
+    provider.baseUrl,
+    provider.apiKey,
+    false,
+    undefined,
+    signal,
+  )) {
+    out += chunk.content;
+  }
+  return out.trim();
+}
+
 /** 生成剧情档案（结构化：局势/角色现状/关键事件/伏笔），注入父卷档案做衔接。 */
 async function generateArchive(
-  windowText: string,
+  chunks: string[],
   sessionTitle: string,
   parentArchive: string | undefined,
   provider: { model: string; baseUrl: string; apiKey: string },
   signal?: AbortSignal,
 ): Promise<string> {
+  // map：窗口较大时先分块摘要，再合并成整段要点；reduce：由要点生成最终档案
+  let windowText: string;
+  if (chunks.length > 1) {
+    const parts: string[] = [];
+    for (let i = 0; i < chunks.length; i++) {
+      if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
+      try {
+        const part = await summarizeChunk(chunks[i], i + 1, chunks.length, provider, signal);
+        if (part) parts.push(`第 ${i + 1} 段要点：${part}`);
+      } catch (e) {
+        if (signal?.aborted) throw e;
+        console.warn("[compress] chunk summary failed, skipping:", e);
+      }
+    }
+    windowText = parts.join("\n\n");
+  } else {
+    windowText = chunks[0] ?? "";
+  }
   const sys =
     "你是一位小说编辑。把对话记录整理成「剧情档案」，用于续集会话保持剧情一致性。" +
     "只输出档案正文，不要任何解释。";
@@ -196,7 +276,7 @@ export async function compressSession(ctx: CompressContext): Promise<CompressRes
   let sessionEntries: SessionEntry[] | undefined;
   try {
     const [a, entries] = await Promise.all([
-      generateArchive(windowText, session.title, parent?.archive, provider, signal),
+      generateArchive(buildSummaryWindowChunks(window), session.title, parent?.archive, provider, signal),
       !isBlankSession
         ? extractSessionEntries({
             windowText,
@@ -223,6 +303,8 @@ export async function compressSession(ctx: CompressContext): Promise<CompressRes
   const contextIndex = buildContextIndex(chars, window);
 
   // 第 4 步：创建续集会话（复制基线卡 + 继承临时条目）+ 在续集上保存提取 + 锁定原会话（原子：失败回滚）
+  // 用户已停止时不要创建续集（否则会留下永远打不开的空续集）
+  if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
   const ss = useSessionStore.getState();
   let continuationId = "";
   try {
@@ -230,7 +312,7 @@ export async function compressSession(ctx: CompressContext): Promise<CompressRes
     const charactersSaved = chars.length > 0
       ? await saveExtractedCharacters(chars, continuationId, ctx.worldBookId)
       : 0;
-    ss.lockSession(session.id);
+    await ss.lockSession(session.id);
     return {
       ok: true,
       charactersSaved,
@@ -243,7 +325,9 @@ export async function compressSession(ctx: CompressContext): Promise<CompressRes
     if (isAbort(e)) throw e;
     console.warn("[compress] continuation creation failed, rolling back:", e);
     if (continuationId) {
-      await hardDeleteSession(continuationId).catch(() => {});
+      await bg(hardDeleteSession(continuationId), "contextCompress:rollbackDeleteContinuation");
+      // 同步回滚内存：新建的续集会由 createContinuationSession 插入 store 并切为 active
+      ss.removeLocal(continuationId, session.id);
     }
     return {
       ok: false,
@@ -259,17 +343,18 @@ export async function compressSession(ctx: CompressContext): Promise<CompressRes
 /* ---------- 上层编排：手动/自动触发、锁、超时 ---------- */
 
 let compressAbort: AbortController | null = null;
-let _lastCompressAt = 0;
-let _lastCompressSessionId = "";
+/** 压缩完成 → 待强制注入角色卡（会话级一次性标志，消费即清除） */
+const _pendingForceInject = new Set<string>();
 
 /** 压缩完成后标记（下次发送 forceAll 注入角色卡） */
 export function markCompressDone(sessionId: string) {
-  _lastCompressAt = Date.now();
-  _lastCompressSessionId = sessionId;
+  _pendingForceInject.add(sessionId);
 }
 
 export function isPostCompress(sessionId: string): boolean {
-  return Date.now() - _lastCompressAt < 5000 && _lastCompressSessionId === sessionId;
+  if (!_pendingForceInject.has(sessionId)) return false;
+  _pendingForceInject.delete(sessionId);
+  return true;
 }
 
 /** 中止当前压缩（停止按钮） */
@@ -288,7 +373,7 @@ export function maybePromptCompress(sessionId: string, messages: Message[]): boo
   const session = ss.sessions.find((x) => x.id === sessionId);
   if (!session) return false;
   // 达到窗口 90% 才提示（不自动压缩，仅弹窗询问；未到 90% 不打扰）
-  const pct = estimateHistoryTokens(messages) / CONTEXT_WINDOW_TOKENS * 100;
+  const pct = estimateHistoryTokens(messages) / getContextWindowTokens() * 100;
   if (pct < COMPRESS_ALLOW_PCT) return false;
   if (Date.now() - ui.lastCompressDeclineAt < REMIND_COOLDOWN_MS) return false;
 
@@ -303,7 +388,7 @@ export function maybePromptCompress(sessionId: string, messages: Message[]): boo
   ui.setCompressPromptCallbacks({
     onConfirm: () => {
       ui.setCompressPrompt(null);
-      void runCompression();
+      void runCompression(sessionId);
     },
     onCancel: () => {
       ui.setCompressPrompt(null);
@@ -313,8 +398,8 @@ export function maybePromptCompress(sessionId: string, messages: Message[]): boo
   return true;
 }
 
-/** 执行压缩（手动按钮 / 自动确认后）。压缩期间全局锁定，禁止其他操作。 */
-export async function runCompression(): Promise<CompressResult> {
+/** 执行压缩（手动按钮 / 自动确认后）。targetSessionId 优先于当前活跃会话，避免弹窗期间切会话压缩错对象。 */
+export async function runCompression(targetSessionId?: string): Promise<CompressResult> {
   const ui = useUIStore.getState();
   if (ui.compressing) return { ok: false, reason: "正在保存记忆中，请稍候", charactersSaved: 0, windowCount: 0, keptCount: 0, estimatedTokens: 0 };
 
@@ -327,7 +412,7 @@ export async function runCompression(): Promise<CompressResult> {
   }
 
   const ss = useSessionStore.getState();
-  const session = ss.sessions.find((x) => x.id === ss.activeId);
+  const session = ss.sessions.find((x) => x.id === (targetSessionId ?? ss.activeId));
   if (!session) {
     ui.notify("没有可整理的会话");
     return { ok: false, reason: "无活跃会话", charactersSaved: 0, windowCount: 0, keptCount: 0, estimatedTokens: 0 };

@@ -1,4 +1,5 @@
 import { useRef, useEffect, useState, useCallback, useMemo } from "react";
+import { X, FileText } from "lucide-react";
 import { useChat, getSendBlocker } from "@/hooks/useChat";
 import { useSessionStore } from "@/stores/sessionStore";
 import { useUIStore } from "@/stores/uiStore";
@@ -9,11 +10,13 @@ import { MarkdownRender } from "./MarkdownRender";
 import { parseSceneAnalysis, type SceneAnalysis } from "@/lib/sceneAnalyzer";
 import type { SceneInfo } from "@/lib/sceneTemplate";
 import { stopCompress, estimateHistoryTokens } from "@/lib/contextCompress";
+import { bg } from "@/lib/bg";
 import { registerBackHandler } from "@/lib/androidBack";
 import { fitTextarea } from "@/lib/autoGrow";
+import { AttachmentPicker, type Attachment } from "./AttachmentPicker";
 
 export function DialogueNovel() {
-  const { messages, sendMessage, streaming, stopStreaming, regenerate, editAndSend, editMessage, deleteMessage, analysingScene } = useChat();
+  const { messages, sendMessage, streaming, busy, stopStreaming, regenerate, editAndSend, editMessage, deleteMessage, analysingScene } = useChat();
   const activeSession = useSessionStore((s) =>
     s.activeId ? s.sessions.find((ss) => ss.id === s.activeId) : null
   );
@@ -21,12 +24,13 @@ export function DialogueNovel() {
   const targetMessageId = useSessionStore((s) => s.targetMessageId);
   const targetKeyword = useSessionStore((s) => s.targetKeyword);
   const clearTargetMessage = useSessionStore((s) => s.clearTargetMessage);
-  const { selectedWorldName, selectedCharacterName, selectedScenarioName, selectedMode, messageFontSize, notify } = useUIStore();
+  const { selectedWorldName, selectedCharacterName, selectedMode, messageFontSize, notify } = useUIStore();
   const compressing = useUIStore((s) => s.compressing);
   const compressStage = useUIStore((s) => s.compressStage);
   const compressPrompt = useUIStore((s) => s.compressPrompt);
   const compressPromptCallbacks = useUIStore((s) => s.compressPromptCallbacks);
   const [inputValue, setInputValue] = useState("");
+  const [attachments, setAttachments] = useState<Attachment[]>([]);
   const scrollRef = useRef<HTMLDivElement>(null);
   const [isAtBottom, setIsAtBottom] = useState(true);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -40,15 +44,12 @@ export function DialogueNovel() {
   const sceneMeasureRef = useRef<HTMLDivElement>(null);
   const sceneUserToggledRef = useRef(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
-  // 动态章节名：从 AI 回复【章节名】字段解析，变化时章节号 +1
-  const [chapterName, setChapterName] = useState<string | null>(null);
-  const [chapterNo, setChapterNo] = useState(1);
-  const chapterInitRef = useRef(false);
-  // 重新生成锁定：regenerate 重写当前段，新回复的章节名变化只更新名称，不推进章节号
-  const regenerateLockRef = useRef(false);
+  // 动态章节名/章节号：由消息历史推导（标题变化即 +1），重启或切换会话后保持一致
+  // 重新生成时只是替换该位置的消息，章节号会随历史自动修正，无需额外锁定
   // 流式完成过渡动画：正文从模板全文切换到解析 body 时淡入，避免「突然截断」的突兀感
   const [settlingId, setSettlingId] = useState<string | null>(null);
   const lastStreamingRef = useRef(false);
+  const scrollRafRef = useRef(0);
 
   // Android 返回手势：压缩确认框打开时先取消
   useEffect(() => {
@@ -98,12 +99,21 @@ export function DialogueNovel() {
   }, [activeSession?.id]);
 
   useEffect(() => {
-    if (isAtBottom && scrollRef.current) {
-      requestAnimationFrame(() => {
-        scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" });
-      });
-    }
-  }, [messages, isAtBottom]);
+    if (!isAtBottom || !scrollRef.current) return;
+    const el = scrollRef.current;
+    // 流式期间用即时滚动 + rAF 节流，结束后再平滑滚底（避免动画叠加卡顿）
+    if (scrollRafRef.current) return;
+    scrollRafRef.current = requestAnimationFrame(() => {
+      scrollRafRef.current = 0;
+      el.scrollTo({ top: el.scrollHeight, behavior: streaming ? "auto" : "smooth" });
+    });
+    return () => {
+      if (scrollRafRef.current) {
+        cancelAnimationFrame(scrollRafRef.current);
+        scrollRafRef.current = 0;
+      }
+    };
+  }, [messages, isAtBottom, streaming]);
 
   // 搜索结果跳转：切换到目标会话后，等消息加载完成再滚动到目标消息并高亮
   useEffect(() => {
@@ -137,18 +147,37 @@ export function DialogueNovel() {
     return () => clearTimeout(t);
   }, [highlightId]);
 
+  // 组件卸载（切会话/关闭对话）时中止仍在进行的请求，避免后台流继续消耗与写库
+  useEffect(() => () => stopStreaming(), [stopStreaming]);
+
   const handleSend = () => {
     const text = inputValue.trim();
-    if (!text || streaming) return;
+    if ((!text && attachments.length === 0) || busy) return;
     const blocker = getSendBlocker();
     if (blocker) {
       notify(blocker, "settings");
       return;
     }
-    // 新轮次：清除重新生成锁定（若上次 regenerate 中断残留，避免误吞章节推进）
-    regenerateLockRef.current = false;
+    // 新轮次：无需清理章节锁定（章节号由消息历史推导）
     setInputValue("");
-    sendMessage(text);
+    
+    // 提取图片和文件内容
+    const images = attachments
+      .filter((a) => a.type === "image")
+      .map((a) => a.dataUrl);
+    const files = attachments.filter((a) => a.type === "file");
+    
+    // 清空附件
+    setAttachments([]);
+    
+    // 如果有文件，将文件内容拼接到文本
+    let finalText = text;
+    if (files.length > 0) {
+      const fileContents = files.map((f) => `【文件: ${f.name}】\n${f.dataUrl}`).join("\n\n");
+      finalText = text ? `${text}\n\n${fileContents}` : fileContents;
+    }
+    
+    sendMessage(finalText, images.length > 0 ? images : undefined);
   };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
@@ -210,7 +239,6 @@ export function DialogueNovel() {
   // Regenerate assistant message
   const handleRegenerate = (msgId: string) => {
     if (!streaming) {
-      regenerateLockRef.current = true;
       regenerate(msgId);
     }
   };
@@ -227,8 +255,11 @@ export function DialogueNovel() {
   const fontSizeMap: Record<string, number> = { xs: 13, sm: 15, md: 17, lg: 19, xl: 21 };
   const msgFontSize = fontSizeMap[messageFontSize] || 15;
 
-  // Filter visible messages (user + assistant only)
-  const allVisible = messages.filter((m) => m.role !== "system");
+  // Filter visible messages (user + assistant + 工具结果)
+  // 工具结果：新数据为 system + “[工具 X 返回]” 前缀，旧数据为 role:"tool"；其余 system 提示不展示
+  const allVisible = messages.filter(
+    (m) => m.role !== "system" || m.content.startsWith("[工具"),
+  );
   // 开局消息（自动发送的指令）不展示在对话流中
   const openingMsg = allVisible.find((m) => m.opening);
   const visibleMessages = allVisible.filter((m) => !m.opening);
@@ -254,6 +285,23 @@ export function DialogueNovel() {
     : null;
   const suggestions = sceneAnalysisData?.suggestions ?? [];
   const hasSceneAnalysis = !!sceneAnalysisData;
+
+  // 章节名/章节号由历史推导：按时间遍历 assistant 消息，章节标题变化即推进一章
+  const { chapterName, chapterNo } = useMemo(() => {
+    if (!hasFormat) return { chapterName: null as string | null, chapterNo: 1 };
+    let name: string | null = null;
+    let no = 0;
+    for (const m of messages) {
+      if (m.role !== "assistant" || !m.sceneAnalysis) continue;
+      const title = parseSceneAnalysis(m.sceneAnalysis)?.chapterTitle?.trim();
+      if (!title) continue;
+      if (title !== name) {
+        name = title;
+        no += 1;
+      }
+    }
+    return { chapterName: name, chapterNo: Math.max(1, no) };
+  }, [messages, hasFormat]);
 
   // 开局生成状态：已有开局消息且第一条 AI 回复尚未完成 → 显示「规则书生成中...」/「完成规划」
   // 用 ref 记忆「开局已完成」，避免每次发送消息时（全局 streaming 变化）状态条反复出现
@@ -319,7 +367,7 @@ export function DialogueNovel() {
     if (streaming) return;
     if (openingMsg && !allVisible.some((m) => m.role === "assistant" && m.content)) {
       const msg = openingMsg;
-      deleteMessage(msg.id).catch(() => {});
+      bg(deleteMessage(msg.id), "DialogueNovel:deleteMessage");
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [streaming, openingMsg?.id]);
@@ -348,33 +396,6 @@ export function DialogueNovel() {
   useEffect(() => {
     sceneUserToggledRef.current = false;
   }, [lastAssistantMsg?.content, lastAssistantMsg?.sceneAnalysis]);
-
-  // 动态章节名：读格式分析结果中的章节名；首次设置不跳号，之后变化章节号 +1；
-  // 重新生成（regenerate）时锁定：新回复章节名只更新名称，不推进章节号（重写当前段不应开新章）；
-  // 无分析结果（未绑定/失败/旧消息）→ 保持「第一章」兜底
-  useEffect(() => {
-    if (!hasFormat) return;
-    const title = sceneAnalysisData?.chapterTitle?.trim();
-    if (!title) return;
-    if (regenerateLockRef.current) {
-      regenerateLockRef.current = false;
-      setChapterName(title);
-      return;
-    }
-    if (!chapterInitRef.current) {
-      chapterInitRef.current = true;
-      setChapterName(title);
-      return;
-    }
-    setChapterName((prev) => {
-      if (prev !== title) {
-        setChapterNo((n) => n + 1);
-        return title;
-      }
-      return prev;
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [lastAssistantMsg?.sceneAnalysis, isBlank]);
 
   // 流式完成过渡：streaming 由 true → false 时，对刚完成的 assistant 消息做淡入（掩盖模板区块被裁剪的突兀）
   useEffect(() => {
@@ -541,6 +562,14 @@ export function DialogueNovel() {
                 }
                 return (
                   <div key={msg.id} data-msg-id={msg.id} className={"seed-msg-wrapper" + (highlightId === msg.id ? " seed-msg-highlight" : "")} style={{ animationDelay: `${Math.min(idx * 0.05, 0.5)}s` }}>
+                    {/* 显示用户上传的图片 */}
+                    {msg.images && msg.images.length > 0 && (
+                      <div className="seed-msg-images">
+                        {msg.images.map((img, i) => (
+                          <img key={i} src={img} alt={`附件图片 ${i + 1}`} className="seed-msg-image" />
+                        ))}
+                      </div>
+                    )}
                     <p className="seed-user-input" style={{ fontSize: msgFontSize - 1 }}>
                       {hl ? <HighlightText text={msg.content} keyword={hl} /> : msg.content}
                     </p>
@@ -568,6 +597,30 @@ export function DialogueNovel() {
                     </div>
                     {copiedId === msg.id && <span className="seed-copied-toast">已复制</span>}
                   </div>
+                );
+              }
+              // 工具结果卡片：可折叠，默认收起，避免搜索结果打断阅读
+              if (msg.role === "system" || msg.role === "tool") {
+                const toolBody = msg.content.replace(/^\[工具 .*? 返回\]\n?/, "");
+                const toolLabel = msg.toolName ?? msg.content.match(/^\[工具 (.*?) 返回\]/)?.[1] ?? "";
+                return (
+                  <details key={msg.id} className="seed-tool-done" style={{ display: "block" }}>
+                    <summary style={{ cursor: "pointer" }}>
+                      {toolLabel ? `工具返回：${toolLabel}` : "工具返回"}
+                    </summary>
+                    <div
+                      style={{
+                        whiteSpace: "pre-wrap",
+                        wordBreak: "break-word",
+                        marginTop: 6,
+                        maxHeight: 320,
+                        overflowY: "auto",
+                        opacity: 0.85,
+                      }}
+                    >
+                      {toolBody}
+                    </div>
+                  </details>
                 );
               }
               // 工具调用消息：running/aborted 显示徽章；完成后显示轻量提示（tools 已持久化，刷新后仍可见）
@@ -744,25 +797,32 @@ export function DialogueNovel() {
         )}
         <div className="seed-input-inner">
           <div className="seed-input-row">
+            {/* 左侧附件按钮 */}
+            <AttachmentPicker
+              attachments={attachments}
+              onChange={setAttachments}
+              disabled={busy}
+              compact
+            />
             <textarea
               ref={inputRef}
               className="seed-text-input"
-              placeholder={streaming ? "AI 正在回复..." : isBlank ? "输入消息..." : "继续书写故事..."}
+              placeholder={busy ? "AI 正在回复..." : isBlank ? "输入消息..." : "继续书写故事..."}
               value={inputValue}
               onChange={(e) => setInputValue(e.target.value)}
               onKeyDown={handleKeyDown}
               onInput={(e) => fitTextarea(e.currentTarget, 160)}
               onFocus={() => setInputHidden(false)}
               rows={1}
-              disabled={streaming}
+              disabled={busy}
               style={{ resize: "none" }}
             />
-            {streaming ? (
+            {busy ? (
               <button className="seed-send-btn" onClick={stopStreaming} style={{ background: "var(--danger, #ef4444)" }}>
                 <svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2" /></svg>
               </button>
             ) : (
-              <button className="seed-send-btn" onClick={handleSend} disabled={!inputValue.trim()}>
+              <button className="seed-send-btn" onClick={handleSend} disabled={!inputValue.trim() && attachments.length === 0}>
                 <svg viewBox="0 0 24 24">
                   <line x1="12" y1="19" x2="12" y2="5" />
                   <polyline points="5 12 12 5 19 12" />
@@ -770,6 +830,41 @@ export function DialogueNovel() {
               </button>
             )}
           </div>
+          
+          {/* 附件预览区（输入框下方） */}
+          {attachments.length > 0 && (
+            <div className="seed-attachment-preview-row">
+              {attachments.map((att) => (
+                <div key={att.id} className="seed-attachment-item">
+                  {att.type === "image" ? (
+                    <div className="seed-attachment-image">
+                      <img src={att.dataUrl} alt={att.name} />
+                      <button
+                        className="seed-attachment-remove"
+                        onClick={() => setAttachments(attachments.filter((a) => a.id !== att.id))}
+                        disabled={streaming}
+                      >
+                        <X size={12} />
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="seed-attachment-file">
+                      <FileText size={14} />
+                      <span className="seed-attachment-filename">{att.name}</span>
+                      <button
+                        className="seed-attachment-remove"
+                        onClick={() => setAttachments(attachments.filter((a) => a.id !== att.id))}
+                        disabled={streaming}
+                      >
+                        <X size={12} />
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+          
           <FunctionBar mode={isBlank ? "blank" : "adventure"} historyTokens={historyTokens} />
         </div>
       </div>

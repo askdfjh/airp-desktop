@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useCallback } from "react";
+import { useState, useRef, useEffect } from "react";
 import type { Message } from "@/types";
 import { MarkdownRender } from "./MarkdownRender";
 import { StreamingText } from "./StreamingText";
@@ -19,12 +19,14 @@ export function MessageBubble({ message, streaming, onDelete, onEdit, onRegenera
   const toolCall = message.toolCalls && message.toolCalls.length > 0 ? message.toolCalls[0] : null;
   const hasToolCalls = message.role === "assistant" && !!(message.toolCalls && message.toolCalls.length > 0);
   const isToolCall = hasToolCalls || message.content.startsWith("工具调用:");
-  const isToolResult = message.role === "system" && message.content.startsWith("[工具");
+  const isToolResult = message.role === "tool" || (message.role === "system" && message.content.startsWith("[工具"));
   const [hovered, setHovered] = useState(false);
   const [editing, setEditing] = useState(false);
   const [editText, setEditText] = useState(message.content);
   const [copied, setCopied] = useState(false);
   const [thinkingOpen, setThinkingOpen] = useState(false);
+  // 图片预览灯箱（应用内渲染，避免 document.write 注入）
+  const [previewSrc, setPreviewSrc] = useState<string | null>(null);
   const userToggledRef = useRef(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const thinkingRef = useRef<HTMLDivElement>(null);
@@ -164,8 +166,8 @@ export function MessageBubble({ message, streaming, onDelete, onEdit, onRegenera
         <div style={{ flex: 1, minWidth: 0 }}>
           <div style={{ fontSize: "var(--fs-11)", color: "var(--accent)", marginBottom: 6, fontWeight: 500 }}>
             {isToolCall
-              ? (toolCall ? `调用工具：\${toolCall.function.name}` : "工具调用")
-              : (toolCall ? `工具返回：\${toolCall.function.name}` : "工具返回")}
+              ? (toolCall ? `调用工具：${toolCall.function.name}` : "工具调用")
+              : (toolCall ? `工具返回：${toolCall.function.name}` : "工具返回")}
           </div>
           {isToolCall && toolCall ? (
             <div className="rd-10"
@@ -243,7 +245,7 @@ export function MessageBubble({ message, streaming, onDelete, onEdit, onRegenera
             <>
               {isUser && message.images && message.images.length > 0 && (
                 <div style={{ display: "flex", flexWrap: "wrap", gap: 4, marginBottom: 8 }}>
-                  {message.images.map((url, i) => (
+                  {message.images.filter((u) => u.startsWith("data:image/")).map((url, i) => (
                     <img
                       key={i}
                       src={url}
@@ -254,15 +256,26 @@ export function MessageBubble({ message, streaming, onDelete, onEdit, onRegenera
                         border: "1px solid var(--border-light)",
                         cursor: "pointer",
                       }}
-                      onClick={() => {
-                        const w = window.open("", "_blank");
-                        if (w) {
-                          w.document.write(`<img src="${url}" style="max-width:100%;max-height:100vh;object-fit:contain" />`);
-                          w.document.title = "图片预览";
-                        }
-                      }}
+                      onClick={() => setPreviewSrc(url)}
                     />
                   ))}
+                  {previewSrc && (
+                    <div
+                      onClick={() => setPreviewSrc(null)}
+                      style={{
+                        position: "fixed", inset: 0, zIndex: 3000,
+                        background: "rgba(0,0,0,0.82)",
+                        display: "flex", alignItems: "center", justifyContent: "center",
+                        cursor: "zoom-out",
+                      }}
+                    >
+                      <img
+                        src={previewSrc}
+                        alt="preview"
+                        style={{ maxWidth: "90vw", maxHeight: "90vh", objectFit: "contain", borderRadius: 8 }}
+                      />
+                    </div>
+                  )}
                 </div>
               )}
               {message.role === "assistant" && message.thinking && (

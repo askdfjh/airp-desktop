@@ -192,6 +192,7 @@ export function OnboardingFlow({ onExit }: { onExit?: () => void }) {
   };
 
   const handleRandomStart = async (filter: WorldAudienceFilter = "all") => {
+    void filter;
     const worldStore = useWorldStore.getState();
     const books = worldStore.books;
     const topicPool = getTopicSchemesByAudience(filter);
@@ -248,6 +249,8 @@ export function OnboardingFlow({ onExit }: { onExit?: () => void }) {
 
     handleComplete();
   };
+  // 保留「随机开局」入口逻辑（当前 UI 未直接暴露），避免被 noUnusedLocals 误判
+  void handleRandomStart;
 
   // Render floating particles
   const particles = Array.from({ length: 8 }, (_, i) => (

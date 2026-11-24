@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect, useCallback, useMemo } from "react";
 import { flushSync } from "react-dom";
-import type { Message, AttachedFile, ToolDefinition, ToolCall } from "@/types";
+import type { Message, AttachedFile, ToolDefinition, ToolCall, ProviderConfig } from "@/types";
 import { chatStream } from "@/providers/openai";
 import type { ApiMessage } from "@/providers/openai";
 import { analyzeScene, parseSceneAnalysis, buildAnalyzePrompt } from "@/lib/sceneAnalyzer";
@@ -8,14 +8,16 @@ import { parseSceneReply } from "@/lib/sceneTemplate";
 import { buildNarrativeGuard, buildProgressionGuard } from "@/lib/narrativeGuard";
 import { estimateTokens } from "@/lib/characterExtract";
 import { logError } from "@/lib/appLog";
+import { bg } from "@/lib/bg";
 import { useProviderStore } from "@/stores/providerStore";
-import { useSessionStore } from "@/stores/sessionStore";
-import { loadMessages, insertMessage, updateMessageContent, updateMessageThinking, updateMessageSceneAnalysis, updateMessageTokenUsage, deleteMessage as deleteMessageDb, getAppSetting } from "@/lib/db";
+import { useSessionStore, ensureSessionHydrated } from "@/stores/sessionStore";
+import { loadMessages, insertMessage, updateMessageContent, updateMessageThinking, updateMessageSceneAnalysis, updateMessageTokenUsage, deleteMessage as deleteMessageDb } from "@/lib/db";
 import { getBuiltinTools, executeBuiltinTool } from "@/tools/builtinTools";
 import { useMcpStore } from "@/stores/mcpStore";
 import { callTool as callMcpTool } from "@/lib/mcpClient";
 import { useUIStore } from "@/stores/uiStore";
 import { useWorldStore } from "@/stores/worldStore";
+import { modelSupportsImages } from "@/lib/vision";
 import { buildWorldContext, findMatchingEntries, pickRandomEventEntry } from "@/lib/worldBookEngine";
 import { useGenerationStore } from "@/stores/generationStore";
 import { usePromptInjectionStore } from "@/stores/promptInjectionStore";
@@ -26,14 +28,50 @@ import { buildCharacterContext, type LoadedExtractedCard } from "@/lib/character
 let lastSceneFailNotifyAt = 0;
 import { maybePromptCompress, isPostCompress } from "@/lib/contextCompress";
 
-let _toolsEnabled = false;
-const MAX_TOOL_ROUNDS = 3;
-
-export function setToolsEnabled(v: boolean) {
-  console.log("[tools] setToolsEnabled:", v, new Error().stack?.split("\n").slice(1, 4).join("\n"));
-  _toolsEnabled = v;
+/**
+ * 把底层请求错误翻译成用户可读的中文提示。
+ * @param hasImages 本次请求是否携带图片（命中图片相关失败时给出专门提示——模型即使支持视觉，
+ *                  仍可能因服务端不支持 / 格式 / 大小 / 编码等原因拒绝图片）
+ */
+function friendlyChatError(raw: string, hasImages: boolean): string {
+  const lower = raw.toLowerCase();
+  // 图片相关失败（带图请求被拒）
+  if (hasImages) {
+    const imgMarkers = /image|vision|multimodal|base64|data\s*:|pixel|attachment/i.test(lower);
+    const rejectMarkers = /unsupported|not support|invalid|format|too (large|big)|exceed|4\d\d|413|415|400|file/i.test(lower);
+    if (imgMarkers && rejectMarkers) {
+      return "图片发送失败：服务端拒绝了这张图片。可能原因：该模型/中转服务实际不支持图片、图片格式或编码不被接受、或图片过大（>10MB）。可换一张更小的 JPG/PNG 重试，或切换模型。";
+    }
+  }
+  if (/401|403|unauthorized|invalid api key|apikey|permission/i.test(lower)) {
+    return "请求失败：API Key 无效或权限不足，请在设置中检查密钥。";
+  }
+  if (/404|not found|does not exist|unknown model|model.*not/i.test(lower)) {
+    return "请求失败：模型不存在或接口地址有误，请在设置中检查。";
+  }
+  if (/429|rate limit|too many requests|quota/i.test(lower)) {
+    return "请求失败：请求过于频繁或额度不足（限流），请稍后重试。";
+  }
+  if (/5\d\d|internal server|server error|upstream|bad gateway|502|503/i.test(lower)) {
+    return "请求失败：模型服务端出错（5xx），请稍后重试。";
+  }
+  if (/timeout|timed out|fetch failed|network|econn|connect|socket|dns/i.test(lower)) {
+    return "请求失败：网络连接失败或超时，请检查网络后重试。";
+  }
+  const clean = raw.replace(/\s+/g, " ").trim();
+  return clean.length > 200 ? "请求失败: " + clean.slice(0, 200) + "…" : "请求失败: " + clean;
 }
 
+const MAX_TOOL_ROUNDS = 3;
+
+/** 关键写入（消息落库）失败：记日志并提示用户，避免静默丢消息。 */
+function persistCritical<T>(p: Promise<T>, tag: string): Promise<T | undefined> {
+  return p.catch((e) => {
+    logError(tag, e instanceof Error ? e.message : String(e), e);
+    useUIStore.getState().notify("消息保存失败，请检查运行日志");
+    return undefined;
+  });
+}
 // 检查当前是否配置了可用的模型服务；未配置时返回提示文案，配置正常返回 null
 export function getSendBlocker(): string | null {
   const ps = useProviderStore.getState();
@@ -56,19 +94,15 @@ function blockSend(reason: string) {
   useUIStore.getState().notify(reason, "settings");
 }
 
-async function collectTools(): Promise<ToolDefinition[]> {
+async function collectTools(includeBuiltin: boolean): Promise<ToolDefinition[]> {
   const defs: ToolDefinition[] = [];
-  console.log("[tools] collectTools called, _toolsEnabled =", _toolsEnabled);
-  if (_toolsEnabled) {
-    const builtin = getBuiltinTools(["web_search"]);
-    console.log("[tools] builtin tools:", builtin.map(t => t.function?.name));
-    defs.push(...builtin);
+  if (includeBuiltin) {
+    defs.push(...getBuiltinTools(["web_search"]));
   }
   try {
     const state = useMcpStore.getState();
     for (const sid of state.activeServerIds) {
-      const hasTools = state.tools.some(t => t.name.startsWith(sid + ":"));
-      if (!hasTools) {
+      if (!state.hasToolsForServer(sid)) {
         await state.fetchTools(sid);
       }
     }
@@ -77,27 +111,58 @@ async function collectTools(): Promise<ToolDefinition[]> {
   return defs;
 }
 
-async function executeTool(tc: ToolCall): Promise<string> {
+function safeParseArgs(raw: string): { ok: true; value: Record<string, unknown> } | { ok: false; error: string } {
+  try {
+    return { ok: true, value: raw?.trim() ? JSON.parse(raw) : {} };
+  } catch (e) {
+    return { ok: false, error: `工具参数不是合法 JSON：${(e as Error).message}；原始参数：${String(raw).slice(0, 200)}` };
+  }
+}
+
+/** 当前模型是否已被标记为不支持 tools（降级成功后写入配置） */
+function modelToolsUnsupported(model: string): boolean {
+  const ps = useProviderStore.getState();
+  const provider = ps.providers.find((p) => p.id === ps.activeProviderId);
+  return !!provider?.toolsUnsupportedModels?.includes(model);
+}
+
+/** 工具结果统一上限，避免大段正文/JSON 撑爆上下文 */
+const TOOL_RESULT_LIMIT = 6000;
+
+function truncateToolResult(result: string): string {
+  if (result.length <= TOOL_RESULT_LIMIT) return result;
+  return result.slice(0, TOOL_RESULT_LIMIT) + "\n…（已截断）";
+}
+
+async function executeToolRaw(tc: ToolCall): Promise<string> {
+  const parsed = safeParseArgs(tc.function.arguments);
   // Built-in tools
   if (tc.function.name === "web_search") {
-    return executeBuiltinTool(tc.function.name, JSON.parse(tc.function.arguments));
-  }
-  // MCP tools
-  const colonIdx = tc.function.name.indexOf(":");
-  if (colonIdx > 0) {
-    const serverId = tc.function.name.slice(0, colonIdx);
-    const toolName = tc.function.name.slice(colonIdx + 1);
+    if (!parsed.ok) return parsed.error;
     try {
-      const { servers } = useMcpStore.getState();
-      const server = servers.find(s => s.id === serverId);
-      if (!server) return "MCP 服务器未找到";
-      const result = await callMcpTool(server.url, toolName, JSON.parse(tc.function.arguments));
-      return typeof result === "string" ? result : JSON.stringify(result, null, 2);
+      return await executeBuiltinTool(tc.function.name, parsed.value);
     } catch (e) {
-      return "MCP 调用失败: " + (e instanceof Error ? e.message : String(e));
+      return "工具执行失败: " + (e instanceof Error ? e.message : String(e));
     }
   }
-  return "未知工具: " + tc.function.name;
+  // MCP tools（通过暴露名映射表定位真实服务器与工具名，不再按冒号拆分）
+  const binding = useMcpStore.getState().resolveTool(tc.function.name);
+  if (!binding) return "未知工具: " + tc.function.name;
+  if (!parsed.ok) return parsed.error;
+  try {
+    const { servers } = useMcpStore.getState();
+    const server = servers.find(s => s.id === binding.serverId);
+    if (!server) return "工具服务器未找到";
+    const result = await callMcpTool(server.url, binding.toolName, parsed.value);
+    return typeof result === "string" ? result : JSON.stringify(result, null, 2);
+  } catch (e) {
+    return "工具调用失败: " + (e instanceof Error ? e.message : String(e));
+  }
+}
+
+/** 统一出口：所有工具结果截断到 6000 字符（含内置搜索与 MCP）。 */
+async function executeTool(tc: ToolCall): Promise<string> {
+  return truncateToolResult(await executeToolRaw(tc));
 }
 
 export function useChat() {
@@ -105,9 +170,12 @@ export function useChat() {
   const [streaming, setStreaming] = useState(false);
   const [toolRunning, setToolRunning] = useState(false);
   const [loadingMessages, setLoadingMessages] = useState(false);
+  // busy：整轮（正文 + 工具执行）进行中；streaming 仅表示正在读正文流（兼容旧 UI）
+  const [busy, setBusy] = useState(false);
   // 格式分析（章节/场景/对话推荐独立请求）进行中
   const [analysingScene, setAnalysingScene] = useState(false);
-  const abortRef = useRef<AbortController | null>(null);
+  const busyRef = useRef(false);
+  const turnAbortRef = useRef<AbortController | null>(null);
   const activeSessionIdRef = useRef<string | null>(null);
   const messagesRef = useRef<Message[]>([]);
   const everLoadedRef = useRef(false);
@@ -187,11 +255,12 @@ export function useChat() {
     const pid = activeSession?.parentId ?? null;
     parentMessagesRef.current = [];
     if (pid) {
-      loadMessages(pid)
-        .then((msgs) => {
+      bg(
+        loadMessages(pid).then((msgs) => {
           if (!cancelled) parentMessagesRef.current = msgs;
-        })
-        .catch(() => {});
+        }),
+        "useChat:loadParentMessages",
+      );
     }
     return () => { cancelled = true; };
   }, [activeSession?.id]);
@@ -413,6 +482,16 @@ export function useChat() {
         }
       }
       for (const m of hist) {
+        // 历史工具结果（旧数据 role:"tool"）没有配对的 tool_calls，不能以 tool 角色发送，
+        // 否则 OpenAI 兼容接口会返回 400（messages with role 'tool' must be a response to a
+        // preceding message with 'tool_calls'）。降级为 system 参考信息。
+        if (m.role === "tool") {
+          result.push({
+            role: "system",
+            content: `[工具 ${m.toolName ?? ""} 返回]\n${m.content}`.slice(0, 6000 + 64),
+          });
+          continue;
+        }
         // 工具占位消息（空内容）不进入历史上下文
         if (m.role === "assistant" && m.tools && !m.content.trim()) continue;
         // 历史 assistant 消息剥离旧模板标签（【章节名】【场景信息】【正文】【对话推荐】），
@@ -422,6 +501,8 @@ export function useChat() {
           result.push({ role: "assistant", content: cleaned || m.content });
           continue;
         }
+        // 白名单：只允许 user / assistant / system 三种角色发给接口，防止非法 role 触发 400
+        if (m.role !== "user" && m.role !== "assistant" && m.role !== "system") continue;
         result.push({ role: m.role, content: m.content });
       }
       if (images && images.length > 0) {
@@ -444,13 +525,15 @@ export function useChat() {
   // 关闭/未配置/失败时静默（前端隐藏场景与推荐，章节名回落第一章）
   const runSceneAnalysis = useCallback(async (msgId: string, body: string) => {
     const fm = useUIStore.getState().formatModel;
-    if (!fm || fm.mode === "off") return;
+    if (fm?.mode === "off") return;
     const ps = useProviderStore.getState();
     let provider = ps.providers.find((p) => p.id === ps.activeProviderId);
     let model = ps.activeModel;
-    if (fm.mode === "custom") {
-      const cp = ps.providers.find((p) => p.id === fm.providerId);
-      if (!cp || !fm.model) return;
+    // 指定了快速模型才视为「专用分析模型」：才生成幕后进展、才允许失败重试
+    const dedicated = fm?.mode === "custom";
+    if (dedicated) {
+      const cp = ps.providers.find((p) => p.id === fm?.providerId);
+      if (!cp || !fm?.model) return;
       provider = cp;
       model = fm.model;
     }
@@ -471,7 +554,8 @@ export function useChat() {
 
     setAnalysingScene(true);
     try {
-      const includeHidden = useUIStore.getState().hiddenProgressOn;
+      // 未配置专用快速模型时只生成推荐/章节等基础信息，不生成 hiddenProgress（省一半输出）
+      const includeHidden = useUIStore.getState().hiddenProgressOn && dedicated;
       const { analysis: result, error: analyzeError } = await analyzeScene({
         baseUrl: provider.baseUrl,
         apiKey: provider.apiKey,
@@ -479,6 +563,7 @@ export function useChat() {
         body,
         currentChapterTitle: prevChapter,
         includeHiddenProgress: includeHidden,
+        retry: dedicated,
       });
       if (result && (result.suggestions.length > 0 || result.chapterTitle || result.location || result.characters)) {
         const json = JSON.stringify(result);
@@ -520,12 +605,29 @@ export function useChat() {
   }, []);
 
   const startStream = useCallback(
-    (sessionId: string, apiMessages: ApiMessage[], tools?: ToolDefinition[]): Promise<{ toolCalls?: ToolCall[]; content: string; thinking: string }> => {
+    (sessionId: string, apiMessages: ApiMessage[], tools: ToolDefinition[] | undefined, signal: AbortSignal): Promise<{ toolCalls?: ToolCall[]; content: string; thinking: string; messageId: string }> => {
       return new Promise((resolve, reject) => {
         if (!activeProvider || !activeModel) return reject("No active provider");
         setStreaming(true);
-        const abortController = new AbortController();
-        abortRef.current = abortController;
+
+        // 400 降级成功后写回服务商能力，避免下次重复试错
+        const handleDegraded = (degraded: { toolsOmitted: boolean; thinkingOmitted: boolean }) => {
+          const ps = useProviderStore.getState();
+          const provider = ps.providers.find((p) => p.id === activeProvider.id);
+          if (!provider) return;
+          const patch: Partial<ProviderConfig> = {};
+          if (degraded.thinkingOmitted && provider.thinkingParam !== "omit") {
+            patch.thinkingParam = "omit";
+          }
+          if (degraded.toolsOmitted) {
+            const list = provider.toolsUnsupportedModels ?? [];
+            if (!list.includes(activeModel)) {
+              patch.toolsUnsupportedModels = [...list, activeModel];
+              useUIStore.getState().notify(`模型 ${activeModel} 不支持联网工具，已自动跳过工具调用`);
+            }
+          }
+          if (Object.keys(patch).length > 0) ps.updateProvider(provider.id, patch);
+        };
 
         const placeholderMsg: Message = {
           id: crypto.randomUUID(),
@@ -536,7 +638,6 @@ export function useChat() {
         };
 
         setMessages((prev) => [...prev, placeholderMsg]);
-        insertMessage(placeholderMsg).catch(() => {});
 
         let finalContent = "";
         let finalThinking = "";
@@ -572,6 +673,11 @@ export function useChat() {
 
         (async () => {
           try {
+            // 先落库占位消息：长时间生成中崩溃/强退，重载后也不会出现"用户消息有、回复丢失"
+            await insertMessage(placeholderMsg).catch((e) => console.error("[db] insertMessage(placeholder) failed:", e));
+            let lastSaved = 0;
+            // 服务端真实用量（部分服务商最后一个 chunk 给出），优先于本地估算
+            let apiUsage: { input: number; output: number } | undefined;
             const genParams: Record<string, unknown> = {};
             if (!isBlankSession && activeGenPreset) {
               const p = activeGenPreset;
@@ -590,20 +696,27 @@ export function useChat() {
               activeProvider.apiKey,
               thinkingEnabled,
               tools,
-              abortController.signal,
+              signal,
               genParams,
+              { thinkingParam: activeProvider.thinkingParam, onDegraded: handleDegraded },
             )) {
-              if (abortController.signal.aborted) break;
+              if (signal.aborted) break;
               if (chunk.toolCalls && chunk.toolCalls.length > 0) {
                 resolvedToolCalls = chunk.toolCalls;
                 break;
               }
               if (chunk.done) break;
+              if (chunk.usage) apiUsage = chunk.usage;
               finalContent += chunk.content;
               if (chunk.thinking) finalThinking += chunk.thinking;
               pendingContent += chunk.content;
               if (chunk.thinking) pendingThinking += chunk.thinking;
               const now = performance.now();
+              // 每 2 秒把已生成内容落库一次：中途崩溃/强退最多丢 2 秒
+              if (now - lastSaved > 2000) {
+                lastSaved = now;
+                bg(updateMessageContent(placeholderMsg.id, finalContent), "useChat:saveContent");
+              }
               if (now - lastFlush > 20) {
                 flush(false);
                 lastFlush = now;
@@ -619,13 +732,13 @@ export function useChat() {
             if (resolvedToolCalls) {
               // Remove the empty placeholder
               setMessages((prev) => prev.filter((m) => m.id !== placeholderMsg.id));
-              deleteMessageDb(placeholderMsg.id).catch(() => {});
-              resolve({ toolCalls: resolvedToolCalls, content: "", thinking: "" });
+              deleteMessageDb(placeholderMsg.id).catch((e) => logError("useChat:deletePlaceholder", String(e)));
+              resolve({ toolCalls: resolvedToolCalls, content: "", thinking: "", messageId: placeholderMsg.id });
               return;
             }
 
-            updateMessageContent(placeholderMsg.id, finalContent).catch(() => {});
-            if (finalThinking) updateMessageThinking(placeholderMsg.id, finalThinking).catch(() => {});
+            bg(updateMessageContent(placeholderMsg.id, finalContent), "useChat:saveContent");
+            if (finalThinking) bg(updateMessageThinking(placeholderMsg.id, finalThinking), "useChat:saveThinking");
             // token 消耗估算（估算制：↑输入=apiMessages 文本，↓输出=正文+思考）
             const inputTokens = apiMessages.reduce(
               (t, m) => t + estimateTokens(typeof m.content === "string" ? m.content : JSON.stringify(m.content ?? "")),
@@ -633,29 +746,36 @@ export function useChat() {
             );
             const outputTokens = estimateTokens(finalContent + (finalThinking || ""));
             {
-              const usage = { input: inputTokens, output: outputTokens };
-              updateMessageTokenUsage(placeholderMsg.id, JSON.stringify(usage)).catch(() => {});
+              // 有服务端 usage 时用真实值校准，否则本地估算
+              const usage = apiUsage ?? { input: inputTokens, output: outputTokens };
+              bg(updateMessageTokenUsage(placeholderMsg.id, JSON.stringify(usage)), "useChat:saveTokenUsage");
               setMessages((prev) => prev.map((m) => (m.id === placeholderMsg.id ? { ...m, tokenUsage: usage } : m)));
               messagesRef.current = messagesRef.current.map((m) =>
                 m.id === placeholderMsg.id ? { ...m, tokenUsage: usage } : m,
               );
             }
             // 格式分析（独立请求）：正文完成后生成章节名/场景信息/对话推荐（冒险会话或空白格式会话、未中断）
-            if ((activeSession?.kind !== "blank" || activeSession?.formatEnabled) && !abortController.signal.aborted && finalContent.trim()) {
+            if ((activeSession?.kind !== "blank" || activeSession?.formatEnabled) && !signal.aborted && finalContent.trim()) {
               void runSceneAnalysis(placeholderMsg.id, finalContent);
             }
-            resolve({ content: finalContent, thinking: finalThinking });
+            resolve({ content: finalContent, thinking: finalThinking, messageId: placeholderMsg.id });
           } catch (err: unknown) {
             if (err instanceof Error && err.name === "AbortError") {
-              updateMessageContent(placeholderMsg.id, finalContent).catch(() => {});
-              if (finalThinking) updateMessageThinking(placeholderMsg.id, finalThinking).catch(() => {});
+              // 中止也要结算 Promise：先把 pending 增量刷进 state，再落库
+              flush(true);
+              bg(updateMessageContent(placeholderMsg.id, finalContent), "useChat:saveContent");
+              if (finalThinking) bg(updateMessageThinking(placeholderMsg.id, finalThinking), "useChat:saveThinking");
+              resolve({ content: finalContent, thinking: finalThinking, messageId: placeholderMsg.id });
               return;
             }
-            const errMsg = "请求失败: " + (err instanceof Error ? err.message : String(err));
+            // 是否带图：多模态 user 消息的 content 是数组
+            const hasImages = apiMessages.some((m) => Array.isArray(m.content));
+            const raw = err instanceof Error ? err.message : String(err);
+            const errMsg = friendlyChatError(raw, hasImages);
             logError("useChat.startStream", "正文流请求失败", {
               model: activeModel,
               provider: activeProvider.baseUrl,
-              reason: err instanceof Error ? err.message : String(err),
+              reason: raw,
             });
             setMessages((prev2) => {
               const last = prev2[prev2.length - 1];
@@ -666,10 +786,13 @@ export function useChat() {
               }
               return prev2;
             });
-            updateMessageContent(placeholderMsg.id, errMsg).catch(() => {});
+            updateMessageContent(placeholderMsg.id, errMsg).catch((e) => logError("useChat:saveErrorContent", String(e)));
+            // 失败返回：toast 通知用户（模型即使支持也可能因服务端/网络/格式失败）
+            useUIStore.getState().notify(errMsg);
+            // 让 sendMessage 流程正常走完，避免 Promise 挂起
+            resolve({ content: "", thinking: "", messageId: placeholderMsg.id });
           } finally {
             setStreaming(false);
-            abortRef.current = null;
           }
         })();
       });
@@ -677,9 +800,172 @@ export function useChat() {
     [activeModel, activeProvider, activeSession, activeWorldBook, activeGenPreset, isBlankSession, runSceneAnalysis],
   );
 
+  // 工具清单：该模型已被标记为不支持工具时直接跳过（避免每次 400 重试）
+  const resolveTools = useCallback(async (toolsEnabled: boolean): Promise<ToolDefinition[]> => {
+    if (!toolsEnabled) return [];
+    const ps = useProviderStore.getState();
+    const provider = ps.providers.find((p) => p.id === ps.activeProviderId);
+    if (provider?.toolsUnsupportedModels?.includes(ps.activeModel)) return [];
+    return collectTools(true);
+  }, []);
+
+  /**
+   * 一轮完整对话：正文流 → 工具调用循环 → 结果续写。
+   * 三个入口（发送 / 重新生成 / 编辑重发）共用，避免各自实现分叉。
+   */
+  const runTurn = useCallback(
+    async (
+      sessionId: string,
+      firstApiMessages: ApiMessage[],
+      opts: {
+        toolsEnabled: boolean;
+        userText: string;
+        userImages?: string[];
+        /** 实时问题空回复重试用：返回重建后的请求体（历史 + 加强指令） */
+        buildRetryApiMessages: () => ApiMessage[];
+      },
+    ): Promise<void> => {
+      if (busyRef.current) return;
+      busyRef.current = true;
+      setBusy(true);
+      const ac = new AbortController();
+      turnAbortRef.current = ac;
+      try {
+        const tools = await resolveTools(opts.toolsEnabled);
+        // 下一轮请求 = 本轮 transcript + 累积的 tool_calls / tool 结果，不能重新 build
+        const transcript: ApiMessage[] = [...firstApiMessages];
+        let result = await startStream(sessionId, transcript, tools.length ? tools : undefined, ac.signal);
+
+        // 实时类问题但模型没调工具（部分模型会无视 tools）→ 删除这条空回复，加强指令重试一次
+        if (
+          !ac.signal.aborted &&
+          tools.length > 0 &&
+          !modelToolsUnsupported(activeModel) &&
+          (!result.toolCalls || result.toolCalls.length === 0)
+        ) {
+          const realtimeKeywords = /今天|昨日|最新|最近|实时|新闻|天气|股价|汇率|当前|现在|热点|头条|进展|突发|刚刚/;
+          if (realtimeKeywords.test(opts.userText)) {
+            setMessages((prev) => prev.filter((m) => m.id !== result.messageId));
+            messagesRef.current = messagesRef.current.filter((m) => m.id !== result.messageId);
+            bg(deleteMessageDb(result.messageId), "useChat:deleteRealtimeRetry");
+            result = await startStream(sessionId, opts.buildRetryApiMessages(), tools, ac.signal);
+          }
+        }
+
+        for (let round = 0; result.toolCalls?.length; round++) {
+          if (ac.signal.aborted) break;
+          if (round >= MAX_TOOL_ROUNDS) {
+            const limitMsg: Message = {
+              id: crypto.randomUUID(),
+              sessionId,
+              role: "assistant",
+              content: "（工具调用已达最大轮数，已停止继续调用）",
+              createdAt: Date.now(),
+            };
+            setMessages((prev) => [...prev, limitMsg]);
+            messagesRef.current = [...messagesRef.current, limitMsg];
+            persistCritical(insertMessage(limitMsg), "useChat:insertLimitMsg");
+            break;
+          }
+
+          setToolRunning(true);
+          const asstMsg: Message = {
+            id: crypto.randomUUID(),
+            sessionId,
+            role: "assistant",
+            content: "",
+            createdAt: Date.now(),
+            toolCalls: result.toolCalls,
+            tools: result.toolCalls.map((t) => t.function?.name ?? ""),
+            toolStatus: "running",
+          };
+          flushSync(() => setMessages((prev) => [...prev, asstMsg]));
+          messagesRef.current = [...messagesRef.current, asstMsg];
+          persistCritical(insertMessage(asstMsg), "useChat:insertAssistantMsg");
+
+          const toolResults: { role: "tool"; tool_call_id: string; content: string }[] = [];
+          let aborted = false;
+          for (const tc of result.toolCalls) {
+            if (ac.signal.aborted) { aborted = true; break; }
+            const toolResult = await executeTool(tc);
+            toolResults.push({ role: "tool", tool_call_id: tc.id, content: toolResult });
+            const toolMsg: Message = {
+              id: crypto.randomUUID(),
+              sessionId,
+              // 落库用 system + 前缀：DB 不存 toolCallId/toolName，role:"tool" 的历史消息
+              // 没有配对 tool_calls 会导致后续请求 400。内存 transcript 仍用真正的 role:"tool"。
+              role: "system",
+              content: `[工具 ${tc.function?.name ?? ""} 返回]\n${toolResult}`,
+              createdAt: Date.now(),
+              toolCallId: tc.id,
+              toolName: tc.function?.name,
+              toolStatus: "done",
+            };
+            setMessages((prev) => [...prev, toolMsg]);
+            messagesRef.current = [...messagesRef.current, toolMsg];
+            persistCritical(insertMessage(toolMsg), "useChat:insertToolMsg");
+          }
+
+          if (aborted || ac.signal.aborted) {
+            // 中止：把仍在运行的工具标记为 aborted（否则 UI 永远转圈），不再发起下一轮
+            setMessages((prev) =>
+              prev.map((m) => (m.toolStatus === "running" ? { ...m, toolStatus: "aborted" as const } : m)),
+            );
+            messagesRef.current = messagesRef.current.map((m) =>
+              m.toolStatus === "running" ? { ...m, toolStatus: "aborted" as const } : m,
+            );
+            break;
+          }
+          setMessages((prev) =>
+            prev.map((m) => (m.toolStatus === "running" ? { ...m, toolStatus: "done" as const } : m)),
+          );
+          messagesRef.current = messagesRef.current.map((m) =>
+            m.toolStatus === "running" ? { ...m, toolStatus: "done" as const } : m,
+          );
+          setToolRunning(false);
+
+          // 工具指令追加到第一条 system 末尾，不新增 system 消息
+          if (round === 0) {
+            const firstSystem = transcript.findIndex((m) => m.role === "system");
+            if (firstSystem >= 0) {
+              const existing = transcript[firstSystem].content;
+              transcript[firstSystem] = {
+                ...transcript[firstSystem],
+                content: `${typeof existing === "string" ? existing : ""}\n\n【关键】你刚才通过工具获取了实时结果。必须基于下方工具返回的内容回答用户问题，引用其中的具体信息和来源，不要凭自身知识编造；如果结果不足以回答，请直接说明。`,
+              };
+            }
+          }
+          transcript.push({
+            role: "assistant",
+            content: null,
+            tool_calls: result.toolCalls.map((tc) => ({
+              id: tc.id,
+              type: "function" as const,
+              function: { name: tc.function?.name ?? "", arguments: tc.function?.arguments ?? "{}" },
+            })),
+          } as ApiMessage);
+          for (const tr of toolResults) {
+            transcript.push({ role: "tool", content: tr.content, tool_call_id: tr.tool_call_id } as ApiMessage);
+          }
+
+          result = await startStream(sessionId, transcript, tools.length ? tools : undefined, ac.signal);
+        }
+      } catch (e) {
+        console.error("[chat] runTurn failed:", e);
+        useUIStore.getState().notify(e instanceof Error ? e.message : String(e));
+      } finally {
+        setToolRunning(false);
+        busyRef.current = false;
+        setBusy(false);
+        turnAbortRef.current = null;
+      }
+    },
+    [activeModel, resolveTools, startStream],
+  );
+
   const sendMessage = useCallback(
     async (content: string, images?: string[], files?: AttachedFile[], opts?: { opening?: boolean }) => {
-      if (streaming) return;
+      if (busyRef.current) return;
       const blocker = getSendBlocker();
       if (blocker) {
         blockSend(blocker);
@@ -688,6 +974,14 @@ export function useChat() {
       if (!activeProvider || !activeModel || !activeSession) return;
       const sessionId = activeSession.id;
       activeSessionIdRef.current = sessionId;
+      // 切换会话后大字段可能仍在懒加载：发请求前等档案/摘要/临时条目就绪
+      await ensureSessionHydrated(sessionId);
+
+      // 视觉校验：带图发送但当前模型不支持视觉时直接拦截（UI 按钮已防呆，此处兜底编辑重发等路径）
+      if (images && images.length > 0 && !modelSupportsImages(activeProvider, activeModel)) {
+        blockSend("当前模型不支持图片，请切换到支持视觉的模型，或在设置中为该模型勾选「视觉」");
+        return;
+      }
 
       // 自动压缩触发检查：历史超阈值时弹确认框并拦截本次发送（确认后压缩，用户可再发送）
       if (!isBlankSession && maybePromptCompress(sessionId, messagesRef.current)) return;
@@ -736,138 +1030,24 @@ export function useChat() {
       messagesRef.current = newMessages;
       insertMessage(userMsg).catch((e) => console.error("[db] insertMessage(user) failed:", e));
 
-      // 发送前与界面开关同步，避免模块状态丢失后工具静默失效
-      _toolsEnabled = useUIStore.getState().webSearchOn;
-      const apiMessages = buildApiMessages(messagesRef.current.slice(0, -1), finalContent, images, _toolsEnabled, isPostCompress(sessionId));
-      console.log("[tools] sendMessage: _toolsEnabled =", _toolsEnabled);
-      const tools = _toolsEnabled ? await collectTools() : [];
-      console.log("[tools] sendMessage: tools.length =", tools.length);
-      let result = await startStream(sessionId, apiMessages, tools.length > 0 ? tools : undefined);
-      console.log("[tools] first stream done, toolCalls:", result?.toolCalls?.length || 0, "contentLen:", result?.content?.length || 0);
-
-      // Fallback: retry only if user query clearly needs real-time info but model didn't call tools
-      if (tools.length > 0 && (!result?.toolCalls || result.toolCalls.length === 0)) {
-        const realtimeKeywords = /今天|昨日|最新|最近|实时|新闻|天气|股价|汇率|当前|现在|热点|头条|进展|突发|刚刚/;
-        const lastMsg = messagesRef.current[messagesRef.current.length - 1];
-        if (lastMsg && lastMsg.role === "user" && realtimeKeywords.test(finalContent)) {
-          console.log("[tools] Real-time query detected but no tool calls, retrying...");
-          const retryMessages = buildApiMessages(messagesRef.current.slice(0, -1), finalContent + "\n\n(请务必使用 web_search 工具搜索当前真实数据)", images, true);
-          result = await startStream(sessionId, retryMessages, tools);
-          console.log("[tools] retry done, toolCalls:", result?.toolCalls?.length || 0);
-        }
-      }
-
-      // Tool call loop
-      let toolRound = 0;
-      while (result?.toolCalls && result.toolCalls.length > 0) {
-        if (toolRound >= MAX_TOOL_ROUNDS) {
-          const limitMsg: Message = {
-            id: crypto.randomUUID(),
-            sessionId,
-            role: "assistant",
-            content: `工具调用已达到 ${MAX_TOOL_ROUNDS} 轮上限，已停止继续调用工具。请收窄问题或手动重试。`,
-            createdAt: Date.now(),
-          };
-          setMessages((prev) => [...prev, limitMsg]);
-          messagesRef.current = [...messagesRef.current, limitMsg];
-          insertMessage(limitMsg).catch(() => {});
-          break;
-        }
-        toolRound += 1;
-        setToolRunning(true);
-        // Add assistant tool_call message
-        const asstMsg: Message = {
-          id: crypto.randomUUID(),
-          sessionId,
-          role: "assistant",
-          content: "",
-          createdAt: Date.now(),
-          toolCalls: result.toolCalls,
-          tools: result.toolCalls.map((tc) => tc.function.name),
-          toolStatus: "running",
-        };
-        flushSync(() => { setMessages((prev) => [...prev, asstMsg]); });
-        messagesRef.current = [...messagesRef.current, asstMsg];
-        insertMessage(asstMsg).catch(() => {});
-
-        // Execute each tool call
-        const toolResults: { role: string; tool_call_id: string; content: string }[] = [];
-        for (const tc of result.toolCalls) {
-          const toolResult = await executeTool(tc);
-          toolResults.push({
-            role: "tool",
-            tool_call_id: tc.id,
-            content: toolResult,
-          });
-          // Add tool result as a message
-          const toolMsg: Message = {
-            id: crypto.randomUUID(),
-            sessionId,
-            role: "system",
-            content: `[工具 ${tc.function.name} 返回]\n${toolResult}`,
-            createdAt: Date.now(),
-          };
-          setMessages((prev) => [...prev, toolMsg]);
-          messagesRef.current = [...messagesRef.current, toolMsg];
-          insertMessage(toolMsg).catch(() => {});
-        }
-        // 工具调用正常完成,标记为 done
-        setMessages((prev) => prev.map((m) => m.toolStatus === "running" ? { ...m, toolStatus: "done" } : m));
-        messagesRef.current = messagesRef.current.map((m) => m.toolStatus === "running" ? { ...m, toolStatus: "done" } : m);
-        setToolRunning(false);
-
-        // Build new apiMessages including tool results
-        const newApiMessages: ApiMessage[] = [];
-        const basePrompt = activeSession?.systemPrompt || "";
-        const now = new Date();
-        const dateStr = `${now.getFullYear()}年${now.getMonth() + 1}月${now.getDate()}日`;
-        const weekday = ["周日","周一","周二","周三","周四","周五","周六"][now.getDay()];
-        const timeStr = `${now.getHours().toString().padStart(2, "0")}:${now.getMinutes().toString().padStart(2, "0")}`;
-        const dateContext = `今天是 ${dateStr} ${weekday}，当前时间 ${timeStr}。`;
-        const toolSystemPrompt = _toolsEnabled
-          ? (basePrompt
-              ? basePrompt + `\n\n【关键】${dateContext} 你刚才通过工具获取了实时搜索结果。你必须基于下方提供的搜索结果来回答用户的问题，引用其中的具体信息和数据，不要凭自身知识编造答案。如果搜索结果不足以回答问题，请说明。`
-              : `${dateContext}你是一个智能助手。你刚才通过 web_search 工具获取了实时搜索结果。你必须基于下方提供的搜索结果来回答用户的问题，引用其中的具体信息、数据和来源，不要凭自身知识编造答案。如果搜索结果不足以回答问题，请直接说明。`)
-          : basePrompt;
-        if (toolSystemPrompt) {
-          newApiMessages.push({ role: "system", content: toolSystemPrompt });
-        }
-        for (const m of messagesRef.current) {
-          if (m.role === "user") {
-            newApiMessages.push({ role: "user", content: m.content });
-          } else if (m.role === "assistant") {
-            // Skip display-only tool call messages (content starts with "工具调用:")
-            if (!m.toolCalls && !(m.tools && !m.content.trim())) {
-              newApiMessages.push({ role: "assistant", content: m.content });
-            }
-          }
-        }
-        // Add the assistant's tool_calls (proper API format)
-        if (result.toolCalls) {
-          newApiMessages.push({
-            role: "assistant",
-            content: null as unknown as string,
-            tool_calls: result.toolCalls.map(tc => ({
-              id: tc.id,
-              type: "function",
-              function: { name: tc.function.name, arguments: tc.function.arguments },
-            })),
-          });
-        }
-        // Add tool results
-        for (const tr of toolResults) {
-          console.log("[tools] toolResult:", tr.content.slice(0, 300), "...(len:", tr.content.length, ")");
-          newApiMessages.push({
-            role: "tool",
-            content: tr.content,
-            tool_call_id: tr.tool_call_id,
-          });
-        }
-
-        result = await startStream(sessionId, newApiMessages, tools.length > 0 ? tools : undefined);
-      }
+      // 发送前与界面开关同步：工具开关以 UI 状态为准（不再依赖已删除的模块级缓存）
+      const toolsEnabled = useUIStore.getState().webSearchOn;
+      const apiMessages = buildApiMessages(messagesRef.current.slice(0, -1), finalContent, images, toolsEnabled, isPostCompress(sessionId));
+      await runTurn(sessionId, apiMessages, {
+        toolsEnabled,
+        userText: finalContent,
+        userImages: images,
+        buildRetryApiMessages: () =>
+          buildApiMessages(
+            messagesRef.current.slice(0, -1),
+            `${finalContent}\n\n(请务必使用 web_search 工具搜索当前真实数据)`,
+            images,
+            true,
+            isPostCompress(sessionId),
+          ),
+      });
     },
-    [activeProvider, activeModel, activeSession, streaming, buildApiMessages, startStream],
+    [activeProvider, activeModel, activeSession, buildApiMessages, runTurn],
   );
 
   // 开局自动发送：OnboardingFlow 设置 pendingOpeningMessage 后，等消息加载完成再发
@@ -882,7 +1062,7 @@ export function useChat() {
   }, [pendingOpeningMessage, activeSession?.id, loadingMessages, sendMessage]);
 
   const stopStreaming = useCallback(() => {
-    abortRef.current?.abort();
+    turnAbortRef.current?.abort();
     // 标记正在运行的工具调用为 aborted（红色底）
     setMessages((prev) => prev.map((m) => m.toolStatus === "running" ? { ...m, toolStatus: "aborted" } : m));
     messagesRef.current = messagesRef.current.map((m) => m.toolStatus === "running" ? { ...m, toolStatus: "aborted" } : m);
@@ -901,17 +1081,17 @@ export function useChat() {
       if (idx > 0 && prev[idx - 1].role === "user") {
         const prevUser = prev[idx - 1];
         newList = newList.filter((m) => m.id !== prevUser.id);
-        deleteMessageDb(prevUser.id).catch(() => {});
+        bg(deleteMessageDb(prevUser.id), "useChat:deletePrevUser");
       }
     } else if (msg.role === "user") {
       const idx = prev.findIndex((m) => m.id === id);
       if (idx < prev.length - 1 && prev[idx + 1].role === "assistant") {
         const nextAssistant = prev[idx + 1];
         newList = newList.filter((m) => m.id !== nextAssistant.id);
-        deleteMessageDb(nextAssistant.id).catch(() => {});
+        bg(deleteMessageDb(nextAssistant.id), "useChat:deleteNextAssistant");
       }
     }
-    deleteMessageDb(id).catch(() => {});
+    bg(deleteMessageDb(id), "useChat:deleteMessage");
     setMessages(newList);
     messagesRef.current = newList;
   }, []);
@@ -928,7 +1108,7 @@ export function useChat() {
   }, []);
 
   const regenerate = useCallback(async (assistantId: string) => {
-    if (streaming) return;
+    if (busyRef.current) return;
     const blocker = getSendBlocker();
     if (blocker) {
       blockSend(blocker);
@@ -940,7 +1120,8 @@ export function useChat() {
 
     const assistantMsg = prev[idx];
     const sessionId = assistantMsg.sessionId;
-    deleteMessageDb(assistantId).catch(() => {});
+    // 会话大字段可能仍在懒加载：请求前等档案/摘要/临时条目就绪
+    await ensureSessionHydrated(sessionId);
 
     const userMsg = [...prev].reverse().find((m, i) => {
       const origIdx = prev.length - 1 - i;
@@ -949,112 +1130,39 @@ export function useChat() {
     if (!userMsg) return;
 
     const cutoffIdx = prev.findIndex((m) => m.id === userMsg.id);
+    // 删除 cutoff 之后的所有消息（原来只删了 assistantId，工具消息在重载后会"复活"）
+    for (let i = cutoffIdx + 1; i < prev.length; i++) {
+      bg(deleteMessageDb(prev[i].id), "useChat:deletePrev");
+    }
     const newList = prev.slice(0, cutoffIdx + 1);
     setMessages(newList);
     messagesRef.current = newList;
 
-      // 发送前与界面开关同步，避免模块状态丢失后工具静默失效
-      _toolsEnabled = useUIStore.getState().webSearchOn;
+    const toolsEnabled = useUIStore.getState().webSearchOn;
     const apiMessages = buildApiMessages(
       newList.slice(0, -1),
       userMsg.content,
       userMsg.images,
-      _toolsEnabled,
+      toolsEnabled,
+      isPostCompress(sessionId),
     );
-    const tools = _toolsEnabled ? await collectTools() : [];
-    let result = await startStream(sessionId, apiMessages, tools.length > 0 ? tools : undefined);
-
-    if (tools.length > 0 && (!result?.toolCalls || result.toolCalls.length === 0)) {
-      const lastMsg = messagesRef.current[messagesRef.current.length - 1];
-      if (lastMsg && lastMsg.role === "user") {
-        console.log("[tools] fallback: retrying with forced instruction...");
-        const retryMsgs = buildApiMessages(messagesRef.current.slice(0, -1), lastMsg.content + "\n\n(请务必调用 web_search 工具来回答此问题)", lastMsg.images, true);
-        result = await startStream(sessionId, retryMsgs, tools);
-      }
-    }
-
-    let toolRound = 0;
-    while (result?.toolCalls && result.toolCalls.length > 0) {
-      if (toolRound >= MAX_TOOL_ROUNDS) {
-        const limitMsg: Message = {
-          id: crypto.randomUUID(),
-          sessionId,
-          role: "assistant",
-          content: `工具调用已达到 ${MAX_TOOL_ROUNDS} 轮上限，已停止继续调用工具。请收窄问题或手动重试。`,
-          createdAt: Date.now(),
-        };
-        setMessages((prev) => [...prev, limitMsg]);
-        messagesRef.current = [...messagesRef.current, limitMsg];
-        insertMessage(limitMsg).catch(() => {});
-        break;
-      }
-      toolRound += 1;
-      setToolRunning(true);
-      const asstMsg: Message = {
-        id: crypto.randomUUID(), sessionId, role: "assistant", content: "", createdAt: Date.now(),
-        toolCalls: result.toolCalls, toolStatus: "running",
-        tools: result.toolCalls.map((tc) => tc.function.name),
-      };
-      flushSync(() => { setMessages((prev) => [...prev, asstMsg]); });
-      messagesRef.current = [...messagesRef.current, asstMsg];
-      insertMessage(asstMsg).catch(() => {});
-
-      const toolResults: { role: string; tool_call_id: string; content: string }[] = [];
-      for (const tc of result.toolCalls) {
-        const toolResult = await executeTool(tc);
-        toolResults.push({ role: "tool", tool_call_id: tc.id, content: toolResult });
-        const toolMsg: Message = {
-          id: crypto.randomUUID(), sessionId, role: "system",
-          content: `[工具 ${tc.function.name} 返回]\n${toolResult}`, createdAt: Date.now(),
-        };
-        setMessages((prev) => [...prev, toolMsg]);
-        messagesRef.current = [...messagesRef.current, toolMsg];
-        insertMessage(toolMsg).catch(() => {});
-      }
-      setMessages((prev) => prev.map((m) => m.toolStatus === "running" ? { ...m, toolStatus: "done" } : m));
-      messagesRef.current = messagesRef.current.map((m) => m.toolStatus === "running" ? { ...m, toolStatus: "done" } : m);
-      setToolRunning(false);
-
-      const newApiMessages: ApiMessage[] = [];
-      {
-        const bp = activeSession?.systemPrompt || "";
-        const now2 = new Date();
-        const ds = `${now2.getFullYear()}年${now2.getMonth() + 1}月${now2.getDate()}日`;
-        const wk = ["周日","周一","周二","周三","周四","周五","周六"][now2.getDay()];
-        const ts = `${now2.getHours().toString().padStart(2, "0")}:${now2.getMinutes().toString().padStart(2, "0")}`;
-        const dc = `今天是 ${ds} ${wk}，当前时间 ${ts}。`;
-        const tsp = _toolsEnabled
-          ? (bp ? bp + `\n\n【关键】${dc} 你刚才通过工具获取了实时搜索结果。你必须基于下方提供的搜索结果来回答用户的问题，引用其中的具体信息和数据，不要凭自身知识编造答案。如果搜索结果不足以回答问题，请说明。`
-                : `${dc}你是一个智能助手。你刚才通过 web_search 工具获取了实时搜索结果。你必须基于下方提供的搜索结果来回答用户的问题，引用其中的具体信息、数据和来源，不要凭自身知识编造答案。如果搜索结果不足以回答问题，请直接说明。`)
-          : bp;
-        if (tsp) newApiMessages.push({ role: "system", content: tsp });
-      }
-      for (const m of messagesRef.current) {
-        if (m.role === "user") {
-          newApiMessages.push({ role: "user", content: m.content });
-        } else if (m.role === "assistant" && !m.toolCalls && !(m.tools && !m.content.trim())) {
-          newApiMessages.push({ role: "assistant", content: m.content });
-        }
-      }
-      if (result.toolCalls) {
-        newApiMessages.push({
-          role: "assistant", content: null as unknown as string,
-          tool_calls: result.toolCalls.map(tc => ({
-            id: tc.id, type: "function", function: { name: tc.function.name, arguments: tc.function.arguments },
-          })),
-        });
-      }
-      for (const tr of toolResults) {
-        console.log("[tools] toolResult:", tr.content.slice(0, 300), "...(len:", tr.content.length, ")");
-        newApiMessages.push({ role: "tool", content: tr.content, tool_call_id: tr.tool_call_id });
-      }
-
-      result = await startStream(sessionId, newApiMessages, tools.length > 0 ? tools : undefined);
-    }
-  }, [streaming, buildApiMessages, startStream, activeSession]);
+    await runTurn(sessionId, apiMessages, {
+      toolsEnabled,
+      userText: userMsg.content,
+      userImages: userMsg.images,
+      buildRetryApiMessages: () =>
+        buildApiMessages(
+          messagesRef.current.slice(0, -1),
+          `${userMsg.content}\n\n(请务必使用 web_search 工具搜索当前真实数据)`,
+          userMsg.images,
+          true,
+          isPostCompress(sessionId),
+        ),
+    });
+  }, [buildApiMessages, runTurn]);
 
   const editAndSend = useCallback(async (userId: string, newContent: string) => {
-    if (streaming) return;
+    if (busyRef.current) return;
     const blocker = getSendBlocker();
     if (blocker) {
       blockSend(blocker);
@@ -1066,119 +1174,44 @@ export function useChat() {
 
     const userMsg = prev[idx];
     const sessionId = userMsg.sessionId;
+    // 会话大字段可能仍在懒加载：请求前等档案/摘要/临时条目就绪
+    await ensureSessionHydrated(sessionId);
 
-    updateMessageContent(userId, newContent).catch(() => {});
+    persistCritical(updateMessageContent(userId, newContent), "useChat:updateEditedContent");
 
     // Delete all messages after the edited user message
     for (let i = idx + 1; i < prev.length; i++) {
-      deleteMessageDb(prev[i].id).catch(() => {});
+      bg(deleteMessageDb(prev[i].id), "useChat:deletePrev");
     }
-    let newList = prev.slice(0, idx + 1).map((m) =>
+    const newList = prev.slice(0, idx + 1).map((m) =>
       m.id === userId ? { ...m, content: newContent } : m,
     );
 
     setMessages(newList);
     messagesRef.current = newList;
 
-      // 发送前与界面开关同步，避免模块状态丢失后工具静默失效
-      _toolsEnabled = useUIStore.getState().webSearchOn;
+    const toolsEnabled = useUIStore.getState().webSearchOn;
     const apiMessages = buildApiMessages(
       newList.filter((m) => m.id !== userId),
       newContent,
       userMsg.images,
-      _toolsEnabled,
+      toolsEnabled,
+      isPostCompress(sessionId),
     );
-    const tools = _toolsEnabled ? await collectTools() : [];
-    let result = await startStream(sessionId, apiMessages, tools.length > 0 ? tools : undefined);
-
-    if (tools.length > 0 && (!result?.toolCalls || result.toolCalls.length === 0)) {
-      const lastMsg = messagesRef.current[messagesRef.current.length - 1];
-      if (lastMsg && lastMsg.role === "user") {
-        console.log("[tools] fallback: retrying with forced instruction...");
-        const retryMsgs = buildApiMessages(messagesRef.current.slice(0, -1), lastMsg.content + "\n\n(请务必调用 web_search 工具来回答此问题)", lastMsg.images, true);
-        result = await startStream(sessionId, retryMsgs, tools);
-      }
-    }
-
-    let toolRound = 0;
-    while (result?.toolCalls && result.toolCalls.length > 0) {
-      if (toolRound >= MAX_TOOL_ROUNDS) {
-        const limitMsg: Message = {
-          id: crypto.randomUUID(),
-          sessionId,
-          role: "assistant",
-          content: `工具调用已达到 ${MAX_TOOL_ROUNDS} 轮上限，已停止继续调用工具。请收窄问题或手动重试。`,
-          createdAt: Date.now(),
-        };
-        setMessages((prev) => [...prev, limitMsg]);
-        messagesRef.current = [...messagesRef.current, limitMsg];
-        insertMessage(limitMsg).catch(() => {});
-        break;
-      }
-      toolRound += 1;
-      setToolRunning(true);
-      const asstMsg: Message = {
-        id: crypto.randomUUID(), sessionId, role: "assistant", content: "", createdAt: Date.now(),
-        toolCalls: result.toolCalls, toolStatus: "running",
-        tools: result.toolCalls.map((tc) => tc.function.name),
-      };
-      flushSync(() => { setMessages((prev) => [...prev, asstMsg]); });
-      messagesRef.current = [...messagesRef.current, asstMsg];
-      insertMessage(asstMsg).catch(() => {});
-
-      const toolResults: { role: string; tool_call_id: string; content: string }[] = [];
-      for (const tc of result.toolCalls) {
-        const toolResult = await executeTool(tc);
-        toolResults.push({ role: "tool", tool_call_id: tc.id, content: toolResult });
-        const toolMsg: Message = {
-          id: crypto.randomUUID(), sessionId, role: "system",
-          content: `[工具 ${tc.function.name} 返回]\n${toolResult}`, createdAt: Date.now(),
-        };
-        setMessages((prev) => [...prev, toolMsg]);
-        messagesRef.current = [...messagesRef.current, toolMsg];
-        insertMessage(toolMsg).catch(() => {});
-      }
-      setMessages((prev) => prev.map((m) => m.toolStatus === "running" ? { ...m, toolStatus: "done" } : m));
-      messagesRef.current = messagesRef.current.map((m) => m.toolStatus === "running" ? { ...m, toolStatus: "done" } : m);
-      setToolRunning(false);
-
-      const newApiMessages: ApiMessage[] = [];
-      {
-        const bp = activeSession?.systemPrompt || "";
-        const now2 = new Date();
-        const ds = `${now2.getFullYear()}年${now2.getMonth() + 1}月${now2.getDate()}日`;
-        const wk = ["周日","周一","周二","周三","周四","周五","周六"][now2.getDay()];
-        const ts = `${now2.getHours().toString().padStart(2, "0")}:${now2.getMinutes().toString().padStart(2, "0")}`;
-        const dc = `今天是 ${ds} ${wk}，当前时间 ${ts}。`;
-        const tsp = _toolsEnabled
-          ? (bp ? bp + `\n\n【关键】${dc} 你刚才通过工具获取了实时搜索结果。你必须基于下方提供的搜索结果来回答用户的问题，引用其中的具体信息和数据，不要凭自身知识编造答案。如果搜索结果不足以回答问题，请说明。`
-                : `${dc}你是一个智能助手。你刚才通过 web_search 工具获取了实时搜索结果。你必须基于下方提供的搜索结果来回答用户的问题，引用其中的具体信息、数据和来源，不要凭自身知识编造答案。如果搜索结果不足以回答问题，请直接说明。`)
-          : bp;
-        if (tsp) newApiMessages.push({ role: "system", content: tsp });
-      }
-      for (const m of messagesRef.current) {
-        if (m.role === "user") {
-          newApiMessages.push({ role: "user", content: m.content });
-        } else if (m.role === "assistant" && !m.toolCalls && !(m.tools && !m.content.trim())) {
-          newApiMessages.push({ role: "assistant", content: m.content });
-        }
-      }
-      if (result.toolCalls) {
-        newApiMessages.push({
-          role: "assistant", content: null as unknown as string,
-          tool_calls: result.toolCalls.map(tc => ({
-            id: tc.id, type: "function", function: { name: tc.function.name, arguments: tc.function.arguments },
-          })),
-        });
-      }
-      for (const tr of toolResults) {
-        console.log("[tools] toolResult:", tr.content.slice(0, 300), "...(len:", tr.content.length, ")");
-        newApiMessages.push({ role: "tool", content: tr.content, tool_call_id: tr.tool_call_id });
-      }
-
-      result = await startStream(sessionId, newApiMessages, tools.length > 0 ? tools : undefined);
-    }
-  }, [streaming, buildApiMessages, startStream, activeSession]);
+    await runTurn(sessionId, apiMessages, {
+      toolsEnabled,
+      userText: newContent,
+      userImages: userMsg.images,
+      buildRetryApiMessages: () =>
+        buildApiMessages(
+          messagesRef.current.slice(0, -1),
+          `${newContent}\n\n(请务必使用 web_search 工具搜索当前真实数据)`,
+          userMsg.images,
+          true,
+          isPostCompress(sessionId),
+        ),
+    });
+  }, [buildApiMessages, runTurn]);
 
   const clearMessages = useCallback(() => {
     setMessages([]);
@@ -1188,6 +1221,7 @@ export function useChat() {
   return {
     messages,
     streaming,
+    busy,
     toolRunning,
     loadingMessages,
     analysingScene,

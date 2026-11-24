@@ -5,7 +5,6 @@ import {
   insertWorldBook,
   updateWorldBook,
   deleteWorldBook,
-  loadEntriesByBook,
   insertWorldBookEntry,
   updateWorldBookEntry,
   deleteWorldBookEntry,
@@ -46,7 +45,7 @@ interface WorldState {
   removeEntry: (bookId: string, entryId: string) => Promise<void>;
 }
 
-export const useWorldStore = create<WorldState>((set, get) => ({
+export const useWorldStore = create<WorldState>((set) => ({
   books: [],
   loaded: false,
   activeBook: null,

@@ -127,6 +127,9 @@ export function PluginsPanel() {
         <div style={{ fontSize: "var(--fs-11)", color: "var(--seed-muted)", lineHeight: 1.6, marginBottom: 12 }}>
           正文由对话所用模型单独输出；此处的模型负责生成章节名、场景信息与对话推荐。关闭后场景条与推荐条隐藏，章节名固定为第一章。
         </div>
+        <div style={{ fontSize: "var(--fs-11)", color: "var(--seed-muted)", lineHeight: 1.6, marginBottom: 12 }}>
+          每轮回复额外消耗约 1,500–3,000 token（场景分析请求）。未指定专用快速模型时不给幕后进展、失败不重试，以降低开销。
+        </div>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: formatModel.mode === "custom" ? 12 : 0 }}>
           {([
             { key: "follow" as const, label: "跟随当前模型" },

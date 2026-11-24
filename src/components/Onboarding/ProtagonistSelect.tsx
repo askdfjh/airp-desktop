@@ -14,7 +14,6 @@ interface Props {
 export function ProtagonistSelect({ onComplete }: Props) {
   const {
     selectedWorldId,
-    selectedWorldName,
     selectedTopicSchemeId,
     selectedTropeName,
     selectedStylePresetName,

@@ -404,7 +404,7 @@ interface OnboardingState {
   buildAIOpeningMessage: (worldName: string, characterName: string, mode: string, audience?: WorldAudience | null, tropeId?: string | null, worldviewId?: string | null) => string;
 }
 
-export const useOnboardingStore = create<OnboardingState>((set, get) => ({
+export const useOnboardingStore = create<OnboardingState>((_set, get) => ({
   scenarios: defaultScenarios,
 
   getScenariosByTheme: (theme: string) => {

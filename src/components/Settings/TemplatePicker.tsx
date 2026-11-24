@@ -127,7 +127,7 @@ export function TemplatePicker({ open, onClose, onInsert, anchorRef }: TemplateP
         background: "var(--bg-overlay)",
         border: "1px solid var(--seed-border)",
         borderRadius: 14,
-        boxShadow: "0 12px 40px rgba(0,0,0,0.35)",
+        boxShadow: "0 4px 24px rgba(0,0,0,0.15)",
         backdropFilter: "blur(30px)",
         WebkitBackdropFilter: "blur(30px)",
         zIndex: "var(--z-picker)",

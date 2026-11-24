@@ -1,19 +1,16 @@
 {
     "name": "airp-desktop",
     "private": true,
-    "version": "0.2.1",
+    "version": "0.2.2",
     "type": "module",
     "scripts": {
         "dev": "vite",
         "build": "tsc && vite build",
+        "lint": "eslint src",
+        "typecheck": "tsc --noEmit",
         "tauri": "tauri",
         "tauri:dev": "tauri dev --config src-tauri/tauri.conf.dev.json",
         "tauri:build": "tauri build --target x86_64-pc-windows-msvc"
-    },
-    "pnpm": {
-        "onlyBuiltDependencies": [
-            "esbuild"
-        ]
     },
     "dependencies": {
         "@tauri-apps/api": "^2",
@@ -28,19 +25,24 @@
         "react-markdown": "^9",
         "rehype-highlight": "^7",
         "rehype-raw": "^7.0.0",
+        "rehype-sanitize": "^6.0.0",
         "remark-gfm": "^4",
+        "unist-util-visit": "^5.2.0",
         "zustand": "^5"
     },
     "devDependencies": {
         "@tailwindcss/postcss": "^4.3.3",
         "@tauri-apps/cli": "^2",
+        "@types/hast": "^3.0.5",
         "@types/react": "^19",
         "@types/react-dom": "^19",
         "@vitejs/plugin-react": "^4",
-        "autoprefixer": "^10",
+        "eslint": "^10.15.0",
+        "eslint-plugin-react-hooks": "^7.1.1",
         "postcss": "^8",
         "tailwindcss": "^4",
-        "typescript": "^5"
+        "typescript": "^5",
+        "typescript-eslint": "^8.73.0"
     },
     "license": "MIT"
 }

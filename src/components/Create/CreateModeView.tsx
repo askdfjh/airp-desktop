@@ -71,7 +71,6 @@ export function CreateModeView({ phase = "in" }: { phase?: AnimPhase }) {
     if (s.messages.length === 0) {
       s.pushMessage({ ...createMessage("assistant", buildLocalOpening(s.type, s.guideMode)), opening: true });
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // 切换引导方式：仅剩开场白时同步替换开场文案；已聊过则确认后重置对话（两种引导混用会乱）

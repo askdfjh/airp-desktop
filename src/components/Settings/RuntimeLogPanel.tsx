@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Copy, Download, RefreshCw, Trash2, FileText, ShieldAlert } from "lucide-react";
+import { RefreshCw, Trash2, FileText } from "lucide-react";
 import { getLogs, logsToText, clearLogs, type RuntimeLogEntry, type LogLevel } from "@/lib/appLog";
 import { useUIStore } from "@/stores/uiStore";
 import { ComplianceNotice } from "./ComplianceNotice";

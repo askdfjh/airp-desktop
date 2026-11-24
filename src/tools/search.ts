@@ -1,3 +1,5 @@
+import { logError } from "@/lib/appLog";
+
 export type SearchProvider = "duckduckgo" | "serper" | "bing" | "brave" | "tavily";
 
 interface ProviderConfig {
@@ -58,15 +60,28 @@ export const SEARCH_PROVIDERS: Record<SearchProvider, ProviderConfig> = {
   },
 };
 
+/** 解码搜索结果里常见的 HTML 实体（各引擎返回的 snippet 常带 &amp; 等）。 */
+export function decodeHtmlEntities(s: string): string {
+  return s
+    .replace(/&amp;/g, "&")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)));
+}
+
 export async function webSearch(query: string, provider: SearchProvider, apiKey: string): Promise<string> {
+  let out: string;
   if (provider === "duckduckgo" || !apiKey) {
-    return searchDuckDuckGo(query);
-  }
-  if (provider === "serper") return searchSerper(query, apiKey);
-  if (provider === "bing") return searchBing(query, apiKey);
-  if (provider === "brave") return searchBrave(query, apiKey);
-  if (provider === "tavily") return searchTavily(query, apiKey);
-  return searchDuckDuckGo(query);
+    out = await searchDuckDuckGo(query);
+  } else if (provider === "serper") out = await searchSerper(query, apiKey);
+  else if (provider === "bing") out = await searchBing(query, apiKey);
+  else if (provider === "brave") out = await searchBrave(query, apiKey);
+  else if (provider === "tavily") out = await searchTavily(query, apiKey);
+  else out = await searchDuckDuckGo(query);
+  return decodeHtmlEntities(out);
 }
 
 async function tauriHttpFetch(url: string, method: string = "GET", headers: Record<string, string> = {}, body?: string): Promise<string> {
@@ -153,58 +168,59 @@ async function searchTavily(query: string, apiKey: string): Promise<string> {
   return parts.join("\n") || "未找到相关结果";
 }
 
+const SEARCH_REQUEST_TIMEOUT = 5000;
+const SEARCH_STAGE_TIMEOUT = 6000;
+
+async function fetchWithTimeout(url: string, timeoutMs = SEARCH_REQUEST_TIMEOUT): Promise<string> {
+  const { invoke } = await import("@tauri-apps/api/core");
+  // Promise.race 只让前端提前返回；Rust 端请求由 http_fetch 的客户端超时（P1-16）兜底
+  return await Promise.race([
+    invoke<string>("http_fetch", { url, method: "GET", headers: {} }),
+    new Promise<string>((_, reject) =>
+      setTimeout(() => reject(new Error(`请求超时 (${timeoutMs}ms)`)), timeoutMs)
+    ),
+  ]);
+}
+
 async function searchDuckDuckGo(query: string): Promise<string> {
   const { invoke } = await import("@tauri-apps/api/core");
-  // Reset cookies and seed DDG-friendly cookies before searching
+  // 只预置 DuckDuckGo 自己的同意 cookie，不再清空全站 cookie：
+  // reqwest 的 Jar 不支持按域名清空，旧实现 http_clear_cookies 会误删其他站点的 cookie。
   try {
-    await invoke("http_clear_cookies", {});
-    await invoke("http_set_cookie", {
-      url: "https://duckduckgo.com/",
-      name: "accept",
-      value: "auto",
-      domain: "duckduckgo.com",
-      path: "/",
-    });
-    await invoke("http_set_cookie", {
-      url: "https://duckduckgo.com/",
-      name: "duckduckgo-accept",
-      value: "true",
-      domain: "duckduckgo.com",
-      path: "/",
-    });
-    const cookies = await invoke<string>("http_list_cookies", { url: "https://duckduckgo.com/" });
-    console.log("[search] DuckDuckGo cookies ready:", cookies.trim().split("\n")[0]);
+    await invoke("http_set_cookie", { url: "https://duckduckgo.com/", name: "accept", value: "auto", domain: "duckduckgo.com", path: "/" });
+    await invoke("http_set_cookie", { url: "https://duckduckgo.com/", name: "duckduckgo-accept", value: "true", domain: "duckduckgo.com", path: "/" });
   } catch (e) {
-    console.warn("[search] Cookie init failed:", e);
+    logError("[search] DDG cookie 预置失败", e instanceof Error ? e.message : String(e), e);
   }
 
-  const fetchUrlWithTimeout = async (url: string, timeoutMs = 4500): Promise<string> => {
-    const { invoke } = await import("@tauri-apps/api/core");
-    return await Promise.race([
-      invoke<string>("http_fetch", { url, method: "GET", headers: {} }),
-      new Promise<string>((_, reject) =>
-        setTimeout(() => reject(new Error(`请求超时 (${timeoutMs}ms)`)), timeoutMs)
-      ),
-    ]);
-  };
-
-  const fetchUrl = async (url: string): Promise<string> => {
+  // 并发执行多个策略，返回第一个成功的结果；全部失败或总超时返回 null
+  const firstSuccessful = async (
+    label: string,
+    tasks: Array<() => Promise<string>>,
+    timeoutMs = SEARCH_STAGE_TIMEOUT,
+  ): Promise<string | null> => {
     try {
-      const result = await fetchUrlWithTimeout(url);
-      console.log("[search] http_fetch ok:", url.slice(0, 70), "len:", result.length);
-      return result;
+      return await Promise.race([
+        Promise.any(tasks.map((t) => t())),
+        new Promise<never>((_, reject) =>
+          setTimeout(() => reject(new Error(`总超时 (${timeoutMs}ms)`)), timeoutMs)
+        ),
+      ]);
     } catch (e) {
-      console.log("[search] http_fetch failed:", url.slice(0, 70), e);
-      throw e;
+      const errs = (e as { errors?: unknown[] }).errors;
+      const detail = errs?.length
+        ? errs.map((x) => (x instanceof Error ? x.message : String(x))).join(" | ")
+        : e instanceof Error ? e.message : String(e);
+      logError(`[search] ${label} 失败`, detail);
+      return null;
     }
   };
 
-  // Strategy 1: Try Bing HTML search (most reliable for free)
-  {
-    const bingUrl = "https://www.bing.com/search?q=" + encodeURIComponent(query) + "&setlang=zh-cn";
-    console.log("[search] Trying Bing:", bingUrl);
-    try {
-      const html = await fetchUrl(bingUrl);
+  // 策略 1+2：Bing HTML 与 DDG HTML 并发，取第一个可用结果（总超时 6s，单请求 5s）
+  const htmlResult = await firstSuccessful("Bing/DDG HTML", [
+    async () => {
+      const bingUrl = "https://www.bing.com/search?q=" + encodeURIComponent(query) + "&setlang=zh-cn";
+      const html = await fetchWithTimeout(bingUrl);
       const results: string[] = [];
       // Bing results: <li class="b_algo">...</li>
       const liRe = /<li[^>]*class="[^"]*b_algo[^"]*"[^>]*>([\s\S]*?)<\/li>/gi;
@@ -227,62 +243,43 @@ async function searchDuckDuckGo(query: string): Promise<string> {
           results.push(`   ${link}`);
         }
       }
-      console.log("[search] Bing results:", results.length, "items");
-      if (results.length > 0) return results.join("\n");
-    } catch (e) {
-      console.log("[search] Bing failed:", e);
-    }
-  }
-
-  // Strategy 2: DuckDuckGo HTML（cookie 已预置，直接搜索）
-  {
-    console.log("[search] Trying DuckDuckGo with cookie...");
-    try {
-      // cookie 已在上方预置，直接搜索
+      if (results.length === 0) throw new Error("Bing 未解析到结果");
+      return results.join("\n");
+    },
+    async () => {
       const searchUrl = "https://duckduckgo.com/html/?q=" + encodeURIComponent(query);
-      const html = await fetchUrl(searchUrl);
-      // Quick check: does it look like a results page?
-      const hasResults = /result__a/i.test(html) || /result--url/i.test(html) || /class="result/i.test(html);
-      if (hasResults) {
-        const results: string[] = [];
-        const linkRe = /<a[^>]+class="[^"]*result__a[^"]*"[^>]*href="([^"]*)"[^>]*>([\s\S]*?)<\/a>/gi;
-        const snippetRe = /<a[^>]+class="[^"]*result__snippet[^"]*"[^>]*>([\s\S]*?)<\/a>/gi;
-        const links: string[] = [], titles: string[] = [];
-        let m: RegExpExecArray | null;
-        while ((m = linkRe.exec(html)) !== null) {
-          // DuckDuckGo uses redirect URLs, extract the real URL
-          let url = m[1];
-          const uRe = /uddg=([^&]+)/.exec(url);
-          if (uRe) url = decodeURIComponent(uRe[1]);
-          links.push(url);
-          titles.push(m[2].replace(/<[^>]*>/g, "").trim());
-        }
-        const snippets: string[] = [];
-        while ((m = snippetRe.exec(html)) !== null) snippets.push(m[1].replace(/<[^>]*>/g, "").trim());
-
-        console.log("[search] DuckDuckGo HTML found links:", links.length);
-        if (links.length > 0) {
-          for (let i = 0; i < Math.min(links.length, 5); i++) {
-            results.push(`${i + 1}. ${titles[i] || ""}`);
-            if (snippets[i]) results.push(`   ${snippets[i]}`);
-            results.push(`   ${links[i] || ""}`);
-          }
-          return results.join("\n");
-        }
-      } else {
-        console.log("[search] DuckDuckGo HTML doesn't look like results page");
+      const html = await fetchWithTimeout(searchUrl);
+      const results: string[] = [];
+      const linkRe = /<a[^>]+class="[^"]*result__a[^"]*"[^>]*href="([^"]*)"[^>]*>([\s\S]*?)<\/a>/gi;
+      const snippetRe = /<a[^>]+class="[^"]*result__snippet[^"]*"[^>]*>([\s\S]*?)<\/a>/gi;
+      const links: string[] = [], titles: string[] = [];
+      let m: RegExpExecArray | null;
+      while ((m = linkRe.exec(html)) !== null) {
+        // DuckDuckGo uses redirect URLs, extract the real URL
+        let url = m[1];
+        const uRe = /uddg=([^&]+)/.exec(url);
+        if (uRe) url = decodeURIComponent(uRe[1]);
+        links.push(url);
+        titles.push(m[2].replace(/<[^>]*>/g, "").trim());
       }
-    } catch (e) {
-      console.log("[search] DuckDuckGo HTML failed:", e);
-    }
-  }
+      const snippets: string[] = [];
+      while ((m = snippetRe.exec(html)) !== null) snippets.push(m[1].replace(/<[^>]*>/g, "").trim());
+      if (links.length === 0) throw new Error("DuckDuckGo 未解析到结果");
+      for (let i = 0; i < Math.min(links.length, 5); i++) {
+        results.push(`${i + 1}. ${titles[i] || ""}`);
+        if (snippets[i]) results.push(`   ${snippets[i]}`);
+        results.push(`   ${links[i] || ""}`);
+      }
+      return results.join("\n");
+    },
+  ]);
+  if (htmlResult) return htmlResult;
 
-  // Strategy 3: DuckDuckGo Instant Answer API (JSON, no auth needed)
-  {
-    const apiUrl = "https://api.duckduckgo.com/?q=" + encodeURIComponent(query) + "&format=json&no_html=1&skip_disambig=1&no_redirect=1";
-    console.log("[search] Trying DuckDuckGo API:", apiUrl);
-    try {
-      const jsonText = await fetchUrl(apiUrl);
+  // 策略 3+4：DDG Instant Answer 与 Google News RSS 并发兜底
+  const fallbackResult = await firstSuccessful("DDG API/Google News RSS", [
+    async () => {
+      const apiUrl = "https://api.duckduckgo.com/?q=" + encodeURIComponent(query) + "&format=json&no_html=1&skip_disambig=1&no_redirect=1";
+      const jsonText = await fetchWithTimeout(apiUrl);
       const data = JSON.parse(jsonText);
       const parts: string[] = [];
       if (data.AbstractText) parts.push("【摘要】" + data.AbstractText);
@@ -296,19 +293,12 @@ async function searchDuckDuckGo(query: string): Promise<string> {
       for (const t of topics) {
         if (t.Text) parts.push("- " + t.Text);
       }
-      if (parts.length > 0) return parts.join("\n");
-      console.log("[search] DuckDuckGo API returned no useful data");
-    } catch (e) {
-      console.log("[search] DuckDuckGo API failed:", e);
-    }
-  }
-
-  // Strategy 4: Google News RSS (for news queries)
-  {
-    const rssUrl = "https://news.google.com/rss/search?q=" + encodeURIComponent(query) + "&hl=zh-CN&gl=CN&ceid=CN:zh-Hans";
-    console.log("[search] Trying Google News RSS:", rssUrl);
-    try {
-      const xml = await fetchUrl(rssUrl);
+      if (parts.length === 0) throw new Error("DuckDuckGo API 无有效数据");
+      return parts.join("\n");
+    },
+    async () => {
+      const rssUrl = "https://news.google.com/rss/search?q=" + encodeURIComponent(query) + "&hl=zh-CN&gl=CN&ceid=CN:zh-Hans";
+      const xml = await fetchWithTimeout(rssUrl);
       const results: string[] = [];
       const itemRe = /<item>([\s\S]*?)<\/item>/gi;
       let m: RegExpExecArray | null;
@@ -330,12 +320,11 @@ async function searchDuckDuckGo(query: string): Promise<string> {
           if (linkM) results.push(`   ${linkM[1]}`);
         }
       }
-      console.log("[search] Google News RSS results:", results.length, "items");
-      if (results.length > 0) return results.join("\n");
-    } catch (e) {
-      console.log("[search] Google News RSS failed:", e);
-    }
-  }
+      if (results.length === 0) throw new Error("Google News RSS 无结果");
+      return results.join("\n");
+    },
+  ]);
+  if (fallbackResult) return fallbackResult;
 
   return "搜索未返回结果。请尝试在设置(Settings)中配置其他搜索服务（Serper.dev、Bing、Brave、Tavily）的 API Key 以获得更可靠的搜索体验。";
 }
