@@ -2881,3 +2881,320 @@ details > :not(summary) { margin-top: 6px; }
 }
 .nx-longtip > span { flex: 1; min-width: 180px; line-height: 1.5; }
 .nx-longtip-ops { display: flex; gap: 8px; flex: 0 0 auto; }
+
+/* ============================================================
+   第 2 批：连接页（规范 UI2-3/UI2-4/UI2-5，照原型 narra_ui_prototype.html）
+   .nx-connect* = 连接页本体；.nx-sheet = “需要 AI”底部引导；.nx-connectbanner = 首页提示条
+   ============================================================ */
+
+/* 连接页全屏层（AppShell 以 absolute inset-0 挂载） */
+.nx-connect {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--seed-bg);
+  color: var(--seed-fg);
+  overflow: hidden;
+}
+.nx-connect-topbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 56px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--seed-border);
+  flex: 0 0 auto;
+}
+.nx-connect-back {
+  width: 44px;
+  height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: transparent;
+  border-radius: 10px;
+  color: var(--seed-fg);
+  cursor: pointer;
+}
+.nx-connect-back:hover { background: var(--seed-hover-bg); }
+.nx-connect-title { font-size: 15px; font-weight: 600; }
+
+.nx-connect-scroll { flex: 1; overflow-y: auto; min-height: 0; }
+.nx-connect-wrap { max-width: 640px; margin: 0 auto; padding: 48px 20px 40px; }
+.nx-connect-wrap--form { max-width: 560px; padding-top: 28px; }
+
+.nx-brand {
+  font-size: 13px;
+  letter-spacing: 0.16em;
+  color: var(--seed-muted);
+}
+.nx-brand b { color: var(--seed-accent); font-weight: 600; letter-spacing: 0.1em; }
+
+.nx-hero {
+  font-size: clamp(24px, 4.2vw, 34px);
+  line-height: 1.3;
+  font-weight: 700;
+  margin: 14px 0 10px;
+  color: var(--seed-fg);
+}
+.nx-lead {
+  font-size: 14px;
+  line-height: 1.7;
+  margin: 0 0 26px;
+  color: color-mix(in srgb, var(--seed-fg) 72%, transparent);
+}
+
+/* 服务卡片 */
+.nx-prov-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 10px;
+}
+.nx-prov {
+  text-align: left;
+  padding: 16px;
+  border-radius: 12px;
+  background: var(--seed-surface);
+  border: 1px solid var(--seed-border);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-height: 44px;
+  color: var(--seed-fg);
+  font-family: inherit;
+  transition: border-color 0.15s ease, transform 0.15s ease;
+}
+.nx-prov:hover { border-color: var(--seed-accent-border); transform: translateY(-1px); }
+.nx-prov-n {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px;
+  font-weight: 600;
+}
+.nx-prov-tag {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--seed-accent);
+  background: color-mix(in srgb, var(--seed-accent) 14%, transparent);
+  border-radius: 20px;
+  padding: 1px 8px;
+}
+.nx-prov-d { font-size: 13px; line-height: 1.5; color: var(--seed-muted); }
+
+.nx-connect-links {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 22px;
+}
+
+/* 通用按钮（原型 .btn 系列） */
+.nx-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 44px;
+  padding: 0 18px;
+  border-radius: 10px;
+  border: none;
+  font-size: 14px;
+  font-weight: 500;
+  font-family: inherit;
+  cursor: pointer;
+  transition: filter 0.15s ease, background 0.15s ease, color 0.15s ease;
+}
+.nx-btn:disabled { opacity: 0.45; cursor: default; }
+.nx-btn--primary { background: var(--seed-accent); color: #fff; }
+.nx-btn--primary:hover:not(:disabled) { filter: brightness(1.1); }
+.nx-btn--ghost {
+  background: var(--seed-input-bg);
+  color: var(--seed-fg);
+  border: 1px solid var(--seed-border);
+}
+.nx-btn--ghost:hover:not(:disabled) { background: var(--seed-hover-bg); }
+.nx-btn--text {
+  background: transparent;
+  color: var(--seed-muted);
+  height: auto;
+  padding: 10px 4px;
+  font-weight: 400;
+}
+.nx-btn--text:hover:not(:disabled) { color: var(--seed-fg); filter: none; }
+.nx-btn--wide { width: 100%; }
+.nx-btn--lg { height: 48px; font-size: 15px; padding: 0 26px; }
+
+/* 第二屏步骤（原型 .steps） */
+.nx-steps { list-style: none; margin: 0; padding: 0; counter-reset: nxstep; }
+.nx-steps > li {
+  counter-increment: nxstep;
+  position: relative;
+  padding: 0 0 26px 40px;
+}
+.nx-steps > li:last-child { padding-bottom: 8px; }
+.nx-steps > li::before {
+  content: counter(nxstep);
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--seed-accent);
+  background: color-mix(in srgb, var(--seed-accent) 14%, transparent);
+}
+.nx-steps b { display: block; font-size: 15px; margin: 2px 0 4px; color: var(--seed-fg); }
+.nx-steps p { margin: 0 0 10px; font-size: 13px; line-height: 1.6; color: var(--seed-muted); }
+
+.nx-field { display: flex; gap: 8px; align-items: stretch; }
+.nx-input {
+  flex: 1;
+  min-width: 0;
+  height: 44px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid var(--seed-border);
+  background: var(--seed-input-bg);
+  color: var(--seed-fg);
+  font-size: 14px;
+  font-family: inherit;
+  outline: none;
+}
+.nx-input:focus { border-color: var(--seed-accent-border); }
+.nx-input--readonly { color: var(--seed-muted); }
+
+.nx-errline {
+  margin-top: 10px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: #e5484d;
+}
+.nx-errline-detail { color: color-mix(in srgb, #e5484d 72%, transparent); }
+.nx-errline-more { color: var(--seed-muted); font-size: 12px; padding: 6px 2px; }
+
+/* 三项进度打勾（原型 .check-list） */
+.nx-checklist { list-style: none; margin: 14px 0 0; padding: 0; font-size: 13px; }
+.nx-checklist li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+  color: var(--seed-muted);
+}
+.nx-checklist li.done { color: color-mix(in srgb, var(--seed-fg) 80%, transparent); }
+.nx-checklist-ok { color: #3dd68c; flex: 0 0 auto; }
+.nx-checklist-dot {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 1.5px solid var(--seed-border);
+  flex: 0 0 auto;
+}
+.nx-spin {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid var(--seed-accent-border);
+  border-top-color: var(--seed-accent);
+  animation: nx-spin 0.8s linear infinite;
+  flex: 0 0 auto;
+}
+@keyframes nx-spin { to { transform: rotate(360deg); } }
+
+/* 成功卡片（原型 .ok-card） */
+.nx-okcard {
+  padding: 18px;
+  border-radius: 12px;
+  background: var(--seed-surface);
+  border: 1px solid var(--seed-border);
+}
+.nx-okcard-t {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--seed-fg);
+}
+.nx-okcard-ok { color: #3dd68c; }
+.nx-okcard p { margin: 8px 0 16px; font-size: 13px; line-height: 1.7; color: var(--seed-muted); }
+.nx-okcard p b { color: var(--seed-fg); font-weight: 600; }
+
+/* 首页顶部提示条（规范 UI2-4，原型 .banner） */
+.nx-connectbanner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 10px 16px 0;
+  padding: 8px 10px 8px 14px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--seed-accent) 10%, transparent);
+  border: 1px solid var(--seed-accent-border);
+  font-size: 13px;
+  color: var(--seed-fg);
+}
+.nx-connectbanner > span { flex: 1; line-height: 1.5; }
+.nx-connectbanner-btn {
+  height: 44px;
+  padding: 0 14px;
+  border-radius: 10px;
+  border: none;
+  background: var(--seed-accent);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 500;
+  font-family: inherit;
+  cursor: pointer;
+  flex: 0 0 auto;
+}
+.nx-connectbanner-btn:hover { filter: brightness(1.1); }
+
+/* “需要 AI”底部引导（规范 UI2-4，原型 needConnect sheet） */
+.nx-sheetmask {
+  position: absolute;
+  inset: 0;
+  z-index: 2500;
+  background: var(--seed-overlay);
+  display: flex;
+  align-items: flex-end;
+}
+.nx-sheet {
+  width: 100%;
+  background: var(--seed-surface);
+  border-top: 1px solid var(--seed-border);
+  border-radius: 18px 18px 0 0;
+  padding: 18px 20px 20px;
+}
+.nx-sheet h3 { margin: 0; font-size: 15px; font-weight: 600; color: var(--seed-fg); }
+.nx-sheet p { margin: 8px 0 16px; font-size: 13px; line-height: 1.6; color: var(--seed-muted); }
+.nx-sheet-ops { display: flex; gap: 8px; justify-content: flex-end; }
+
+/* 提示条两种挂法：flow=开局流程（推下内容起点避让顶部退出按钮）；float=对话模式悬浮 */
+.nx-connectbanner--flow,
+.nx-connectbanner--float {
+  position: fixed;
+  top: 44px;
+  left: 16px;
+  right: 16px;
+  margin: 0;
+}
+.nx-connectbanner--flow { z-index: 60; }
+.nx-connectbanner--float { z-index: 140; }
+/* flow 模式下推开开局流程内容起点，避免遮住顶部退出按钮 */
+.nx-connectbanner--flow ~ .seed-onboarding .seed-onboarding-content { padding-top: 116px !important; }
+
+/* 底部引导弹窗进出场（配 useAnimatedVisibility 240ms） */
+.nx-sheet-in { animation: nx-sheet-up 240ms ease-out both; }
+.nx-sheet-out { animation: nx-sheet-down 200ms ease-in both; }
+@keyframes nx-sheet-up { from { transform: translateY(100%); } to { transform: translateY(0); } }
+@keyframes nx-sheet-down { from { transform: translateY(0); } to { transform: translateY(100%); } }
