@@ -174,6 +174,9 @@ interface UIState {
   /** 当前页面：connect/home/quickstart/chat/settings/library */
   simpleRoute: SimpleRoute;
   setSimpleRoute: (r: SimpleRoute) => void;
+  /** UI6-7：Ctrl+K 打开书架搜索的请求序号（不持久化；递增触发书架聚焦搜索框） */
+  shelfSearchRequest: number;
+  requestShelfSearch: () => void;
   /** 素材库默认标签页（从“我的世界”卡片进入时是 world） */
   libraryTab: "character" | "world";
   setLibraryTab: (t: "character" | "world") => void;
@@ -183,6 +186,9 @@ interface UIState {
   setSettingsView: (v: SettingsView) => void;
   /** 打开设置前所在的页面（返回时回到这里） */
   settingsReturn: SimpleRoute;
+  /** ===== 第 6 批：首次进入对话页的 3 步引导（规范 UI6-2） ===== */
+  chatTipsSeen: boolean;
+  setChatTipsSeen: (v: boolean) => void;
   /** 从指定页面打开简洁设置（置于 settingsOpen 之前，保证返回页正确） */
   openSettings: (from: SimpleRoute) => void;
   closeSettings: () => void;
@@ -338,12 +344,16 @@ export const useUIStore = create<UIState>()(
       // ===== 第 3 批：简洁模式路由（不持久化；启动时由 AppShell 判定） =====
       simpleRoute: "home",
       setSimpleRoute: (r) => set({ simpleRoute: r }),
+      shelfSearchRequest: 0,
+      requestShelfSearch: () => set((s) => ({ shelfSearchRequest: s.shelfSearchRequest + 1 })),
       libraryTab: "character",
       setLibraryTab: (t) => set({ libraryTab: t }),
       // ===== 第 5 批：简洁设置（内部页面与返回页均不持久化） =====
       settingsView: "main",
       setSettingsView: (v) => set({ settingsView: v }),
       settingsReturn: "home",
+      chatTipsSeen: false,
+      setChatTipsSeen: (v) => set({ chatTipsSeen: v }),
       openSettings: (from) =>
         set({
           settingsReturn: from === "settings" ? "home" : from,
@@ -382,6 +392,7 @@ export const useUIStore = create<UIState>()(
         uiMode: s.uiMode,
         showModeIntro: s.showModeIntro,
         connectSkipped: s.connectSkipped,
+        chatTipsSeen: s.chatTipsSeen,
       }),
       /**
        * v0 → v1 迁移（老用户，规范 UI1-6）：
@@ -434,6 +445,28 @@ export function surfaceAiBlocker(reason: string | null | undefined): void {
   if (ui.uiMode === "simple" && reason.includes("未配置")) {
     ui.setNeedConnectOpen(true);
     return;
+  }
+  if (ui.uiMode === "simple") {
+    if (reason.includes("API Key") || reason.includes("密钥")) {
+      ui.notify("密钥没填完整，去设置里补一下", "settings");
+      return;
+    }
+    if (reason.includes("已停用")) {
+      ui.notify("这个 AI 服务被停用了，去设置里重新打开", "settings");
+      return;
+    }
+    if (reason.includes("API 地址")) {
+      ui.notify("这个 AI 服务还差一个地址，去设置里补一下", "settings");
+      return;
+    }
+    if (reason.includes("未选择模型")) {
+      ui.notify("还没有选好模型，去设置里选一个", "settings");
+      return;
+    }
+    if (reason.includes("整理锁定") || reason.includes("只读")) {
+      ui.notify("这一卷已经归档了，去最新一卷继续写");
+      return;
+    }
   }
   ui.notify(reason, "settings");
 }

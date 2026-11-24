@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { ArrowLeft, ChevronDown, MoreHorizontal, SlidersHorizontal, Check } from "lucide-react";
 import type { Session } from "@/types";
+import { registerBackHandler } from "@/lib/androidBack";
 
 export interface HeaderVolume {
   session: Session;
@@ -27,6 +28,7 @@ export function ChatHeader({
   onDelete,
   onNewVolume,
   readOnly,
+  setupHighlight = false,
 }: {
   session: Session;
   volumes: HeaderVolume[];
@@ -43,11 +45,35 @@ export function ChatHeader({
   onDelete: () => void;
   onNewVolume: () => void;
   readOnly: boolean;
+  /** UI6-2 新手提示：高亮故事设定按钮 */
+  setupHighlight?: boolean;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [volOpen, setVolOpen] = useState(false);
   const volumeNo = session.chainIndex && session.chainIndex > 0 ? session.chainIndex : 1;
   const hasVolumes = !isBlank && volumes.length > 1;
+
+  // UI6-5：Android 返回键先关菜单，再退出页面
+  useEffect(() => {
+    if (!menuOpen && !volOpen) return;
+    return registerBackHandler(() => {
+      if (menuOpen) setMenuOpen(false);
+      else setVolOpen(false);
+      return true;
+    });
+  }, [menuOpen, volOpen]);
+
+  useEffect(() => {
+    if (!menuOpen && !volOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      if (menuOpen) setMenuOpen(false);
+      else setVolOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [menuOpen, volOpen]);
 
   return (
     <div className="nx-chat-head">
@@ -85,7 +111,7 @@ export function ChatHeader({
         {!isBlank && (
           <button
             type="button"
-            className="nx-iconbtn nx-chat-setupbtn"
+            className={"nx-iconbtn nx-chat-setupbtn" + (setupHighlight ? " nx-tip-target" : "")}
             onClick={onOpenSetup}
             aria-label="故事设定"
           >

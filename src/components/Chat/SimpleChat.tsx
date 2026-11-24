@@ -12,6 +12,7 @@ import { MessageActions } from "./MessageActions";
 import { ChatHeader } from "./ChatHeader";
 import { Composer } from "./Composer";
 import { StoryPanel } from "./StoryPanel";
+import { ChatTips } from "./ChatTips";
 import { ModelSheet } from "./ModelSheet";
 import type { Attachment } from "./AttachmentPicker";
 import { ConfirmDialog } from "@/components/Layout/ConfirmDialog";
@@ -55,6 +56,9 @@ export function SimpleChat() {
   const compressPrompt = useUIStore((s) => s.compressPrompt);
   const compressPromptCallbacks = useUIStore((s) => s.compressPromptCallbacks);
   const notify = useUIStore((s) => s.notify);
+  const chatTipsSeen = useUIStore((s) => s.chatTipsSeen);
+  const setChatTipsSeen = useUIStore((s) => s.setChatTipsSeen);
+  const onChatRoute = useUIStore((s) => s.simpleRoute === "chat");
 
   const providers = useProviderStore((s) => s.providers);
   const activeProviderId = useProviderStore((s) => s.activeProviderId);
@@ -78,6 +82,10 @@ export function SimpleChat() {
   const [undo, setUndo] = useState<{ ids: string[]; title: string } | null>(null);
   const [thinkingOpen, setThinkingOpen] = useState<string[]>([]);
   const [thinkingSeconds, setThinkingSeconds] = useState<Record<string, number>>({});
+  // UI6-2：首次进入故事对话的 3 步引导（-1=不显示）
+  const [tipStep, setTipStep] = useState(-1);
+  // UI6-4：生成超过 20 秒时给出“有点慢”的提示与停止入口
+  const [waitSlow, setWaitSlow] = useState(false);
   const thinkStartRef = useRef<Record<string, number>>({});
   const undoRef = useRef<{ ids: string[]; timer: number } | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -136,6 +144,47 @@ export function SimpleChat() {
   }, [visible]);
 
   const suggestions = isBlank ? [] : latestScene?.suggestions ?? [];
+  const hasVisibleWriting = visible.some((m) => m.role === "assistant" && m.content.trim());
+  // 开局标记可能长期保留，只有“还没写出正文”时才算正在开局
+  const openingPending = openingActive && !hasVisibleWriting;
+
+  // UI6-2：AI 写完开局后，首次进入时依次提示推荐 / 故事设定 / 重写
+  useEffect(() => {
+    if (chatTipsSeen || tipStep >= 0) return;
+    if (!onChatRoute || isBlank || loadingMessages || openingPending || streaming) return;
+    if (!hasVisibleWriting) return;
+    // 没有推荐可指向时，从“故事设定”开始
+    const first = suggestions.length > 0 ? 0 : 1;
+    const t = window.setTimeout(() => setTipStep(first), 700);
+    return () => window.clearTimeout(t);
+  }, [chatTipsSeen, tipStep, onChatRoute, isBlank, loadingMessages, openingPending, streaming, hasVisibleWriting, suggestions.length]);
+
+  const finishChatTips = () => {
+    setTipStep(-1);
+    setChatTipsSeen(true);
+  };
+
+  useEffect(() => {
+    if (!(busy || openingPending || streaming)) {
+      setWaitSlow(false);
+      return;
+    }
+    const t = window.setTimeout(() => setWaitSlow(true), 20000);
+    return () => window.clearTimeout(t);
+  }, [busy, openingPending, streaming]);
+
+  /** UI6-4：停止后告诉用户写出了多少，而不是无声结束 */
+  const handleStop = () => {
+    const lastA = [...messages].reverse().find((m) => m.role === "assistant");
+    const kept = !!lastA?.content?.trim();
+    setWaitSlow(false);
+    stopStreaming();
+    notify(kept ? "已停止，保留了写出的部分" : "已停止");
+  };
+  const nextChatTip = () => {
+    if (tipStep >= 2) finishChatTips();
+    else setTipStep(tipStep + 1);
+  };
   const provider = providers.find((p) => p.id === activeProviderId);
   const supportsImages = modelSupportsImages(provider, activeModel);
   const toolsUnsupported = !!provider?.toolsUnsupportedModels?.includes(activeModel);
@@ -312,7 +361,7 @@ export function SimpleChat() {
             <button type="button" className="nx-iconbtn" onClick={() => setSimpleRoute("home")} aria-label="返回书架">
               <X size={18} />
             </button>
-            <div className="nx-chat-head-title"><span className="nx-chat-title">没有打开的会话</span></div>
+            <div className="nx-chat-head-title"><span className="nx-chat-title">没有打开的故事</span></div>
           </div>
         </div>
         <div className="nx-chat-empty">回书架挑一本书，或者开始一个新故事。</div>
@@ -323,7 +372,7 @@ export function SimpleChat() {
   const menuItemsFor = (m: Message) => {
     if (m.role === "user") {
       return [
-        { label: "编辑并重新发送", onClick: () => { setEditingId(m.id); setEditValue(m.content); } },
+        { label: "改一下再发", onClick: () => { setEditingId(m.id); setEditValue(m.content); } },
         {
           label: "复制",
           onClick: () => {
@@ -342,7 +391,7 @@ export function SimpleChat() {
           notify("已复制");
         },
       },
-      { label: "编辑这段", onClick: () => { setEditingId(m.id); setEditValue(m.content); } },
+      { label: "改这段", onClick: () => { setEditingId(m.id); setEditValue(m.content); } },
       {
         label: "从这里分出新故事线",
         note: "把到这里为止的内容复制成一条新的故事线，原来的故事不受影响。",
@@ -373,6 +422,7 @@ export function SimpleChat() {
         onSettings={() => openSettings("chat")}
         onDelete={() => setDeleting(true)}
         onNewVolume={() => setConfirmNewVolume(true)}
+        setupHighlight={tipStep === 1}
       />
 
       {compressing && (
@@ -564,7 +614,7 @@ export function SimpleChat() {
 
                       <div className="nx-msg-bar">
                         {isLastAssistant && !streaming && m.content && (
-                          <button type="button" className="nx-rewrite" onClick={() => void regenerate(m.id)}>
+                          <button type="button" className={"nx-rewrite" + (tipStep === 2 ? " nx-tip-target" : "")} onClick={() => void regenerate(m.id)}>
                             <RotateCcw size={13} /> 重写
                           </button>
                         )}
@@ -574,7 +624,7 @@ export function SimpleChat() {
                       </div>
 
                       {isLastAssistant && suggestions.length > 0 && !streaming && (
-                        <div className="nx-suggest">
+                        <div className={"nx-suggest" + (tipStep === 0 ? " nx-tip-target" : "")}>
                           <span className="nx-suggest-title"><Sparkles size={13} /> 你可以：</span>
                           <div className="nx-suggest-list">
                             {suggestions.map((s, i) => (
@@ -609,7 +659,8 @@ export function SimpleChat() {
           {openingActive && !visible.some((m) => m.role === "assistant" && m.content) && (
             <div className="nx-opening">
               <span className="nx-opening-spinner" />
-              规则书生成中...
+              AI 正在构思……
+              {waitSlow && <span className="nx-wait-slow">有点慢，请再等一会儿</span>}
             </div>
           )}
         </div>
@@ -617,7 +668,7 @@ export function SimpleChat() {
 
       {longStoryHint && longStoryHint.sessionId === activeSession.id && !isBlank && !compressing && (
         <div className="nx-longtip">
-          <span>故事很长了，要不要把前面的剧情整理成新的一卷？（整理时会记住剧情，原会话只读）</span>
+          <span>故事很长了，要不要把前面的剧情整理成新的一卷？（整理时会记住剧情，原来的这一卷会变成只读）</span>
           <div className="nx-longtip-ops">
             <button
               type="button"
@@ -643,12 +694,19 @@ export function SimpleChat() {
         </div>
       )}
 
+      {waitSlow && (busy || openingPending) && (
+        <div className="nx-slowbar" role="status">
+          <span>还在想，网络或 AI 服务可能有点慢……</span>
+          <button type="button" className="nx-linkbtn" onClick={handleStop}>先停下</button>
+        </div>
+      )}
+
       <Composer
         isBlank={isBlank}
         value={input}
         onChange={setInput}
         onSend={handleSend}
-        onStop={stopStreaming}
+        onStop={handleStop}
         busy={busy}
         disabled={readOnly || compressing}
         attachments={attachments}
@@ -664,6 +722,10 @@ export function SimpleChat() {
           if (latest) setActive(latest.id);
         }}
       />
+
+      {tipStep >= 0 && (
+        <ChatTips step={tipStep} onNext={nextChatTip} onSkip={finishChatTips} />
+      )}
 
       {undo && (
         <div className="nx-toast" role="status">
@@ -707,7 +769,7 @@ export function SimpleChat() {
       {confirmNewVolume && (
         <ConfirmDialog
           title="整理成新卷"
-          message="会把前面的剧情整理成新的一卷，原会话变成只读。整理期间无法发送消息。"
+          message="会把前面的剧情整理成新的一卷，原来的这一卷会变成只读。整理期间无法发送消息。"
           confirmLabel="开始整理"
           cancelLabel="取消"
           onConfirm={() => {
@@ -735,8 +797,8 @@ export function SimpleChat() {
 
       {compressPrompt && compressPromptCallbacks && (
         <ConfirmDialog
-          title="对话较长，建议保存记忆"
-          message={`当前会话已有 ${compressPrompt.count} 条消息，预计消耗约 ${compressPrompt.estimatedTokens} token。整理期间无法操作，是否整理？`}
+          title="故事很长了，要整理成新的一卷吗？"
+          message={`这一段已经有约 ${compressPrompt.count} 条消息。整理时会记住剧情，原来的这一卷会变成只读。`}
           confirmLabel="整理"
           cancelLabel="暂不"
           onConfirm={compressPromptCallbacks.onConfirm}

@@ -296,7 +296,7 @@ export function QuickStart() {
                     </button>
                   ))}
                   {myCharacters.length === 0 && (
-                    <span className="nx-muted">还没有自己的角色卡，可在素材库里创建</span>
+                    <span className="nx-muted">还没有自己的角色，可在素材库里创建</span>
                   )}
                 </div>
               </div>

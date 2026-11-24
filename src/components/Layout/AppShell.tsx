@@ -23,6 +23,7 @@ import { WelcomeApiSetup } from "@/components/Layout/WelcomeApiSetup";
 import { CreateModeView } from "@/components/Create/CreateModeView";
 import { ConnectAI } from "@/components/Connect/ConnectAI";
 import { Bookshelf } from "@/components/Home/Bookshelf";
+import { WideShelfRail } from "@/components/Home/WideShelfRail";
 import { QuickStart } from "@/components/Home/QuickStart";
 import { Library } from "@/components/Library/Library";
 import { SimpleSettings } from "@/components/Settings/SimpleSettings";
@@ -96,6 +97,35 @@ export function AppShell() {
   const [showRemoveAllConfirm, setShowRemoveAllConfirm] = useState(false);
   // 简洁模式：对话层一旦进入就保持挂载（回书架时隐藏），避免再次进入时消息重新加载闪烁（规范 UI3-1）
   const [chatMounted, setChatMounted] = useState(false);
+  // UI6-6：桌面宽屏（≥1100px）对话页左侧常驻书架
+  const [wide, setWide] = useState(() => typeof window !== "undefined" && window.matchMedia("(min-width: 1100px)").matches);
+  useEffect(() => {
+    const mq = window.matchMedia("(min-width: 1100px)");
+    const sync = () => setWide(mq.matches);
+    sync();
+    mq.addEventListener("change", sync);
+    return () => mq.removeEventListener("change", sync);
+  }, []);
+
+  // UI6-7：简洁模式全局快捷键（Ctrl/⌘+K 搜索、Ctrl/⌘+N 开始新故事）
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+      const ui = useUIStore.getState();
+      if (ui.uiMode !== "simple" || ui.settingsOpen || ui.connectRequest || ui.createMode) return;
+      const key = e.key.toLowerCase();
+      if (key === "k") {
+        e.preventDefault();
+        ui.setSimpleRoute("home");
+        ui.requestShelfSearch();
+      } else if (key === "n") {
+        e.preventDefault();
+        ui.setSimpleRoute("quickstart");
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
   const phaseInitializedRef = useRef(false);
   const lastBackRef = useRef(0);
 
@@ -570,13 +600,14 @@ export function AppShell() {
   // 经典模式以下的所有分支保持不变
   if (uiMode === "simple") {
     return (
-      <div data-platform={isAndroid ? "android" : "desktop"} className={`theme-${eff}`} style={{ height: "100vh", width: "100vw", position: "relative", overflow: "hidden", background: "var(--seed-bg)" }}>
+      <div data-platform={isAndroid ? "android" : "desktop"} className={`theme-${eff}`} style={{ height: "100dvh", width: "100vw", position: "relative", overflow: "hidden", background: "var(--seed-bg)" }}>
         <TitleBar />
         {renderConnectLayers("none")}
 
+        {wide && simpleRoute === "chat" && <WideShelfRail />}
         {chatMounted && (
           <div
-            className="nx-chatroute"
+            className={"nx-chatroute" + (wide && simpleRoute === "chat" ? " nx-chatroute--wide" : "")}
             style={{ display: simpleRoute === "chat" ? "block" : "none", height: "100%", position: "relative" }}
           >
             <DialogueNovel />

@@ -24,7 +24,7 @@ export function Library() {
   return (
     <div className="nx-page nx-lib">
       <div className="nx-topbar">
-        <button className="nx-iconbtn" onClick={() => setSimpleRoute("home")} aria-label="返回书架">
+        <button className="nx-iconbtn" onClick={() => setSimpleRoute("home")} aria-label="返回书架" autoFocus>
           <ArrowLeft size={18} />
         </button>
         <span className="nx-topbar-title">素材库</span>
@@ -45,14 +45,14 @@ export function Library() {
         </button>
         <button
           className="nx-btn nx-btn--ghost"
-          onClick={() => notify("导入角色卡 / 世界书文件在后续批次提供")}
+          onClick={() => notify("导入功能还在开发中，可以先用「让 AI 帮我写一个」")}
         >
           <Upload size={16} /> 导入
         </button>
       </div>
 
       <div className="nx-page-scroll nx-lib-scroll">
-        {tab === "character" ? <CharacterPanel /> : <WorldPanel />}
+        {tab === "character" ? <CharacterPanel simple /> : <WorldPanel simple />}
       </div>
     </div>
   );

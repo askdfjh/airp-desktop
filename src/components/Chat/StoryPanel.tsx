@@ -45,6 +45,18 @@ export function StoryPanel({
     return true;
   }), [onClose]);
 
+  // UI6-7：Esc 关闭故事设定面板
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
   // 档案可能还没懒加载：打开面板时补一次
   useEffect(() => {
     void ensureSessionHydrated(session.id);
@@ -62,7 +74,7 @@ export function StoryPanel({
         for (const c of cards) {
           items.push({
             name: c.name,
-            note: "角色卡",
+            note: "故事角色",
             detail: c.description || c.systemPrompt,
             isAI: false,
           });
@@ -103,10 +115,10 @@ export function StoryPanel({
 
   return (
     <div className="nx-panel-mask" onClick={onClose}>
-      <div className="nx-panel" onClick={(e) => e.stopPropagation()}>
+      <div className="nx-panel" role="dialog" aria-modal="true" aria-label="故事设定" onClick={(e) => e.stopPropagation()}>
         <div className="nx-panel-head">
           <span className="nx-panel-title">故事设定</span>
-          <button type="button" className="nx-iconbtn" aria-label="关闭" onClick={onClose}>
+          <button type="button" className="nx-iconbtn" aria-label="关闭" onClick={onClose} autoFocus>
             <X size={18} />
           </button>
         </div>
@@ -163,6 +175,17 @@ export function StoryPanel({
                 </div>
               ))}
               <p className="nx-panel-hint">想改角色设定请去素材库，这里只做展示。</p>
+              <button
+                type="button"
+                className="nx-link"
+                onClick={() => {
+                  onClose();
+                  useUIStore.getState().setLibraryTab("character");
+                  useUIStore.getState().setSimpleRoute("library");
+                }}
+              >
+                去素材库添加角色 <Link2 size={12} />
+              </button>
             </div>
           )}
 
@@ -171,20 +194,20 @@ export function StoryPanel({
               <div className="nx-world-card">
                 <div className="nx-world-name">
                   <BookOpen size={15} />
-                  {selectedWorldName || activeBook?.name || "未绑定世界"}
+                  {selectedWorldName || activeBook?.name || "还没有设定世界"}
                 </div>
                 {activeBook?.description && <p className="nx-world-desc">{activeBook.description}</p>}
                 {activeBook?.entries?.length ? (
-                  <p className="nx-muted">常驻规则 {activeBook.entries.filter((e) => !e.disable).length} 条</p>
+                  <p className="nx-muted">常驻设定 {activeBook.entries.filter((e) => !e.disable).length} 条</p>
                 ) : null}
               </div>
               {session.archive ? (
                 <div className="nx-archive">
-                  <div className="nx-archive-title">本卷剧情档案</div>
+                  <div className="nx-archive-title">上一卷的剧情摘要</div>
                   <p>{session.archive}</p>
                 </div>
               ) : (
-                <p className="nx-muted">本卷还没有剧情档案（整理成新卷后会带上）。</p>
+                <p className="nx-muted">这一卷还没有剧情摘要（整理成新的一卷后会带上）。</p>
               )}
               <button type="button" className="nx-link" onClick={() => useUIStore.getState().setSimpleRoute("library")}>
                 在素材库里编辑世界 <Link2 size={12} />

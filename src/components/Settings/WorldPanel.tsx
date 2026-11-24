@@ -5,8 +5,9 @@ import { useUIStore } from "@/stores/uiStore";
 import { useCreateStore } from "@/stores/createStore";
 import { AutoTextarea, AutoInput } from "@/lib/autoGrow";
 import type { WorldBook, WorldBookEntry } from "@/types";
+import { UndoToast } from "@/components/Layout/UndoToast";
 
-export function WorldPanel() {
+export function WorldPanel({ simple = false }: { simple?: boolean }) {
   const {
     books, loaded, loadFromDb,
     selectedBookId, selectBook,
@@ -30,6 +31,29 @@ export function WorldPanel() {
   const [searchQuery, setSearchQuery] = useState("");
   const [editingBook, setEditingBook] = useState<WorldBook | null>(null);
   const [editingEntry, setEditingEntry] = useState<WorldBookEntry | null>(null);
+  // UI6-3（简洁素材库）：删除世界直接进回收站，给 5 秒撤销
+  const [undoBook, setUndoBook] = useState<{ text: string; run: () => void } | null>(null);
+
+  const handleRemoveBook = async (book: WorldBook) => {
+    await removeBook(book.id);
+    await loadTrashFromDb();
+    if (!simple) return;
+    const trash = useWorldStore.getState().trashBooks.find((t) => {
+      try {
+        return JSON.parse(t.data)?.book?.id === book.id;
+      } catch {
+        return false;
+      }
+    });
+    setUndoBook({
+      text: `已删除世界「${book.name}」`,
+      run: () => {
+        if (trash) void restoreBookFromTrash(trash.id);
+        setUndoBook(null);
+      },
+    });
+    window.setTimeout(() => setUndoBook(null), 5000);
+  };
 
   const setCreateMode = useUIStore((s) => s.setCreateMode);
   const openCreateMode = () => {
@@ -131,7 +155,7 @@ export function WorldPanel() {
         {/* View tabs */}
         <div style={{ display: "flex", gap: 4, padding: 4, background: "var(--seed-input-bg)", borderRadius: 12, border: "1px solid var(--seed-border)" }}>
           <button style={tabStyle(viewTab === "world")} onClick={() => setViewTab("world")}>
-            <Globe size={13} /> 规则书
+            <Globe size={13} /> {simple ? "世界" : "规则书"}
             <span style={{ opacity: 0.7, fontSize: 11 }}>{books.length}</span>
           </button>
           <button style={tabStyle(viewTab === "trash")} onClick={() => setViewTab("trash")}>
@@ -146,7 +170,7 @@ export function WorldPanel() {
             <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
               <div style={{ flex: 1, display: "flex", alignItems: "center", gap: 6, padding: "7px 10px", borderRadius: 10, background: "var(--seed-input-bg)", border: "1px solid var(--seed-border)" }}>
                 <Search size={12} style={{ color: "var(--seed-muted)", flexShrink: 0 }} />
-                <input value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} placeholder="搜索规则书..."
+                <input value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} placeholder={simple ? "搜索世界…" : "搜索规则书..."}
                   style={{ flex: 1, background: "transparent", border: "none", outline: "none", color: "var(--seed-fg)", fontSize: "var(--fs-12)", fontFamily: "inherit", minWidth: 0 }}
                 />
               </div>
@@ -164,7 +188,7 @@ export function WorldPanel() {
               {builtinBooks.length > 0 && (
                 <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                   <div style={{ fontSize: "var(--fs-11)", fontWeight: 600, color: "var(--seed-muted)", textTransform: "uppercase", letterSpacing: "0.06em", padding: "2px 2px 0" }}>
-                    内置规则书 · {builtinBooks.length}
+                    内置{simple ? "世界" : "规则书"} · {builtinBooks.length}
                   </div>
                   <div style={{ fontSize: "var(--fs-9)", color: "var(--seed-muted)", opacity: 0.7, padding: "0 2px", lineHeight: 1.5 }}>
                     内置预设内容仅供演示与功能参考
@@ -194,6 +218,7 @@ export function WorldPanel() {
                           <button
                             onClick={(e) => { e.stopPropagation(); duplicateBook(book.id); }}
                             title="复制副本（可编辑）"
+                            aria-label="复制副本"
                             style={iconBtn}
                           >
                             <Copy size={11} />
@@ -215,7 +240,7 @@ export function WorldPanel() {
               {myBooks.length > 0 && (
                 <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                   <div style={{ fontSize: "var(--fs-11)", fontWeight: 600, color: "var(--seed-muted)", textTransform: "uppercase", letterSpacing: "0.06em", padding: "2px 2px 0" }}>
-                    我的规则书 · {myBooks.length}
+                    我的{simple ? "世界" : "规则书"} · {myBooks.length}
                   </div>
                   {myBooks.map((book) => {
                     const isActive = activeBook?.id === book.id;
@@ -240,15 +265,16 @@ export function WorldPanel() {
                             </div>
                           </div>
                           <div style={{ display: "flex", gap: 2, flexShrink: 0 }}>
-                            <button onClick={(e) => { e.stopPropagation(); setEditingBook(book); }} title="编辑" style={iconBtn}>
+                            <button onClick={(e) => { e.stopPropagation(); setEditingBook(book); }} title="编辑" aria-label={`编辑世界「${book.name}」`} style={iconBtn}>
                               <Edit3 size={11} />
                             </button>
                             <button
                               onClick={(e) => {
                                 e.stopPropagation();
-                                void removeBook(book.id).then(() => loadTrashFromDb());
+                                void handleRemoveBook(book);
                               }}
                               title="删除（进回收站）"
+                              aria-label={`删除世界「${book.name}」`}
                               style={iconBtn}
                             >
                               <Trash2 size={11} />
@@ -270,7 +296,11 @@ export function WorldPanel() {
 
               {filtered.length === 0 && (
                 <div style={{ padding: "30px 12px", textAlign: "center", color: "var(--seed-muted)", fontSize: "var(--fs-12)" }}>
-                  {searchQuery ? "未找到匹配的规则书" : "暂无规则书，点击右上角「AI 创建」，与 AI 对话生成规则书"}
+                  {searchQuery
+                    ? "未找到匹配的世界"
+                    : simple
+                      ? "还没有世界。点上面的「AI 创建」，让 AI 陪你搭一个。"
+                      : "暂无规则书，点击右上角「AI 创建」，与 AI 对话生成规则书"}
                 </div>
               )}
             </div>
@@ -328,8 +358,8 @@ export function WorldPanel() {
             <div className="seed-empty-icon">
               <Globe size={28} style={{ color: "var(--seed-accent)" }} />
             </div>
-            <div className="seed-empty-title">还没有规则书</div>
-            <div className="seed-empty-sub">点击上方「AI 创建」，与 AI 对话创建专属的故事宇宙，自动生成规则书条目</div>
+            <div className="seed-empty-title">还没有{simple ? "世界" : "规则书"}</div>
+            <div className="seed-empty-sub">点击上方「AI 创建」，与 AI 对话创建专属的故事宇宙，自动生成{simple ? "世界设定" : "规则书条目"}</div>
           </div>
         ) : (
           <>
@@ -362,7 +392,7 @@ export function WorldPanel() {
                       激活中
                     </button>
                   ) : (
-                    <button onClick={() => setActiveBook(selectedBook.id)} style={btnPrimary}>启用此规则书</button>
+                    <button onClick={() => setActiveBook(selectedBook.id)} style={btnPrimary}>启用此{simple ? "世界" : "规则书"}</button>
                   )}
                 </div>
               </div>
@@ -391,7 +421,7 @@ export function WorldPanel() {
               <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12 }}>
                 <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                   <FileText size={16} style={{ color: "var(--seed-accent)" }} />
-                  <span style={{ fontSize: "var(--fs-13)", fontWeight: 600, color: "var(--seed-fg)" }}>规则书条目</span>
+                  <span style={{ fontSize: "var(--fs-13)", fontWeight: 600, color: "var(--seed-fg)" }}>{simple ? "世界设定" : "规则书条目"}</span>
                   <span style={{ fontSize: "var(--fs-11)", color: "var(--seed-muted)" }}>({selectedBook.entries.length})</span>
                 </div>
               </div>
@@ -400,7 +430,7 @@ export function WorldPanel() {
               <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                 {selectedBook.entries.length === 0 && (
                   <div style={{ padding: "24px", textAlign: "center", color: "var(--seed-muted)", fontSize: "var(--fs-12)", background: "var(--seed-hover-bg)", borderRadius: 8 }}>
-                    暂无条目。可用「AI 创建」对话生成规则书条目，或编辑规则书后自动补充
+                    暂无条目。可用「AI 创建」对话生成{simple ? "世界设定" : "规则书条目"}，或编辑后自动补充
                   </div>
                 )}
                 {selectedBook.entries.map((entry) => (
@@ -435,10 +465,10 @@ export function WorldPanel() {
                             <span style={{ fontSize: "var(--fs-8)", padding: "0 4px", borderRadius: 2, background: "var(--seed-surface)", color: "var(--seed-muted)" }}>{entry.position}</span>
                           </div>
                           <div style={{ display: "flex", gap: 2 }}>
-                            <button onClick={() => setEditingEntry(entry)} title="编辑" style={{ ...iconBtn, visibility: selectedBook.isBuiltin ? "hidden" : "visible" }}>
+                            <button onClick={() => setEditingEntry(entry)} title="编辑" aria-label="编辑条目" style={{ ...iconBtn, visibility: selectedBook.isBuiltin ? "hidden" : "visible" }}>
                               <Edit3 size={11} />
                             </button>
-                            <button onClick={() => removeEntry(selectedBook.id, entry.id)} title="删除" style={{ ...iconBtn, visibility: selectedBook.isBuiltin ? "hidden" : "visible" }}>
+                            <button onClick={() => removeEntry(selectedBook.id, entry.id)} title="删除" aria-label="删除条目" style={{ ...iconBtn, visibility: selectedBook.isBuiltin ? "hidden" : "visible" }}>
                               <Trash2 size={11} />
                             </button>
                           </div>
@@ -462,6 +492,10 @@ export function WorldPanel() {
           </>
         )}
       </div>
+
+      {undoBook && (
+        <UndoToast message={undoBook.text} onUndo={undoBook.run} onClose={() => setUndoBook(null)} />
+      )}
     </div>
   );
 }

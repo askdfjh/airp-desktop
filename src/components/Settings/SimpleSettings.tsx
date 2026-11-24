@@ -121,6 +121,7 @@ export function SimpleSettings({ phase = "in" }: Props) {
   const [decryptFile, setDecryptFile] = useState<EncryptedBackupEnvelope | null>(null);
   const [decryptPassword, setDecryptPassword] = useState("");
   const [restoreBusy, setRestoreBusy] = useState(false);
+  const [restorePicking, setRestorePicking] = useState(false);
 
   const doExport = async (password: string) => {
     if (backupBusy) return;
@@ -164,7 +165,8 @@ export function SimpleSettings({ phase = "in" }: Props) {
   };
 
   const handlePickRestore = async () => {
-    if (restoreBusy) return;
+    if (restoreBusy || restorePicking) return;
+    setRestorePicking(true);
     try {
       const picked = await openDialog({ title: "从文件恢复", multiple: false, filters: [{ name: "JSON", extensions: ["json"] }] });
       if (!picked || Array.isArray(picked)) return;
@@ -189,6 +191,8 @@ export function SimpleSettings({ phase = "in" }: Props) {
     } catch (e) {
       console.error("[simple-settings] restore pick failed:", e);
       notify("读取文件失败，请确认文件格式正确");
+    } finally {
+      setRestorePicking(false);
     }
   };
 
@@ -339,7 +343,7 @@ export function SimpleSettings({ phase = "in" }: Props) {
   return (
     <div className={"nx-settings " + (phase === "in" ? "anim-sheet-in" : phase === "out" ? "anim-sheet-out" : "anim-init")} data-platform-view={isAndroid ? "android" : "desktop"}>
       <div className="nx-topbar">
-        <button className="nx-iconbtn" onClick={closeSettings} aria-label={returnRoute === "chat" ? "返回故事" : "返回书架"}>
+        <button className="nx-iconbtn" onClick={closeSettings} aria-label={returnRoute === "chat" ? "返回故事" : "返回书架"} autoFocus>
           <ArrowLeft size={20} />
         </button>
         <div className="nx-topbar-title">设置</div>
@@ -469,10 +473,10 @@ export function SimpleSettings({ phase = "in" }: Props) {
               </span>
               <div className="nx-set-btns">
                 <button className="nx-btn nx-btn--ghost" disabled={backupBusy} onClick={handleBackup}>
-                  {backupBusy ? <Loader2 size={15} className="seed-spin" /> : <Download size={15} />} 备份到文件
+                  {backupBusy ? <Loader2 size={15} className="seed-spin" /> : <Download size={15} />} {backupBusy ? "正在打包…" : "备份到文件"}
                 </button>
-                <button className="nx-btn nx-btn--ghost" disabled={restoreBusy} onClick={() => void handlePickRestore()}>
-                  <Upload size={15} /> 从文件恢复
+                <button className="nx-btn nx-btn--ghost" disabled={restoreBusy || restorePicking} onClick={() => void handlePickRestore()}>
+                  {restorePicking ? <Loader2 size={15} className="seed-spin" /> : <Upload size={15} />} {restorePicking ? "正在打开…" : "从文件恢复"}
                 </button>
               </div>
             </div>

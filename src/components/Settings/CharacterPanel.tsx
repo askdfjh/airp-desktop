@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { Users, Trash2, Edit3, Sparkles, User, Search, Send, Wand2 } from "lucide-react";
 import { useCharacterStore } from "@/stores/characterStore";
 import { useSessionStore } from "@/stores/sessionStore";
@@ -7,6 +7,7 @@ import { useCreateStore } from "@/stores/createStore";
 import { AutoInput } from "@/lib/autoGrow";
 import type { Character, CharacterArc, CharacterCard } from "@/types";
 import { EditDialog } from "@/components/Layout/EditDialog";
+import { UndoToast } from "@/components/Layout/UndoToast";
 
 function formatTime(ts: number): string {
   const d = new Date(ts);
@@ -30,7 +31,7 @@ function buildCharacterPrompt(c: Character, arcs: CharacterArc[]): string {
   return lines.join("\n");
 }
 
-export function CharacterPanel() {
+export function CharacterPanel({ simple = false }: { simple?: boolean }) {
   const { characters, loadCharactersFromDb, updateCharacter, removeCharacter, loadArcs, arcs, clearWorldArcs, cards, loadFromDb, updateCard, removeCard, trashCards, loadTrashFromDb, restoreCardFromTrash, purgeCardFromTrash } = useCharacterStore();
   const [viewTab, setViewTab] = useState<"char" | "extracted" | "trash">("char");
   const isAndroid = typeof navigator !== "undefined" && /Android/i.test(navigator.userAgent);
@@ -48,6 +49,10 @@ export function CharacterPanel() {
   const [editTarget, setEditTarget] = useState<Character | null>(null);
   const [worldContext, setWorldContext] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
+  // UI6-3（简洁素材库）：删除角色不弹确认，先隐藏，5 秒后真正删除；期间可撤销
+  const [pendingDelId, setPendingDelId] = useState<string | null>(null);
+  const [undoMsg, setUndoMsg] = useState<{ text: string; run: () => void } | null>(null);
+  const pendingTimerRef = useRef<{ id: string; timer: number } | null>(null);
 
   const setCreateMode = useUIStore((s) => s.setCreateMode);
   const openCreateMode = () => {
@@ -75,14 +80,15 @@ export function CharacterPanel() {
   }, [selected, worldContext]);
 
   const q = searchQuery.trim().toLowerCase();
-  const filtered = q
+  const filtered = (q
     ? characters.filter(c =>
         c.name.toLowerCase().includes(q) ||
         c.appearance.toLowerCase().includes(q) ||
         c.personality.toLowerCase().includes(q) ||
         c.tags.some(t => t.toLowerCase().includes(q))
       )
-    : characters;
+    : characters
+  ).filter((c) => c.id !== pendingDelId);
   const builtinChars = filtered.filter(c => c.isBuiltin);
   const myChars = filtered.filter(c => !c.isBuiltin);
 
@@ -103,18 +109,72 @@ export function CharacterPanel() {
     setEditTarget(null);
   };
 
+  const commitPendingDelete = async (id: string) => {
+    const p = pendingTimerRef.current;
+    if (p && p.id === id) {
+      window.clearTimeout(p.timer);
+      pendingTimerRef.current = null;
+    }
+    await removeCharacter(id);
+    await loadTrashFromDb();
+    setPendingDelId((cur) => (cur === id ? null : cur));
+  };
+
+  // 离开素材库时把待删角色立即落库（撤销只在这 5 秒内有效）
+  useEffect(() => {
+    return () => {
+      const p = pendingTimerRef.current;
+      if (p) {
+        window.clearTimeout(p.timer);
+        pendingTimerRef.current = null;
+        void useCharacterStore.getState().removeCharacter(p.id);
+      }
+    };
+  }, []);
+
   const handleDelete = async (id: string) => {
     const c = characters.find(x => x.id === id);
     if (!c) return;
-    if (!confirm(`确定删除角色「${c.name}」？`)) return;
-    await removeCharacter(id);
-    await loadTrashFromDb();
+    if (!simple) {
+      if (!confirm(`确定删除角色「${c.name}」？`)) return;
+      await removeCharacter(id);
+      await loadTrashFromDb();
+      if (detailId === id) setDetailId(null);
+      setSelectedChars(prev => {
+        const n = new Set(prev);
+        n.delete(id);
+        return n;
+      });
+      return;
+    }
+    // 简洁模式：先提交上一条待删，再给本次 5 秒撤销
+    if (pendingTimerRef.current) void commitPendingDelete(pendingTimerRef.current.id);
+    setPendingDelId(id);
     if (detailId === id) setDetailId(null);
     setSelectedChars(prev => {
       const n = new Set(prev);
       n.delete(id);
       return n;
     });
+    setUndoMsg({
+      text: `已删除角色「${c.name}」`,
+      run: () => {
+        const p = pendingTimerRef.current;
+        if (p && p.id === id) {
+          window.clearTimeout(p.timer);
+          pendingTimerRef.current = null;
+        }
+        setPendingDelId(null);
+        setUndoMsg(null);
+      },
+    });
+    const timer = window.setTimeout(() => {
+      pendingTimerRef.current = null;
+      void useCharacterStore.getState().removeCharacter(id);
+      setPendingDelId((cur) => (cur === id ? null : cur));
+      setUndoMsg(null);
+    }, 5000);
+    pendingTimerRef.current = { id, timer };
   };
 
   const toggleChar = (id: string) => {
@@ -173,9 +233,23 @@ export function CharacterPanel() {
   };
 
   const removeExtractedCard = async (id: string) => {
-    if (!confirm("删除该提取角色卡？将移入回收站（保留30天），其绑定的会话将不再自动注入此角色，可随时恢复。")) return;
+    const card = extractedCards.find((c) => c.id === id);
+    if (!simple) {
+      if (!confirm("删除该提取角色卡？将移入回收站（保留30天），其绑定的会话将不再自动注入此角色，可随时恢复。")) return;
+      await removeCard(id);
+      await loadTrashFromDb();
+      return;
+    }
     await removeCard(id);
     await loadTrashFromDb();
+    setUndoMsg({
+      text: `已删除角色「${card?.name ?? ""}」`,
+      run: () => {
+        void restoreCardFromTrash(id);
+        setUndoMsg(null);
+      },
+    });
+    window.setTimeout(() => setUndoMsg(null), 5000);
   };
 
   const tabStyle = (active: boolean): React.CSSProperties => ({
@@ -278,11 +352,11 @@ export function CharacterPanel() {
                             <span style={{ fontSize: "var(--fs-12)", fontWeight: 600, color: "var(--seed-fg)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{c.name}</span>
                           </div>
                           <div style={{ display: "flex", alignItems: "center", gap: 2, flexShrink: 0 }}>
-                            <button onClick={(e) => { e.stopPropagation(); startEdit(c); }} title="编辑"
+                            <button onClick={(e) => { e.stopPropagation(); startEdit(c); }} title="编辑" aria-label={`编辑角色「${c.name}」`}
                               style={{ width: 22, height: 22, borderRadius: 5, background: "transparent", color: "var(--seed-muted)", border: "none", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer" }}>
                               <Edit3 size={10} />
                             </button>
-                            <button onClick={(e) => { e.stopPropagation(); handleDelete(c.id); }} title="删除"
+                            <button onClick={(e) => { e.stopPropagation(); handleDelete(c.id); }} title="删除" aria-label={`删除角色「${c.name}」`}
                               style={{ width: 22, height: 22, borderRadius: 5, background: "transparent", color: "var(--seed-muted)", border: "none", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer" }}>
                               <Trash2 size={10} />
                             </button>
@@ -305,8 +379,17 @@ export function CharacterPanel() {
               )}
 
               {filtered.length === 0 && (
-                <div style={{ padding: "30px 12px", textAlign: "center", color: "var(--seed-muted)", fontSize: "var(--fs-12)" }}>
-                  {searchQuery ? "未找到匹配的角色" : "暂无角色，点击右上角「AI 创建」，与 AI 对话生成角色"}
+                <div style={{ padding: "30px 12px", textAlign: "center", color: "var(--seed-muted)", fontSize: "var(--fs-12)", display: "flex", flexDirection: "column", alignItems: "center", gap: 12 }}>
+                  <span>
+                    {searchQuery
+                      ? "未找到匹配的角色"
+                      : simple
+                        ? "还没有角色。可以点上面的「AI 创建」，让 AI 帮你写一个。"
+                        : "暂无角色，点击右上角「AI 创建」，与 AI 对话生成角色"}
+                  </span>
+                  {!searchQuery && simple && (
+                    <button className="nx-btn nx-btn--ghost" onClick={openCreateMode}>让 AI 写一个角色</button>
+                  )}
                 </div>
               )}
             </div>
@@ -322,7 +405,7 @@ export function CharacterPanel() {
           <div style={{ flex: 1, overflowY: "auto", display: "flex", flexDirection: "column", gap: 8 }}>
             {extractedCards.length === 0 && (
               <div style={{ padding: "30px 12px", textAlign: "center", color: "var(--seed-muted)", fontSize: "var(--fs-12)" }}>
-                暂无提取角色卡。对话足够长时点击底栏「保存记忆」，将自动记录出场的重要角色。
+                暂无提取角色卡。{simple ? "故事写长以后，整理时会自动记录出场的重要角色。" : "对话足够长时点击底栏「保存记忆」，将自动记录出场的重要角色。"}
               </div>
             )}
             {extractedCards.map((c) => (
@@ -345,7 +428,7 @@ export function CharacterPanel() {
                     onClick={() => roleplayFromCard(c)}
                     style={{ padding: "5px 12px", borderRadius: 8, fontSize: "var(--fs-11)", fontFamily: "inherit", color: "var(--seed-accent)", background: "transparent", border: "1px dashed var(--seed-accent-border)", cursor: "pointer" }}
                   >
-                    新建扮演会话
+                    {simple ? "用这个角色写故事" : "新建扮演会话"}
                   </button>
                   <button
                     onClick={() => promoteExtractedCard(c.id)}
@@ -411,7 +494,7 @@ export function CharacterPanel() {
             <div className="seed-empty-icon">
               <Sparkles size={28} style={{ color: "var(--seed-accent)" }} />
             </div>
-            <div className="seed-empty-title">会话提取角色卡</div>
+            <div className="seed-empty-title">{simple ? "整理时提取的角色" : "会话提取角色卡"}</div>
             <div className="seed-empty-sub">长对话整理时自动提取的 NPC 角色，出场时自动注入；「转为普通卡」移入角色库</div>
           </div>
         ) : viewTab === "trash" ? (
@@ -428,7 +511,7 @@ export function CharacterPanel() {
               <Users size={28} style={{ color: "var(--seed-accent)" }} />
             </div>
             <div className="seed-empty-title">选择一个角色</div>
-            <div className="seed-empty-sub">点击角色后按「应用」新建扮演会话（单选=单人，多选=多人）</div>
+            <div className="seed-empty-sub">点击角色后按「应用」{simple ? "写一个新故事" : "新建扮演会话"}（单选=单人，多选=多人）</div>
           </div>
         ) : (
           <>
@@ -493,7 +576,7 @@ export function CharacterPanel() {
                   <span style={{ fontSize: "var(--fs-11)", color: "var(--seed-muted)" }}>({arcs.length})</span>
                 </div>
                 <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                  <AutoInput value={worldContext} onChange={(e) => setWorldContext(e.target.value)} placeholder="世界/会话上下文" min={140} max={360}
+                  <AutoInput value={worldContext} onChange={(e) => setWorldContext(e.target.value)} placeholder={simple ? "在这个世界里的经历" : "世界/会话上下文"} min={140} max={360}
                     style={{ padding: "6px 10px", borderRadius: 8, background: "var(--seed-input-bg)", border: "1px solid var(--seed-border)", color: "var(--seed-fg)", fontSize: "var(--fs-11)", fontFamily: "inherit", outline: "none" }}
                   />
                   {arcs.length > 0 && (
@@ -532,6 +615,10 @@ export function CharacterPanel() {
           </>
         )}
       </div>
+
+      {undoMsg && (
+        <UndoToast message={undoMsg.text} onUndo={undoMsg.run} onClose={() => setUndoMsg(null)} />
+      )}
 
       {editTarget && (
         <EditDialog

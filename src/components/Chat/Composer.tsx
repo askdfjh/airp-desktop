@@ -3,6 +3,7 @@ import { Plus, ArrowUp, Square, Image as ImageIcon, FileText, Globe, Check, X } 
 import { AttachmentPicker, type Attachment } from "./AttachmentPicker";
 import { fitTextarea } from "@/lib/autoGrow";
 import { FREE_CHAT_PLACEHOLDER } from "./freeChatCopy";
+import { registerBackHandler } from "@/lib/androidBack";
 
 /**
  * 对话页底栏（规范 UI4-3）：常驻只有「+」、输入框、发送/停止。
@@ -48,6 +49,26 @@ export function Composer({
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const pickerRef = useRef<HTMLDivElement>(null);
   const composingRef = useRef(false);
+  // UI6-5：Android 上「+」菜单用底部弹层，返回键先关菜单；支持下滑关闭
+  const isAndroid = typeof navigator !== "undefined" && /Android/i.test(navigator.userAgent);
+  const plusSheetRef = useRef<HTMLDivElement>(null);
+  const plusDragY = useRef<number | null>(null);
+  const onPlusTouchStart = (e: React.TouchEvent) => {
+    plusDragY.current = e.touches[0]?.clientY ?? null;
+  };
+  const onPlusTouchMove = (e: React.TouchEvent) => {
+    if (plusDragY.current == null || !plusSheetRef.current) return;
+    const dy = Math.max(0, (e.touches[0]?.clientY ?? plusDragY.current) - plusDragY.current);
+    plusSheetRef.current.style.transform = dy > 0 ? `translateY(${dy}px)` : "";
+  };
+  const onPlusTouchEnd = (e: React.TouchEvent) => {
+    const start = plusDragY.current;
+    plusDragY.current = null;
+    if (!plusSheetRef.current) return;
+    plusSheetRef.current.style.transform = "";
+    const dy = start == null ? 0 : (e.changedTouches[0]?.clientY ?? start) - start;
+    if (dy > 56) setMenuOpen(false);
+  };
 
   // 窄屏（≤640）输入框宽度不足，占位文字换短句，避免被裁掉
   useEffect(() => {
@@ -64,6 +85,14 @@ export function Composer({
     document.addEventListener("mousedown", close);
     return () => document.removeEventListener("mousedown", close);
   }, [menuOpen]);
+
+  useEffect(() => {
+    if (!menuOpen || !isAndroid) return;
+    return registerBackHandler(() => {
+      setMenuOpen(false);
+      return true;
+    });
+  }, [menuOpen, isAndroid]);
 
   useEffect(() => {
     if (readOnly) return;
@@ -88,6 +117,13 @@ export function Composer({
         onStop();
         e.preventDefault();
       }
+      return;
+    }
+    if (e.ctrlKey && e.key === "Enter") {
+      // UI6-7：Ctrl+Enter 直接发送（不打断输入法组字）
+      if (composingRef.current || e.nativeEvent.isComposing) return;
+      e.preventDefault();
+      send();
       return;
     }
     if (e.key !== "Enter" || e.shiftKey) return;
@@ -162,7 +198,9 @@ export function Composer({
             <Plus size={20} />
           </button>
           {menuOpen && (
-            <div className="nx-plusmenu" onMouseDown={(e) => e.stopPropagation()}>
+            <>
+              {isAndroid && <div className="nx-plusmask" onClick={() => setMenuOpen(false)} />}
+              <div className={"nx-plusmenu" + (isAndroid ? " nx-plusmenu--sheet" : "")} ref={plusSheetRef} onMouseDown={(e) => e.stopPropagation()} onTouchStart={isAndroid ? onPlusTouchStart : undefined} onTouchMove={isAndroid ? onPlusTouchMove : undefined} onTouchEnd={isAndroid ? onPlusTouchEnd : undefined}>
               <button
                 type="button"
                 className="nx-plusitem"
@@ -199,7 +237,8 @@ export function Composer({
                   </>
                 )}
               </button>
-            </div>
+              </div>
+            </>
           )}
         </div>
 
@@ -218,6 +257,10 @@ export function Composer({
           onChange={(e) => onChange(e.target.value)}
           onInput={(e) => fitTextarea(e.currentTarget, 144)}
           onKeyDown={handleKeyDown}
+          onFocus={() => {
+            // UI6-5：Android 键盘弹出后把输入框滚回可视区
+            window.setTimeout(() => inputRef.current?.scrollIntoView({ block: "nearest" }), 260);
+          }}
           onCompositionStart={() => {
             composingRef.current = true;
           }}

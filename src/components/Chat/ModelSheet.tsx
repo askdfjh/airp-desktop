@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { X, Check, ShieldAlert } from "lucide-react";
 import { useProviderStore } from "@/stores/providerStore";
 import { useSessionStore } from "@/stores/sessionStore";
+import { useUIStore } from "@/stores/uiStore";
 import { isNonChatModel } from "@/lib/smartDefaults";
 import { registerBackHandler } from "@/lib/androidBack";
 import type { Session } from "@/types";
@@ -35,6 +36,18 @@ export function ModelSheet({
       return true;
     }),
   [onClose]);
+
+  // UI6-7：Esc 关闭换模型弹层
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
 
   const choose = (m: string) => {
     if (!provider) return;
@@ -70,7 +83,22 @@ export function ModelSheet({
         )}
 
         <div className="nx-model-list">
-          {models.length === 0 && <p className="nx-muted">这个服务商还没有可用的对话模型。</p>}
+          {models.length === 0 && (
+            <div className="nx-list-empty">
+              <p className="nx-muted">这个 AI 服务还没有可用的模型。</p>
+              <button
+                type="button"
+                className="nx-btn nx-btn--ghost"
+                onClick={() => {
+                  onClose();
+                  useUIStore.getState().openSettings("chat");
+                  useUIStore.getState().setSettingsView("advanced");
+                }}
+              >
+                去高级设置添加模型
+              </button>
+            </div>
+          )}
           {models.map((m) => (
             <button
               key={m}
@@ -89,7 +117,7 @@ export function ModelSheet({
         </div>
 
         <p className="nx-panel-hint nx-model-hint">
-          <ShieldAlert size={13} /> 需要更多模型？在 设置 → 高级设置 → 模型服务 里管理
+          <ShieldAlert size={13} /> 需要更多模型？在 设置 → 高级设置 → AI 服务 里管理
         </p>
       </div>
     </div>

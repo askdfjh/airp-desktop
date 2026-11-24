@@ -53,14 +53,20 @@ export function Bookshelf() {
   const openSettings = useUIStore((s) => s.openSettings);
   const connectSkipped = useUIStore((s) => s.connectSkipped);
   const openConnect = useUIStore((s) => s.openConnect);
+  const shelfSearchRequest = useUIStore((s) => s.shelfSearchRequest);
   const providerCount = useProviderStore((s) => s.providers.length);
 
   const [searchOpen, setSearchOpen] = useState(false);
+  const searchRef = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
   const [menuKey, setMenuKey] = useState<string | null>(null);
   const [renameTarget, setRenameTarget] = useState<StoryGroup | null>(null);
   const [renameValue, setRenameValue] = useState("");
-  const [undo, setUndo] = useState<{ ids: string[]; key: string; title: string; hadFavorite: boolean } | null>(null);
+  const [undo, setUndo] = useState<
+    | { kind: "delete"; ids: string[]; key: string; title: string; hadFavorite: boolean }
+    | { kind: "favorite"; key: string; title: string }
+    | null
+  >(null);
   const undoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // 继续阅读卡片：最近一卷的章节号与最后一段正文（按需从库里读一次）
   const [preview, setPreview] = useState<Record<string, { chapterNo: number; text: string }>>({});
@@ -77,6 +83,13 @@ export function Bookshelf() {
     if (q.length >= 2) void doSearch(q);
     else clearSearch();
   }, [q, doSearch, clearSearch]);
+
+  // UI6-7：Ctrl+K / ⌘+K 从任意简洁页回到书架并聚焦搜索框
+  useEffect(() => {
+    if (!shelfSearchRequest) return;
+    setSearchOpen(true);
+    requestAnimationFrame(() => searchRef.current?.focus());
+  }, [shelfSearchRequest]);
 
   // 读取最近一卷的消息：章节号 + 最后一段 AI 正文
   const previewId = recent?.latest.id ?? null;
@@ -130,24 +143,42 @@ export function Bookshelf() {
     const ids = removeGroup(g.key);
     if (ids.length === 0) return;
     if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
-    setUndo({ ids, key: g.key, title: g.title, hadFavorite: g.favorite });
+    setUndo({ kind: "delete", ids, key: g.key, title: g.title, hadFavorite: g.favorite });
     undoTimerRef.current = setTimeout(() => setUndo(null), 5000);
   };
 
   const handleUndo = () => {
     if (!undo) return;
-    restoreGroup(undo.ids);
-    // 撤销时把删除时自动取消的收藏一起恢复，保证「完整恢复」
-    if (undo.hadFavorite) favoriteGroup(undo.key, true);
+    if (undo.kind === "delete") {
+      restoreGroup(undo.ids);
+      // 撤销时把删除时自动取消的收藏一起恢复，保证「完整恢复」
+      if (undo.hadFavorite) favoriteGroup(undo.key, true);
+    } else {
+      favoriteGroup(undo.key, true);
+    }
     setUndo(null);
     if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
+  };
+
+  /** UI6-3：移出收藏不弹确认，给 5 秒撤销 */
+  const handleToggleFavorite = (g: StoryGroup) => {
+    const next = !g.favorite;
+    favoriteGroup(g.key, next);
+    setMenuKey(null);
+    if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
+    if (next) {
+      setUndo(null);
+      return;
+    }
+    setUndo({ kind: "favorite", key: g.key, title: g.title });
+    undoTimerRef.current = setTimeout(() => setUndo(null), 5000);
   };
 
   // 对话页删除故事后回到书架：把刚删的那组接过来，弹 5 秒可撤销提示（规范 UI4-2）
   useEffect(() => {
     const p = takePendingGroupUndo();
     if (!p) return;
-    setUndo({ ids: p.ids, key: p.key, title: p.title, hadFavorite: p.hadFavorite });
+    setUndo({ kind: "delete", ids: p.ids, key: p.key, title: p.title, hadFavorite: p.hadFavorite });
     if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
     undoTimerRef.current = setTimeout(() => setUndo(null), 5000);
   }, []);
@@ -192,6 +223,7 @@ export function Bookshelf() {
           <Search size={15} />
           <input
             className="nx-search-input"
+            ref={searchRef}
             autoFocus
             placeholder="搜索故事名或聊天记录"
             value={query}
@@ -326,7 +358,16 @@ export function Bookshelf() {
                   </button>
                 </div>
               ))}
-              {shown.length === 0 && <p className="nx-muted nx-list-empty">没有找到相关的故事</p>}
+              {shown.length === 0 && (
+                <div className="nx-list-empty">
+                  <p className="nx-muted">没有找到相关的故事</p>
+                  {query ? (
+                    <button className="nx-btn nx-btn--ghost" onClick={() => setQuery("")}>清空搜索</button>
+                  ) : (
+                    <button className="nx-btn nx-btn--primary" onClick={() => setSimpleRoute("quickstart")}>开始新故事</button>
+                  )}
+                </div>
+              )}
 
               {trashGroups.length > 0 && (
                 <div className="nx-deleted">
@@ -377,10 +418,7 @@ export function Bookshelf() {
               </button>
               <button
                 className="nx-menu-item"
-                onClick={() => {
-                  favoriteGroup(openMenuGroup.key, !openMenuGroup.favorite);
-                  setMenuKey(null);
-                }}
+                onClick={() => handleToggleFavorite(openMenuGroup)}
               >
                 {openMenuGroup.favorite ? "取消收藏" : "收藏（置顶显示）"}
               </button>
@@ -422,7 +460,11 @@ export function Bookshelf() {
 
       {undo && (
         <div className="nx-toast" role="status">
-          <span>已删除「{undo.title}」{undo.hadFavorite ? "（已取消收藏）" : ""}</span>
+          <span>
+            {undo.kind === "delete"
+              ? `已删除「${undo.title}」${undo.hadFavorite ? "（已取消收藏）" : ""}`
+               : `已把「${undo.title}」移出收藏`}
+          </span>
           <button className="nx-toast-undo" onClick={handleUndo}>
             <Undo2 size={14} /> 撤销
           </button>
