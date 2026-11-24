@@ -3218,15 +3218,6 @@ details > :not(summary) { margin-top: 6px; }
 .nx-chatback { position: absolute; top: calc(8px + env(safe-area-inset-top)); left: 8px; z-index: 200; display: inline-flex; align-items: center; gap: 5px; height: 32px; padding: 0 10px; border: 1px solid var(--seed-border); border-radius: 8px; background: var(--seed-glass); backdrop-filter: blur(8px); color: var(--seed-muted); font-size: 12px; cursor: pointer; opacity: .85; }
 .nx-chatback:hover { color: var(--seed-fg); opacity: 1; }
 
-@media (max-width: 560px) {
-  .nx-wrap { padding: 14px 16px 36px; }
-  .nx-genre-grid { grid-template-columns: 1fr; }
-  .nx-quick-h { font-size: 21px; }
-  .nx-shelf-acts .nx-btn { font-size: 13px; }
-  .nx-continue { padding: 18px 16px; }
-  .nx-continue-go { position: static; align-self: flex-start; margin-top: 10px; }
-}
-
 /* 桌面端自绘标题栏高 40px 且固定在最上层（z-index 5000）：页面内容与浮层按钮让开，避免被拖拽区吃掉点击 */
 [data-platform="desktop"] .nx-page { padding-top: 40px; }
 [data-platform="desktop"] .nx-chatback { top: 48px; }
@@ -3320,3 +3311,14 @@ details > :not(summary) { margin-top: 6px; }
 .nx-lib-acts { flex: 0 0 auto; display: flex; gap: 8px; flex-wrap: wrap; padding: 12px 16px; }
 .nx-lib-act { }
 .nx-lib-scroll { padding: 0 4px 20px; }
+
+/* 手机宽度：题材两列、底部开始栏始终贴底可见 */
+@media (max-width: 560px) {
+  .nx-wrap { padding: 14px 16px 36px; }
+  .nx-genre-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .nx-genre { padding: 12px; min-height: 74px; }
+  .nx-quick-h { font-size: 21px; }
+  .nx-shelf-acts .nx-btn { font-size: 13px; }
+  .nx-continue { padding: 18px 16px; }
+  .nx-continue-go { position: static; align-self: flex-start; margin-top: 10px; }
+}
