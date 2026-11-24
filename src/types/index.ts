@@ -100,6 +100,10 @@ export interface Session {
   contextIndex?: string;
   /** 会话临时世界条目（压缩时从对话提取；仅本会话及续集生效，不写入规则书） */
   sessionEntries?: SessionEntry[];
+  /** 联网查资料开关（按会话保存，规范 UI4-1）；undefined 表示未设置：故事默认关、自由聊天默认开 */
+  webSearchOn?: boolean;
+  /** 本会话文风预设 id（规范 UI4-1）；null/undefined 表示"自动匹配"，用全局 preset */
+  stylePresetId?: string | null;
 }
 
 export interface Message {

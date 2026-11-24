@@ -56,6 +56,18 @@ function persistCritical<T>(p: Promise<T>, tag: string): Promise<T | undefined> 
   });
 }
 // 检查当前是否配置了可用的模型服务；未配置时返回提示文案，配置正常返回 null
+/**
+ * 按会话解析"是否联网查资料"（规范 UI4-1）：
+ * session.webSearchOn 未设置时，故事默认关、自由聊天默认开；经典模式的全局开关只在无会话时兜底。
+ */
+function toolsOnForSession(sessionId: string): boolean {
+  const st = useSessionStore.getState();
+  const s = st.sessions.find((x) => x.id === sessionId);
+  if (!s) return useUIStore.getState().webSearchOn;
+  if (s.webSearchOn === undefined || s.webSearchOn === null) return (s.kind ?? "adventure") === "blank";
+  return !!s.webSearchOn;
+}
+
 export function getSendBlocker(): string | null {
   const ps = useProviderStore.getState();
   // 压缩续集锁定：原会话只读，禁止继续写（分支不受限）
@@ -279,8 +291,13 @@ export function useChat() {
       if (!sessionIsBlank && activeInjections.length > 0) {
         result.push({ role: "system", content: activeInjections.join("\n\n") });
       }
-        const styleInstr = !sessionIsBlank && activeGenPreset?.outputStyle?.trim()
-          ? `\n\n【输出风格】${activeGenPreset.outputStyle.trim()}`
+        // 文风预设按会话（UI4-1）：会话显式选了就用它，null 走全局（自动匹配）
+        const genState = useGenerationStore.getState();
+        const sessionPreset = session?.stylePresetId
+          ? genState.presets.find((p) => p.id === session.stylePresetId)
+          : activeGenPreset;
+        const styleInstr = !sessionIsBlank && sessionPreset?.outputStyle?.trim()
+          ? `\n\n【输出风格】${sessionPreset.outputStyle.trim()}`
           : "";
         if (toolHint) {
           const now = new Date();
@@ -1101,8 +1118,8 @@ export function useChat() {
       messagesRef.current = newMessages;
       insertMessage(userMsg).catch((e) => console.error("[db] insertMessage(user) failed:", e));
 
-      // 发送前与界面开关同步：工具开关以 UI 状态为准（不再依赖已删除的模块级缓存）
-      const toolsEnabled = useUIStore.getState().webSearchOn;
+      // 发送前按会话解析联网开关（UI4-1：故事默认关、聊天默认开，可被会话字段覆盖）
+      const toolsEnabled = toolsOnForSession(sessionId);
       const apiMessages = buildApiMessages(sessionId, messagesRef.current.slice(0, -1), finalContent, images, toolsEnabled, isPostCompress(sessionId));
       await runTurn(sessionId, apiMessages, {
         toolsEnabled,
@@ -1225,7 +1242,7 @@ export function useChat() {
     setMessages(newList);
     messagesRef.current = newList;
 
-    const toolsEnabled = useUIStore.getState().webSearchOn;
+    const toolsEnabled = toolsOnForSession(sessionId);
     const apiMessages = buildApiMessages(
       sessionId,
       newList.slice(0, -1),
@@ -1279,7 +1296,7 @@ export function useChat() {
     setMessages(newList);
     messagesRef.current = newList;
 
-    const toolsEnabled = useUIStore.getState().webSearchOn;
+    const toolsEnabled = toolsOnForSession(sessionId);
     const apiMessages = buildApiMessages(
       sessionId,
       newList.filter((m) => m.id !== userId),

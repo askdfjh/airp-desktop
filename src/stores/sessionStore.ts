@@ -87,6 +87,10 @@ interface SessionState {
   updateSystemPrompt: (id: string, systemPrompt: string) => void;
   toggleThinking: (id: string) => void;
   setThinkingEnabled: (id: string, enabled: boolean) => void;
+  /** 按会话保存联网开关（规范 UI4-1）：null 表示恢复默认（故事关、聊天开） */
+  setSessionWebSearch: (id: string, on: boolean | null) => void;
+  /** 按会话保存文风预设（规范 UI4-1）：null 表示"自动匹配"，用全局预设 */
+  setSessionStylePreset: (id: string, presetId: string | null) => void;
   branchFromMessage: (sourceId: string, messageId: string) => Promise<boolean>;
   /** 创建续集会话（继承设定 + 复制前卷基线卡 + 写入档案/索引 + 继承临时条目），返回新会话 id */
   createContinuationSession: (source: Session, opts: { archive: string; contextIndex: string; sessionEntries?: SessionEntry[] }) => Promise<string>;
@@ -521,6 +525,32 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     }));
     updateSession(id, { thinkingEnabled: enabled ? 1 : 0, updatedAt: now }).catch((e) =>
       console.error("[db] setThinkingEnabled failed:", e)
+    );
+  },
+
+  setSessionWebSearch: (id, on) => {
+    const now = Date.now();
+    set((st) => ({
+      sessions: st.sessions.map((s) =>
+        s.id === id ? { ...s, webSearchOn: on === null ? undefined : on, updatedAt: now } : s
+      ),
+    }));
+    // 不放进 SESSION_BOOL_FIELDS：null 要写成 NULL（表示回到默认），而不是 0
+    updateSession(id, {
+      webSearchOn: on === null ? null : on ? 1 : 0,
+      updatedAt: now,
+    }).catch((e) => console.error("[db] setSessionWebSearch failed:", e));
+  },
+
+  setSessionStylePreset: (id, presetId) => {
+    const now = Date.now();
+    set((st) => ({
+      sessions: st.sessions.map((s) =>
+        s.id === id ? { ...s, stylePresetId: presetId, updatedAt: now } : s
+      ),
+    }));
+    updateSession(id, { stylePresetId: presetId, updatedAt: now }).catch((e) =>
+      console.error("[db] setSessionStylePreset failed:", e)
     );
   },
 
