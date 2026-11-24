@@ -1,0 +1,298 @@
+import type { ProviderConfig, ProviderType } from "@/types";
+import { getPreset } from "@/lib/providerPresets";
+import { applyProviderSmartDefaults } from "@/lib/smartDefaults";
+import { classifyChatError, type ChatErrorInfo } from "@/lib/friendlyError";
+import { fetchAvailableModels, chatStream } from "@/providers/openai";
+import { useProviderStore } from "@/stores/providerStore";
+
+/**
+ * 首次连接流程（规范 UI2-2）：把“验证密钥 → 挑模型 → 试写 → 保存”串成一个原子操作。
+ * 只有全部成功才写入 providerStore，不留半成品。
+ *
+ * 连接页（ConnectAI）是唯一调用方，onStep 驱动三项进度打勾。
+ */
+export type ConnectStep = "key" | "model" | "test";
+export type ConnectStepStatus = "running" | "done";
+
+export interface ConnectSuccess {
+  ok: true;
+  providerId: string;
+  /** 选定的正文模型 */
+  model: string;
+  /** 后台场景分析用的快速模型（可能为空 = 跟随正文模型） */
+  fastModel?: string;
+}
+export interface ConnectFailure {
+  ok: false;
+  error: ChatErrorInfo;
+}
+export type ConnectResult = ConnectSuccess | ConnectFailure;
+
+export interface ConnectProviderInput {
+  type: ProviderType;
+  apiKey: string;
+  /** 自定义地址必填；预设服务不传（用预设 baseUrl） */
+  baseUrl?: string;
+}
+
+/** 规范 UI2-2：密钥去掉首尾空白、换行和误粘贴的 “Bearer ” 前缀 */
+function normalizeApiKey(raw: string): string {
+  let k = (raw ?? "").replace(/[\r\n]+/g, " ").trim();
+  k = k.replace(/^Bearer\s+/i, "").trim();
+  return k;
+}
+
+/** baseUrl 去首尾空白与末尾斜杠 */
+function normalizeBaseUrl(raw: string): string {
+  return (raw ?? "").trim().replace(/\/+$/, "");
+}
+
+/** 已带 OpenAI 兼容后缀的地址不再自动补 /v1 */
+const API_SUFFIX_RE = /\/(v1|v1beta\/openai|api\/v1|v4)$/i;
+function candidateUrls(rawUrl: string): string[] {
+  const url = normalizeBaseUrl(rawUrl);
+  if (!url) return [];
+  // 规范 UI2-2：自定义地址先按原样试，失败后再自动补 /v1 重试一次
+  return API_SUFFIX_RE.test(url) ? [url] : [url, `${url}/v1`];
+}
+
+/** 从错误文本里取 HTTP 状态码（http_fetch: “HTTP 401: ...”；浏览器 fetch: “获取模型列表失败 401: ...”） */
+function statusFromError(text: string): number | undefined {
+  const m = text.match(/(?:HTTP|API error|获取模型列表失败)\s+(\d{3})/i);
+  return m ? Number(m[1]) : undefined;
+}
+
+function cancelled(): ChatErrorInfo {
+  return { kind: "unknown", title: "已取消连接", detail: "", actions: [], raw: "aborted" };
+}
+
+/**
+ * 第 1 步：检查密钥（拉模型列表）。
+ * - 401/403 = 密钥不对或已失效，立即结束；
+ * - 404 / 空列表 = 服务不支持 /models，不算失败，改用预设模型列表继续；
+ * - 自定义地址失败时自动补 /v1 重试一次。
+ */
+async function checkKeyAndFetchModels(
+  baseUrl: string,
+  apiKey: string,
+  signal?: AbortSignal,
+): Promise<{ ok: true; models: string[]; baseUrl: string } | { ok: false; error: ChatErrorInfo }> {
+  const urls = candidateUrls(baseUrl);
+  if (urls.length === 0) {
+    return {
+      ok: false,
+      error: {
+        kind: "unknown",
+        title: "还差一个接口地址",
+        detail: "自定义服务需要填写接口地址（通常以 /v1 结尾）。",
+        actions: ["reenterKey"],
+        raw: "empty base url",
+      },
+    };
+  }
+
+  let lastError: unknown = null;
+  for (let i = 0; i < urls.length; i++) {
+    const url = urls[i];
+    let models: string[];
+    try {
+      if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
+      models = await fetchAvailableModels(url, apiKey);
+      // 拉到了：空列表 = 不支持 /models，用预设模型继续
+      return { ok: true, models, baseUrl: url };
+    } catch (e) {
+      if (signal?.aborted) return { ok: false, error: cancelled() };
+      const msg = e instanceof Error ? e.message : String(e);
+      const status = statusFromError(msg);
+      // 密钥错误立即结束（补 /v1 也不会变好）
+      if (status === 401 || status === 403) {
+        return { ok: false, error: classifyChatError(msg, { hasImages: false }) };
+      }
+      if (i < urls.length - 1) {
+        lastError = e;
+        continue; // 还有兜底地址（补 /v1）可试
+      }
+      // 最后一次尝试：404 = 服务不支持 /models，不算失败，用预设模型继续
+      if (status === 404) return { ok: true, models: [], baseUrl: url };
+      const text = lastError instanceof Error ? lastError.message : String(lastError ?? msg);
+      return { ok: false, error: classifyChatError(text, { hasImages: false }) };
+    }
+  }
+  return { ok: false, error: classifyChatError(String(lastError ?? ""), { hasImages: false }) };
+}
+
+/**
+ * 第 3 步：试写一句（规范 UI2-2）。
+ * messages 只有“请只回复：好”，max_tokens 8，20 秒超时；收到任何内容即成功。
+ */
+async function testWrite(
+  baseUrl: string,
+  apiKey: string,
+  model: string,
+  providerType: ProviderType,
+  signal?: AbortSignal,
+): Promise<{ ok: true } | { ok: false; error: ChatErrorInfo }> {
+  const run = async (url: string): Promise<void> => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 20_000);
+    const onOuterAbort = () => controller.abort();
+    signal?.addEventListener("abort", onOuterAbort);
+    try {
+      let got = false;
+      for await (const chunk of chatStream(
+        [{ role: "user", content: "请只回复：好" }],
+        model,
+        url,
+        apiKey,
+        false, // 最小请求：不开思考
+        undefined,
+        controller.signal,
+        { max_tokens: 8 },
+      )) {
+        if (chunk.content || chunk.thinking) {
+          got = true;
+          break;
+        }
+      }
+      if (!got) throw new Error("服务没有返回任何内容");
+    } catch (e) {
+      if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
+      // 20 秒超时（内部 abort）转成人话，交给网络类错误
+      if (e instanceof DOMException || (e instanceof Error && e.name === "AbortError")) {
+        throw new Error("请求超时（20 秒没有响应）");
+      }
+      throw e;
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onOuterAbort);
+    }
+  };
+
+  const urls = candidateUrls(baseUrl);
+  let lastError: unknown = null;
+  for (let i = 0; i < urls.length; i++) {
+    try {
+      await run(urls[i]);
+      return { ok: true };
+    } catch (e) {
+      if (signal?.aborted) return { ok: false, error: cancelled() };
+      if (i < urls.length - 1) {
+        lastError = e;
+        continue;
+      }
+      const msg = e instanceof Error ? e.message : String(e);
+      return { ok: false, error: classifyChatError(msg, { hasImages: false, providerType }) };
+    }
+  }
+  const msg = lastError instanceof Error ? lastError.message : String(lastError ?? "");
+  return { ok: false, error: classifyChatError(msg, { hasImages: false, providerType }) };
+}
+
+/** 连接一个服务商：验证 → 挑模型 → 试写 → 保存（原子，规范 UI2-2） */
+export async function connectProvider(
+  input: ConnectProviderInput,
+  onStep: (step: ConnectStep, status: ConnectStepStatus) => void,
+  signal?: AbortSignal,
+): Promise<ConnectResult> {
+  const type = input.type;
+  const apiKey = normalizeApiKey(input.apiKey);
+  const preset = getPreset(type);
+  const isCustom = type === "custom" || !preset;
+  const rawBaseUrl = normalizeBaseUrl(input.baseUrl ?? preset?.baseUrl ?? "");
+
+  if (!apiKey) {
+    return {
+      ok: false,
+      error: {
+        kind: "key",
+        title: "还没有粘贴密钥",
+        detail: "先把官网创建的密钥粘贴到输入框里再试。",
+        actions: ["reenterKey"],
+        raw: "empty api key",
+      },
+    };
+  }
+  if (!rawBaseUrl) {
+    return {
+      ok: false,
+      error: {
+        kind: "unknown",
+        title: "还差一个接口地址",
+        detail: "自定义服务需要填写接口地址（通常以 /v1 结尾）。",
+        actions: ["reenterKey"],
+        raw: "empty base url",
+      },
+    };
+  }
+
+  // —— 第 1 步：检查密钥 ——
+  onStep("key", "running");
+  const keyCheck = await checkKeyAndFetchModels(rawBaseUrl, apiKey, signal);
+  if (!keyCheck.ok) return { ok: false, error: keyCheck.error };
+  onStep("key", "done");
+
+  // —— 第 2 步：挑选模型（拉到的列表为空时用预设模型继续） ——
+  onStep("model", "running");
+  const modelList = keyCheck.models.length > 0 ? keyCheck.models : [...(preset?.models ?? [])];
+  const draft: ProviderConfig = {
+    id: "",
+    name: preset?.name ?? "自定义服务",
+    type,
+    apiKey,
+    baseUrl: keyCheck.baseUrl,
+    models: modelList,
+    visionModels: [],
+    thinkingModels: preset ? [...preset.thinkingModels] : [],
+  };
+  const defaults = applyProviderSmartDefaults(draft);
+  const model = defaults.activeModel ?? "";
+  if (!model) {
+    return {
+      ok: false,
+      error: {
+        kind: "model",
+        title: "没有挑到能写故事的模型",
+        detail: "这个服务没有返回可用模型，可以换一个服务再试。",
+        actions: ["reenterKey"],
+        raw: "no model available",
+      },
+    };
+  }
+  onStep("model", "done");
+
+  // —— 第 3 步：试写一句 ——
+  onStep("test", "running");
+  const test = await testWrite(keyCheck.baseUrl, apiKey, model, type, signal);
+  if (!test.ok) return { ok: false, error: test.error };
+  onStep("test", "done");
+
+  // —— 第 4 步：保存（只有到这里才写 store，规范 UI2-2） ——
+  const store = useProviderStore.getState();
+  const existing = store.providers.find((p) => p.type === type && p.baseUrl === keyCheck.baseUrl);
+  let providerId: string;
+  if (existing) {
+    // 同类型同地址已存在：只更新密钥
+    store.updateProvider(existing.id, { apiKey });
+    providerId = existing.id;
+  } else {
+    providerId = crypto.randomUUID();
+    const name = isCustom ? "自定义服务" : (preset?.name ?? "自定义服务");
+    const newProvider: ProviderConfig = {
+      id: providerId,
+      name,
+      type,
+      apiKey,
+      baseUrl: keyCheck.baseUrl,
+      models: modelList,
+      visionModels: defaults.visionModels ?? [],
+      thinkingModels: preset ? [...preset.thinkingModels] : [],
+      fastModel: defaults.fastModel,
+      contextWindow: defaults.contextWindow,
+    };
+    store.addProvider(newProvider);
+  }
+  store.setActiveProvider(providerId);
+  store.setActiveModel(model);
+
+  return { ok: true, providerId, model, fastModel: defaults.fastModel };
+}

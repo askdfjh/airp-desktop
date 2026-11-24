@@ -18,7 +18,23 @@ export async function fetchAvailableModels(
     const { invoke } = await import("@tauri-apps/api/core");
     const args: Record<string, unknown> = { url, method: "GET", headers };
     jsonText = await invoke<string>("http_fetch", args);
-  } catch {
+  } catch (e) {
+    // invoke 的 Err（Rust http_fetch 返回 Result<_, String>，拒绝值为字符串）必须原样透传：
+    // - “HTTP {status}: {body}”（非 2xx）→ 转成与浏览器 fetch 同构的
+    //   “获取模型列表失败 {status}: …”（第 2 批连接流程按 401/403/404 分类依赖它）；
+    // - “请求失败: …”（网络错误）→ 原样抛出，friendlyError 按 network 分类。
+    // 只有 invoke 本身不可用（非 Tauri 环境，e 为 Error 对象）才回落浏览器 fetch——
+    // 跨源请求会被 CORS 拦成 "Failed to fetch"，丢失真实错误信息。
+    if (typeof e === "string") {
+      const m = e.match(/^HTTP (\d{3}):?\s*/);
+      if (m) {
+        const body = e.slice(m[0].length).trim() || "Unknown error";
+        logError("fetchModels", "获取模型列表失败", { url: baseUrl, status: Number(m[1]), reason: body.slice(0, 300) });
+        throw new Error(`获取模型列表失败 ${m[1]}: ${body}`);
+      }
+      logError("fetchModels", "获取模型列表失败", { url: baseUrl, reason: e.slice(0, 300) });
+      throw new Error(`获取模型列表失败: ${e}`);
+    }
     const res = await fetch(url, {
       method: "GET",
       headers,
