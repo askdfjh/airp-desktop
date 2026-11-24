@@ -4,6 +4,10 @@ import { MarkdownRender } from "./MarkdownRender";
 import { StreamingText } from "./StreamingText";
 import { Bot, User, Copy, RotateCw, Pencil, Trash2, Check, Send, Brain, ChevronDown, Wrench } from "lucide-react";
 import { fitTextarea } from "@/lib/autoGrow";
+import { ErrorCard } from "./ErrorCard";
+import { useUIStore } from "@/stores/uiStore";
+import { openExternalUrl, topupUrlOf, type ChatErrorAction } from "@/lib/friendlyError";
+import { useProviderStore } from "@/stores/providerStore";
 
 interface Props {
   message: Message;
@@ -154,6 +158,35 @@ export function MessageBubble({ message, streaming, onDelete, onEdit, onRegenera
   const toolResultContent = () => {
     return message.content.replace(/^\[工具 .*? 返回\]\n?/, "");
   };
+
+  const handleErrorAction = async (action: ChatErrorAction) => {
+    if (action === "retry") {
+      onRegenerate(message.id);
+      return;
+    }
+    if (action === "reenterKey") {
+      useUIStore.getState().setSettingsOpen(true);
+      useUIStore.getState().notify("请在模型服务里重新填写密钥");
+      return;
+    }
+    if (action === "topup") {
+      const ps = useProviderStore.getState();
+      const url = topupUrlOf(ps.providers.find((p) => p.id === ps.activeProviderId)?.type);
+      if (url) await openExternalUrl(url);
+      else useUIStore.getState().notify("请到服务商官网控制台充值");
+    }
+  };
+
+  // 请求失败：只显示错误卡片（错误不进故事）
+  if (message.role === "assistant" && message.error) {
+    return (
+      <ErrorCard
+        error={message.error}
+        allowAutoRetry={!!message.errorAutoRetry}
+        onAction={(a) => void handleErrorAction(a)}
+      />
+    );
+  }
 
   return (
     <>
