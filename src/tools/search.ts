@@ -187,8 +187,8 @@ async function searchDuckDuckGo(query: string): Promise<string> {
   // 只预置 DuckDuckGo 自己的同意 cookie，不再清空全站 cookie：
   // reqwest 的 Jar 不支持按域名清空，旧实现 http_clear_cookies 会误删其他站点的 cookie。
   try {
-    await invoke("http_set_cookie", { url: "https://duckduckgo.com/", name: "accept", value: "auto", domain: "duckduckgo.com", path: "/" });
-    await invoke("http_set_cookie", { url: "https://duckduckgo.com/", name: "duckduckgo-accept", value: "true", domain: "duckduckgo.com", path: "/" });
+    await invoke("http_set_cookie", { args: { url: "https://duckduckgo.com/", name: "accept", value: "auto", domain: "duckduckgo.com", path: "/" } });
+    await invoke("http_set_cookie", { args: { url: "https://duckduckgo.com/", name: "duckduckgo-accept", value: "true", domain: "duckduckgo.com", path: "/" } });
   } catch (e) {
     logError("[search] DDG cookie 预置失败", e instanceof Error ? e.message : String(e), e);
   }

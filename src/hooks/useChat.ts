@@ -64,6 +64,14 @@ function friendlyChatError(raw: string, hasImages: boolean): string {
 
 const MAX_TOOL_ROUNDS = 3;
 
+/**
+ * 联网搜索结果后附加在工具消息内的回答要求。
+ * 部分 OpenAI 兼容代理（实测 Gemini 中转）会忽略对话中段的 system 提示，
+ * 只追加 system 时模型会反复调用 web_search；把约束放进工具结果里才能生效。
+ */
+const SEARCH_ANSWER_RULE =
+  "\n\n【回答要求】以上是最新搜索结果。请直接据此回答用户的问题，引用具体信息与来源，不要凭自身知识编造；若结果不足以回答，请说明缺少什么。不要再调用 web_search 工具。";
+
 /** 关键写入（消息落库）失败：记日志并提示用户，避免静默丢消息。 */
 function persistCritical<T>(p: Promise<T>, tag: string): Promise<T | undefined> {
   return p.catch((e) => {
@@ -892,7 +900,14 @@ export function useChat() {
           for (const tc of result.toolCalls) {
             if (ac.signal.aborted) { aborted = true; break; }
             const toolResult = await executeTool(tc);
-            toolResults.push({ role: "tool", tool_call_id: tc.id, content: toolResult });
+            const isSearch = tc.function?.name === "web_search";
+            const failed = /^(工具执行失败|未知工具|工具参数不是合法 JSON)/.test(toolResult);
+            toolResults.push({
+              role: "tool",
+              tool_call_id: tc.id,
+              // 搜索结果在 API transcript 里补一段回答要求（不影响落库与界面展示）
+              content: isSearch && !failed ? toolResult + SEARCH_ANSWER_RULE : toolResult,
+            });
             const toolMsg: Message = {
               id: crypto.randomUUID(),
               sessionId,
