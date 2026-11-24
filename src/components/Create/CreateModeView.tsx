@@ -11,6 +11,7 @@ import { extractCharacterForCreate } from "@/lib/characterExtract";
 import { extractWorld } from "@/lib/worldExtract";
 import { chatStream } from "@/providers/openai";
 import { getSendBlocker } from "@/hooks/useChat";
+import { surfaceAiBlocker } from "@/stores/uiStore";
 import { fitTextarea } from "@/lib/autoGrow";
 import { StreamingText } from "@/components/Chat/StreamingText";
 import { MarkdownRender } from "@/components/Chat/MarkdownRender";
@@ -169,7 +170,7 @@ export function CreateModeView({ phase = "in" }: { phase?: AnimPhase }) {
     if (st.streaming || st.generating) return;
     const blocker = getSendBlocker();
     if (blocker) {
-      ui.notify(blocker, "settings");
+      surfaceAiBlocker(blocker);
       return;
     }
     const provider = activeProvider!;
@@ -269,7 +270,7 @@ export function CreateModeView({ phase = "in" }: { phase?: AnimPhase }) {
     }
     const blocker = getSendBlocker();
     if (blocker) {
-      ui.notify(blocker, "settings");
+      surfaceAiBlocker(blocker);
       return;
     }
     const provider = activeProvider!;

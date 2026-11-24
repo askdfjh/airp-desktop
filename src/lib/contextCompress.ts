@@ -5,7 +5,7 @@ import { extractCharacters, saveExtractedCharacters, estimateTokens, type Extrac
 import { extractSessionEntries, mergeSessionEntries } from "./sessionEntryExtract";
 import { useProviderStore } from "@/stores/providerStore";
 import { useSessionStore } from "@/stores/sessionStore";
-import { useUIStore } from "@/stores/uiStore";
+import { useUIStore, surfaceAiBlocker } from "@/stores/uiStore";
 import { useWorldStore } from "@/stores/worldStore";
 import { bg } from "./bg";
 import { guessContextWindow } from "./smartDefaults";
@@ -432,7 +432,8 @@ export async function runCompression(targetSessionId?: string): Promise<Compress
   const ps = useProviderStore.getState();
   const provider = ps.providers.find((p) => p.id === ps.activeProviderId);
   if (!provider || !provider.baseUrl || !provider.apiKey || !ps.activeModel) {
-    ui.notify("未配置可用的模型服务，请先在设置中配置", "settings");
+    // 规范 UI2-4：简洁模式下“未配置服务”走统一引导弹窗，其余维持 toast
+    surfaceAiBlocker("未配置可用的模型服务，请先在设置中配置");
     return { ok: false, reason: "未配置模型服务", charactersSaved: 0, windowCount: 0, keptCount: 0, estimatedTokens: 0 };
   }
 

@@ -21,6 +21,7 @@ import { TitleBar } from "@/components/Layout/TitleBar";
 import { WelcomeScreen } from "@/components/Layout/WelcomeScreen";
 import { WelcomeApiSetup } from "@/components/Layout/WelcomeApiSetup";
 import { CreateModeView } from "@/components/Create/CreateModeView";
+import { ConnectAI } from "@/components/Connect/ConnectAI";
 import { useCreateStore } from "@/stores/createStore";
 
 export function AppShell() {
@@ -69,11 +70,18 @@ export function AppShell() {
     }
   });
   const providerCount = useProviderStore((s) => s.providers.length);
+  // ===== 第 2 批：简洁模式外壳（规范 UI2-1/UI2-3/UI2-4）。classic 分支的欢迎页逻辑完全不动 =====
+  const uiMode = useUIStore((s) => s.uiMode);
+  const connectSkipped = useUIStore((s) => s.connectSkipped);
+  const connectRequest = useUIStore((s) => s.connectRequest);
+  const needConnectOpen = useUIStore((s) => s.needConnectOpen);
+  const connectOpen = !!connectRequest;
   // 设置面板进出场动画：300ms 与 .anim-sheet-in/out 时长一致（全屏面板档）
   const settingsAnim = useAnimatedVisibility(settingsOpen, 300);
   const [welcomeView, setWelcomeView] = useState<"home" | "setup">("home");
   const [dbReady, setDbReady] = useState<boolean | null>(null);
-  const showWelcome = dbReady === true && !welcomeSeen && providerCount === 0 && !settingsOpen;
+  // 欢迎页只属于 classic 模式：简洁模式用连接页替代（规范 UI2-3）
+  const showWelcome = dbReady === true && !welcomeSeen && providerCount === 0 && !settingsOpen && uiMode === "classic";
   const [showExitConfirm, setShowExitConfirm] = useState(false);
   const exitConfirmRef = useRef(false);
   const [deleteTarget, setDeleteTarget] = useState<{ id: string; title: string } | null>(null);
@@ -87,6 +95,11 @@ export function AppShell() {
   const removeAllAnim = useAnimatedVisibility(showRemoveAllConfirm, 220);
   const createAnim = useAnimatedVisibility(!!createMode, 300);
   const sidebarAnim = useAnimatedVisibility(sidebarOpen && !settingsOpen, 240);
+  // 连接页全屏弹层 / “需要 AI”底部引导（不持久化，connectRequest 驱动）
+  const connectAnim = useAnimatedVisibility(connectOpen && uiMode === "simple", 300);
+  const needConnectAnim = useAnimatedVisibility(needConnectOpen && uiMode === "simple", 240);
+  // 简洁模式首页提示条：点过“先逛逛”且仍无服务商（规范 UI2-4）
+  const showConnectBanner = uiMode === "simple" && dbReady === true && providerCount === 0 && connectSkipped && !connectOpen;
 
   // 应用启动：初始化 SQLite 并加载历史会话
   useEffect(() => {
@@ -180,10 +193,15 @@ export function AppShell() {
     getCurrentWindow().setTheme(eff).catch(() => {});
   }, [eff]);
 
-  // Android 返回手势：分层消费（创建模式 → 确认对话框 → 设置面板 → 开局步骤回退），未消费则交给根级「两次返回退出」
+  // Android 返回手势：分层消费（连接页内部 → “需要 AI”引导 → 创建模式 → 确认对话框 → 设置面板 → 开局步骤回退），未消费则交给根级「两次返回退出」
   useEffect(() => {
     const unregister = registerBackHandler(() => {
       const s = useUIStore.getState();
+      // 连接页内部的返回（第二屏→第一屏等）由 ConnectAI 自己的 handler 处理（后注册先消费）
+      if (s.needConnectOpen) {
+        s.setNeedConnectOpen(false);
+        return true;
+      }
       if (s.createMode) {
         useCreateStore.getState().close();
         s.setCreateMode(null);
@@ -328,6 +346,56 @@ export function AppShell() {
     setAppPhase(useSessionStore.getState().activeId ? "dialogue" : "onboarding");
   }, [settingsOpen, welcomeSeen, providerCount, setAppPhase]);
 
+  // ===== 第 2 批：连接页自动进入与关闭（规范 UI2-3/UI2-4） =====
+  // 简洁模式：数据库就绪后无服务商且没点过“先逛逛” → 自动进入连接页；classic 模式不干预
+  useEffect(() => {
+    if (dbReady !== true) return;
+    const s = useUIStore.getState();
+    if (s.uiMode !== "simple") return;
+    if (providerCount === 0 && !s.connectSkipped && !connectOpen) {
+      s.openConnect({ from: "first" });
+    }
+  }, [dbReady, providerCount, uiMode, connectSkipped, connectOpen]);
+
+  // 切回 classic 模式时关掉简洁模式专属的引导/连接层，避免残留
+  useEffect(() => {
+    if (uiMode === "classic") {
+      const s = useUIStore.getState();
+      if (s.connectRequest) s.closeConnect();
+      if (s.needConnectOpen) s.setNeedConnectOpen(false);
+    }
+  }, [uiMode]);
+
+  // 连接成功（规范 UI2-3）：关闭连接页并回到入口位置；
+  // “开始故事”被引导进来的自动续开局由 useChat 监听 connectSucceededAt 完成（规范 UI2-4）
+  const handleConnectFinished = () => {
+    const ui = useUIStore.getState();
+    const from = ui.connectRequest?.from;
+    ui.closeConnect();
+    ui.setConnectPendingStart(false);
+    if (from === "first") {
+      setAppPhase(useSessionStore.getState().activeId ? "dialogue" : "onboarding");
+    }
+    // settings/chat/later：留在原位（设置面板/对话/开局流程都在下层）
+  };
+
+  // 连接页第一屏取消：from=first 即“先逛逛”（connectSkipped 已在 ConnectAI 里置位）
+  const handleConnectCancel = () => {
+    const ui = useUIStore.getState();
+    ui.closeConnect();
+    if (ui.uiMode === "simple" && !useSessionStore.getState().activeId && ui.appPhase !== "onboarding") {
+      setAppPhase("onboarding");
+    }
+  };
+
+  // “需要 AI”引导 → 去连接（规范 UI2-4）：记住来源，成功后回原位
+  const handleNeedConnectGo = () => {
+    const ui = useUIStore.getState();
+    ui.setNeedConnectOpen(false);
+    const hasActive = !!useSessionStore.getState().activeId;
+    ui.openConnect({ from: hasActive ? "chat" : "later" });
+  };
+
   const handleDeleteConfirm = () => {
     if (!deleteTarget) return;
     const result = removeSession(deleteTarget.id);
@@ -338,6 +406,64 @@ export function AppShell() {
   };
 
   const handleDeleteCancel = () => setDeleteTarget(null);
+
+  // ===== 第 2 批：简洁模式专属层（首页提示条 / “需要 AI”引导 / 连接页全屏弹层） =====
+  // bannerMode：flow=开局流程顶部（推下内容起点）；float=对话模式悬浮条。classic 模式下全部不渲染
+  const renderConnectLayers = (bannerMode: "flow" | "float" | "none") => (
+    <>
+      {bannerMode !== "none" && showConnectBanner && (
+        <div className={`nx-connectbanner nx-connectbanner--${bannerMode}`}>
+          <span>还没连接 AI，故事暂时写不了。</span>
+          <button className="nx-connectbanner-btn" onClick={handleNeedConnectGo}>
+            去连接
+          </button>
+        </div>
+      )}
+      {needConnectAnim.mounted && (
+        <div
+          className={
+            needConnectAnim.phase === "in"
+              ? "nx-sheetmask anim-overlay-in"
+              : needConnectAnim.phase === "out"
+                ? "nx-sheetmask anim-overlay-out"
+                : "nx-sheetmask anim-init"
+          }
+          onClick={() => useUIStore.getState().setNeedConnectOpen(false)}
+        >
+          <div
+            className={
+              "nx-sheet " +
+              (needConnectAnim.phase === "in" ? "nx-sheet-in" : needConnectAnim.phase === "out" ? "nx-sheet-out" : "")
+            }
+            role="dialog"
+            aria-label="先连接一个 AI"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3>先连接一个 AI</h3>
+            <p>故事需要 AI 来写。连接一次就好，大约 1 分钟，你刚才选的题材会保留。</p>
+            <div className="nx-sheet-ops">
+              <button className="nx-btn nx-btn--ghost" onClick={() => useUIStore.getState().setNeedConnectOpen(false)}>
+                再看看
+              </button>
+              <button className="nx-btn nx-btn--primary" onClick={handleNeedConnectGo}>
+                去连接
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {connectAnim.mounted && connectRequest && (
+        <div
+          className={
+            connectAnim.phase === "in" ? "anim-sheet-in" : connectAnim.phase === "out" ? "anim-sheet-out" : "anim-init"
+          }
+          style={{ position: "fixed", inset: 0, zIndex: 2450 }}
+        >
+          <ConnectAI request={connectRequest} onFinished={handleConnectFinished} onCancel={handleConnectCancel} />
+        </div>
+      )}
+    </>
+  );
 
   // DB 初始化完成前显示加载态,避免 persist 的旧状态闪烁
   // uiStore 已用 partialize 排除 appPhase/onboardingStep,但保险起见在 DB ready 前统一不渲染
@@ -391,6 +517,7 @@ export function AppShell() {
     return (
       <div data-platform={isAndroid ? "android" : "desktop"} className={`theme-${eff}`} style={{ height: "100vh", width: "100vw", overflow: "hidden", background: "var(--seed-bg)" }}>
         <TitleBar />
+        {renderConnectLayers("flow")}
         <OnboardingFlow onExit={handleOnboardingExit} />
         {settingsAnim.mounted && <ProviderConfigPanel phase={settingsAnim.phase} />}
         {exitConfirmAnim.mounted && (
@@ -416,6 +543,7 @@ export function AppShell() {
       {/* 自绘标题栏：无边框窗口的拖拽区 + 窗口控制按钮 */}
       <TitleBar />
 
+      {renderConnectLayers("float")}
 
       <DialogueNovel />
 

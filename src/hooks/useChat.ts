@@ -15,7 +15,7 @@ import { loadMessages, insertMessage, updateMessageContent, updateMessageThinkin
 import { getBuiltinTools, executeBuiltinTool } from "@/tools/builtinTools";
 import { useMcpStore } from "@/stores/mcpStore";
 import { callTool as callMcpTool } from "@/lib/mcpClient";
-import { useUIStore } from "@/stores/uiStore";
+import { useUIStore, surfaceAiBlocker } from "@/stores/uiStore";
 import { useWorldStore } from "@/stores/worldStore";
 import { modelSupportsImages } from "@/lib/vision";
 import { buildWorldContext, findMatchingEntries, pickRandomEventEntry } from "@/lib/worldBookEngine";
@@ -74,7 +74,8 @@ export function getSendBlocker(): string | null {
 }
 
 function blockSend(reason: string) {
-  useUIStore.getState().notify(reason, "settings");
+  // 规范 UI2-4：简洁模式下“未配置服务”不再弹 toast，改弹底部引导；其余维持 toast
+  surfaceAiBlocker(reason);
 }
 
 async function collectTools(includeBuiltin: boolean): Promise<ToolDefinition[]> {
@@ -1103,12 +1104,27 @@ export function useChat() {
   // 必须等 everLoadedRef 置位（loadMessages 完成）——否则 loadMessages 的 setMessages([])
   // 会清掉 streaming 的 placeholder，导致首条 AI 回复静默丢失（表现为"开始冒险后没反应"）
   const pendingOpeningMessage = useUIStore((s) => s.pendingOpeningMessage);
+  const connectSucceededAt = useUIStore((s) => s.connectSucceededAt);
   useEffect(() => {
     if (!pendingOpeningMessage || !activeSession || loadingMessages) return;
     if (!everLoadedRef.current) return;
+    // 规范 UI2-4：简洁模式下没连接服务时保留开局消息，弹“需要 AI”引导；
+    // 连接成功（connectSucceededAt 变化）后本 effect 重新触发，自动续发开局
+    const blocker = getSendBlocker();
+    if (blocker) {
+      const ui = useUIStore.getState();
+      if (ui.uiMode === "simple" && blocker.includes("未配置")) {
+        ui.setConnectPendingStart(true);
+        ui.setNeedConnectOpen(true);
+        return;
+      }
+      useUIStore.getState().setPendingOpeningMessage(null);
+      blockSend(blocker);
+      return;
+    }
     useUIStore.getState().setPendingOpeningMessage(null);
     void sendMessage(pendingOpeningMessage, undefined, undefined, { opening: true });
-  }, [pendingOpeningMessage, activeSession?.id, loadingMessages, sendMessage]);
+  }, [pendingOpeningMessage, activeSession?.id, loadingMessages, sendMessage, connectSucceededAt]);
 
   const stopStreaming = useCallback(() => {
     turnAbortRef.current?.abort();
