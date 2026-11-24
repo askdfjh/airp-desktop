@@ -6,12 +6,17 @@ export type ThemeMode = "dark" | "light" | "system";
 export type MessageFontSize = "xs" | "sm" | "md" | "lg" | "xl";
 export type OnboardingStep = 1 | 2 | 3 | 4 | 5 | 6 | 7;
 
-/** 格式分析（章节/场景/对话推荐）执行模型设置：跟随当前模型 / 指定模型 / 关闭 */
+/** 格式分析（章节/场景/对话推荐）执行模型设置：自动（用快速模型）/ 跟随当前模型 / 指定模型 / 关闭 */
 export interface FormatModelConfig {
-  mode: "follow" | "custom" | "off";
+  mode: "auto" | "follow" | "custom" | "off";
   providerId?: string;
   model?: string;
 }
+
+/** 回复长度（简洁设置）：短 / 适中 / 长 */
+export type ReplyLength = "short" | "medium" | "long";
+/** 长故事整理策略（简洁设置）：自动整理 / 每次询问 / 关闭 */
+export type AutoCompressMode = "auto" | "ask" | "off";
 
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -40,6 +45,18 @@ interface UIState {
   // 随机世界事件（插件设置页开关，默认关闭）：世界书条目按节奏随机注入剧情
   randomWorldEventOn: boolean;
   setRandomWorldEventOn: (v: boolean) => void;
+  // 简洁参数底座（第 1 批只做数据与生效逻辑，界面在第 5 批）
+  replyLength: ReplyLength;
+  setReplyLength: (v: ReplyLength) => void;
+  /** 剧情助手：一次控制 叙事防护 / 剧情推进 / 角色后台进展 三个开关（新装默认开） */
+  storyAssistOn: boolean;
+  setStoryAssistOn: (v: boolean) => void;
+  /** 长故事整理策略：自动（95% 回复完成后整理）/ 每次询问 / 关闭 */
+  autoCompress: AutoCompressMode;
+  setAutoCompress: (v: AutoCompressMode) => void;
+  /** 长故事提示条（85% 起显示，不拦截发送；不持久化） */
+  longStoryHint: { sessionId: string } | null;
+  setLongStoryHint: (p: { sessionId: string } | null) => void;
   toast: string | null;
   toastAction: "settings" | null;
   notify: (msg: string, action?: "settings" | null) => void;
@@ -121,18 +138,34 @@ export const useUIStore = create<UIState>()(
       messageFontSize: "sm",
       webSearchOn: false,
       mcpActive: false,
-      formatModel: { mode: "follow" },
+      formatModel: { mode: "auto" },
       setFormatModel: (c) => set({ formatModel: c }),
-      narrativeGuardOn: false,
-      setNarrativeGuardOn: (v) => set({ narrativeGuardOn: v }),
-      progressionGuardOn: false,
-      setProgressionGuardOn: (v) => set({ progressionGuardOn: v }),
+      // 新装：剧情助手（叙事防护 + 剧情推进 + 角色后台进展）默认开启
+      narrativeGuardOn: true,
+      setNarrativeGuardOn: (v) => set((s) => ({ narrativeGuardOn: v, storyAssistOn: v || s.progressionGuardOn || s.hiddenProgressOn })),
+      progressionGuardOn: true,
+      setProgressionGuardOn: (v) => set((s) => ({ progressionGuardOn: v, storyAssistOn: s.narrativeGuardOn || v || s.hiddenProgressOn })),
       ensembleGuardOn: false,
       setEnsembleGuardOn: (v) => set({ ensembleGuardOn: v }),
       hiddenProgressOn: true,
-      setHiddenProgressOn: (v) => set({ hiddenProgressOn: v }),
+      setHiddenProgressOn: (v) => set((s) => ({ hiddenProgressOn: v, storyAssistOn: s.narrativeGuardOn || s.progressionGuardOn || v })),
       randomWorldEventOn: false,
       setRandomWorldEventOn: (v) => set({ randomWorldEventOn: v }),
+      replyLength: "medium",
+      setReplyLength: (v) => set({ replyLength: v }),
+      storyAssistOn: true,
+      setStoryAssistOn: (v) =>
+        set({
+          storyAssistOn: v,
+          // 一个开关同时写三个剧情插件
+          narrativeGuardOn: v,
+          progressionGuardOn: v,
+          hiddenProgressOn: v,
+        }),
+      autoCompress: "auto",
+      setAutoCompress: (v) => set({ autoCompress: v }),
+      longStoryHint: null,
+      setLongStoryHint: (p) => set({ longStoryHint: p }),
       toast: null,
       toastAction: null,
       notify: (msg, action) => {
@@ -228,6 +261,7 @@ export const useUIStore = create<UIState>()(
     }),
     {
       name: "airp-ui-v3",
+      version: 1,
       // 仅持久化用户偏好,不持久化开局流程状态
       // appPhase/onboardingStep/selected* 每次启动由 AppShell 根据有无活跃会话重新判定
       partialize: (s) => ({
@@ -242,12 +276,34 @@ export const useUIStore = create<UIState>()(
         ensembleGuardOn: s.ensembleGuardOn,
         hiddenProgressOn: s.hiddenProgressOn,
         randomWorldEventOn: s.randomWorldEventOn,
+        replyLength: s.replyLength,
+        storyAssistOn: s.storyAssistOn,
+        autoCompress: s.autoCompress,
       }),
+      /**
+       * v0 → v1 迁移（老用户，规范 UI1-6）：
+       * - 新增 storyAssistOn：**不修改**用户原有的三个剧情插件开关，
+       *   取值 = "narrativeGuardOn / progressionGuardOn / hiddenProgressOn 任一为 true"；
+       * - 其余字段（含 formatModel）老用户已有持久化值，一律不动。
+       * 新装（没有持久化数据）直接用 state 默认值：三个开关 + storyAssistOn = true、formatModel = auto。
+       */
+      migrate: (persisted, version) => {
+        const state = { ...((persisted ?? {}) as Partial<UIState>) };
+        if (version < 1 && typeof state.storyAssistOn !== "boolean") {
+          state.storyAssistOn = !!(state.narrativeGuardOn || state.progressionGuardOn || state.hiddenProgressOn);
+        }
+        return state as UIState;
+      },
       // 旧版本曾持久化 settingsOpen；恢复时强制关闭，避免启动直接弹设置面板
       merge: (persisted, current) => ({
         ...current,
         ...((persisted ?? {}) as Partial<UIState>),
         settingsOpen: false,
+        // 长故事提示条是运行时状态，不从持久化恢复
+        longStoryHint: null,
+        compressing: false,
+        compressPrompt: null,
+        compressPromptCallbacks: null,
       }),
     },
   ),

@@ -3,13 +3,18 @@ import { X, FileText } from "lucide-react";
 import { useChat, getSendBlocker } from "@/hooks/useChat";
 import { useSessionStore } from "@/stores/sessionStore";
 import { useUIStore } from "@/stores/uiStore";
+import { useProviderStore } from "@/stores/providerStore";
+import { ErrorCard } from "./ErrorCard";
+import { openExternalUrl, topupUrlOf, type ChatErrorAction } from "@/lib/friendlyError";
+import { pickStoryModel } from "@/lib/smartDefaults";
+import { visionModelsOf } from "@/lib/vision";
 import { StreamingText } from "./StreamingText";
 import { FunctionBar } from "./FunctionBar";
 import { ConfirmDialog } from "@/components/Layout/ConfirmDialog";
 import { MarkdownRender } from "./MarkdownRender";
 import { parseSceneAnalysis, type SceneAnalysis } from "@/lib/sceneAnalyzer";
 import type { SceneInfo } from "@/lib/sceneTemplate";
-import { stopCompress, estimateHistoryTokens } from "@/lib/contextCompress";
+import { stopCompress, estimateHistoryTokens, runCompression } from "@/lib/contextCompress";
 import { bg } from "@/lib/bg";
 import { registerBackHandler } from "@/lib/androidBack";
 import { fitTextarea } from "@/lib/autoGrow";
@@ -26,11 +31,14 @@ export function DialogueNovel() {
   const clearTargetMessage = useSessionStore((s) => s.clearTargetMessage);
   const { selectedWorldName, selectedCharacterName, selectedMode, messageFontSize, notify } = useUIStore();
   const compressing = useUIStore((s) => s.compressing);
+  const longStoryHint = useUIStore((s) => s.longStoryHint);
   const compressStage = useUIStore((s) => s.compressStage);
   const compressPrompt = useUIStore((s) => s.compressPrompt);
   const compressPromptCallbacks = useUIStore((s) => s.compressPromptCallbacks);
   const [inputValue, setInputValue] = useState("");
   const [attachments, setAttachments] = useState<Attachment[]>([]);
+  // 长故事提示条只对当前会话生效
+  const longStoryHintForThis = !!longStoryHint && !!activeSession && longStoryHint.sessionId === activeSession.id;
   const scrollRef = useRef<HTMLDivElement>(null);
   const [isAtBottom, setIsAtBottom] = useState(true);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -198,6 +206,66 @@ export function DialogueNovel() {
     navigator.clipboard.writeText(msg.content);
     setCopiedId(msg.id);
     setTimeout(() => setCopiedId(null), 1500);
+  };
+
+  /**
+   * 错误卡片上的按钮：
+   * - 重试 → 重新生成（沿用失败那条消息前面的用户输入）
+   * - 重新填写密钥 → 打开设置（模型服务）
+   * - 打开充值页 → 用系统浏览器打开服务商充值页
+   * - 自动换一个 → 换一个同样适合写故事的模型后重试
+   * - 换一个能看图的 AI → 换一个支持图片的模型后重试
+   */
+  const handleErrorAction = async (msgId: string, action: ChatErrorAction) => {
+    const ps = useProviderStore.getState();
+    const provider = ps.providers.find((p) => p.id === ps.activeProviderId);
+    const session = useSessionStore.getState();
+    const sid = activeSession?.id;
+
+    if (action === "retry") {
+      handleRegenerate(msgId);
+      return;
+    }
+    if (action === "reenterKey") {
+      useUIStore.getState().setSettingsOpen(true);
+      useUIStore.getState().notify("请在模型服务里重新填写密钥");
+      return;
+    }
+    if (action === "topup") {
+      const url = topupUrlOf(provider?.type);
+      if (!url) {
+        useUIStore.getState().notify("这个服务没有找到充值页，请到官网控制台充值");
+        return;
+      }
+      const ok = await openExternalUrl(url);
+      if (!ok) useUIStore.getState().notify("打开充值页失败，请手动复制链接到浏览器");
+      return;
+    }
+    if (action === "switchModel" || action === "switchVisionModel") {
+      if (!provider) return;
+      const candidates =
+        action === "switchVisionModel"
+          ? visionModelsOf(provider).filter((m) => provider.models.includes(m) && m !== ps.activeModel)
+          : provider.models.filter((m) => m !== ps.activeModel);
+      const next =
+        action === "switchVisionModel"
+          ? candidates[0]
+          : pickStoryModel(candidates, provider.type) ?? candidates[0];
+      if (!next) {
+        useUIStore
+          .getState()
+          .notify(
+            action === "switchVisionModel"
+              ? "这批模型里没有能看图的，请到设置里添加一个支持图片的模型"
+              : "这个服务下没有别的模型可换，请在设置里添加模型",
+          );
+        return;
+      }
+      ps.setActiveModel(next);
+      if (sid) session.updateSessionModel(sid, provider.id, next, provider.thinkingModels?.includes(next));
+      useUIStore.getState().notify(`已换成 ${next}，正在重试`);
+      handleRegenerate(msgId);
+    }
   };
 
   // Start editing a user message
@@ -538,8 +606,19 @@ export function DialogueNovel() {
             return visibleMessages.map((msg, idx) => {
               // 搜索结果跳转：目标消息正文内高亮匹配关键词
               const hl = highlightId === msg.id && targetKeyword ? targetKeyword : "";
-              // 空内容的 assistant 消息（未完成的流式占位）不渲染，避免空白条；工具调用消息除外
-              if (msg.role === "assistant" && !msg.content && !(msg.tools && msg.tools.length > 0)) return null;
+              // 空内容的 assistant 消息（未完成的流式占位）不渲染，避免空白条；工具调用/错误消息除外
+              if (msg.role === "assistant" && !msg.content && !msg.error && !(msg.tools && msg.tools.length > 0)) return null;
+              // 请求失败：显示"人话"错误卡片（错误不进故事、不入库，重新加载会话后自动消失）
+              if (msg.role === "assistant" && msg.error) {
+                return (
+                  <ErrorCard
+                    key={msg.id}
+                    error={msg.error}
+                    allowAutoRetry={!!msg.errorAutoRetry}
+                    onAction={(action) => void handleErrorAction(msg.id, action)}
+                  />
+                );
+              }
               if (msg.role === "user") {
                 if (editingId === msg.id) {
                   return (
@@ -775,6 +854,35 @@ export function DialogueNovel() {
           transform: inputHidden ? "translateY(calc(100% + 2px))" : "none",
         }}
       >
+        {/* 长故事提示条（85% 起，不拦截发送）：整理成新的一卷 / 以后再说 */}
+        {longStoryHintForThis && !isBlank && !compressing && (
+          <div className="nx-longtip">
+            <span>故事很长了，要不要把前面的剧情整理成新的一卷？（整理时会记住剧情，原会话只读）</span>
+            <div className="nx-longtip-ops">
+              <button
+                type="button"
+                className="nx-errbtn nx-errbtn--primary"
+                onClick={() => {
+                  useUIStore.getState().setLongStoryHint(null);
+                  void runCompression(activeSession?.id);
+                }}
+              >
+                整理成新卷
+              </button>
+              <button
+                type="button"
+                className="nx-errbtn nx-errbtn--ghost"
+                onClick={() => {
+                  useUIStore.getState().setLongStoryHint(null);
+                  useUIStore.getState().markCompressDeclined();
+                }}
+              >
+                以后再说
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* 对话推荐条（输入框上方，可折叠）：与输入区同属底部浮层，一起隐藏/显示；
             仅格式分析可用时显示（无分析数据直接隐藏，不做兜底） */}
         {!isBlank && (suggestions.length > 0 || analysisPending) && (
@@ -865,7 +973,7 @@ export function DialogueNovel() {
             </div>
           )}
           
-          <FunctionBar mode={isBlank ? "blank" : "adventure"} historyTokens={historyTokens} />
+          <FunctionBar mode={isBlank ? "blank" : "adventure"} historyTokens={historyTokens} messageCount={visibleMessages.length} />
         </div>
       </div>
 

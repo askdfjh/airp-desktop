@@ -26,41 +26,16 @@ import { buildCharacterContext, type LoadedExtractedCard } from "@/lib/character
 
 // 场景分析失败提示节流（模型服务不可用时避免每次回复都弹 toast）
 let lastSceneFailNotifyAt = 0;
-import { maybePromptCompress, isPostCompress } from "@/lib/contextCompress";
+import { maybePromptCompress, isPostCompress, runCompression, consumePendingAutoCompress } from "@/lib/contextCompress";
+import { classifyChatError } from "@/lib/friendlyError";
 
-/**
- * 把底层请求错误翻译成用户可读的中文提示。
- * @param hasImages 本次请求是否携带图片（命中图片相关失败时给出专门提示——模型即使支持视觉，
- *                  仍可能因服务端不支持 / 格式 / 大小 / 编码等原因拒绝图片）
- */
-function friendlyChatError(raw: string, hasImages: boolean): string {
-  const lower = raw.toLowerCase();
-  // 图片相关失败（带图请求被拒）
-  if (hasImages) {
-    const imgMarkers = /image|vision|multimodal|base64|data\s*:|pixel|attachment/i.test(lower);
-    const rejectMarkers = /unsupported|not support|invalid|format|too (large|big)|exceed|4\d\d|413|415|400|file/i.test(lower);
-    if (imgMarkers && rejectMarkers) {
-      return "图片发送失败：服务端拒绝了这张图片。可能原因：该模型/中转服务实际不支持图片、图片格式或编码不被接受、或图片过大（>10MB）。可换一张更小的 JPG/PNG 重试，或切换模型。";
-    }
-  }
-  if (/401|403|unauthorized|invalid api key|apikey|permission/i.test(lower)) {
-    return "请求失败：API Key 无效或权限不足，请在设置中检查密钥。";
-  }
-  if (/404|not found|does not exist|unknown model|model.*not/i.test(lower)) {
-    return "请求失败：模型不存在或接口地址有误，请在设置中检查。";
-  }
-  if (/429|rate limit|too many requests|quota/i.test(lower)) {
-    return "请求失败：请求过于频繁或额度不足（限流），请稍后重试。";
-  }
-  if (/5\d\d|internal server|server error|upstream|bad gateway|502|503/i.test(lower)) {
-    return "请求失败：模型服务端出错（5xx），请稍后重试。";
-  }
-  if (/timeout|timed out|fetch failed|network|econn|connect|socket|dns/i.test(lower)) {
-    return "请求失败：网络连接失败或超时，请检查网络后重试。";
-  }
-  const clean = raw.replace(/\s+/g, " ").trim();
-  return clean.length > 200 ? "请求失败: " + clean.slice(0, 200) + "…" : "请求失败: " + clean;
+/** 回复长度指令（追加到第一条 system 消息末尾，并注明"以本条为准"）；medium 不追加 */
+function replyLengthInstruction(len: "short" | "medium" | "long"): string {
+  if (len === "short") return "本次回复控制在约 300 字以内。（以本条为准）";
+  if (len === "long") return "本次回复可以充分展开，约 1500 字。（以本条为准）";
+  return "";
 }
+
 
 const MAX_TOOL_ROUNDS = 3;
 
@@ -191,6 +166,8 @@ export function useChat() {
   const randomEventStateRef = useRef<Map<string, { lastTurn: number; pickedIds: string[] }>>(new Map());
   // 本次请求待注入的随机事件行（sendMessage 抽卡一次，buildApiMessages 消费；重试复用同一条）
   const pendingRandomEventRef = useRef<{ sessionId: string; line: string } | null>(null);
+  // 限流自动重试记账：key = 本轮最后一条用户消息 id（同一轮只自动重试一次，再失败等用户手动点）
+  const rateRetryRef = useRef<Set<string>>(new Set());
 
   const { providers, activeProviderId, activeModel } = useProviderStore();
   const activeSession = useSessionStore((s) =>
@@ -494,6 +471,8 @@ export function useChat() {
         }
       }
       for (const m of hist) {
+        // 失败产生的错误消息只存在于内存：绝不发给模型（否则会被当成 AI 说过的话）
+        if (m.error) continue;
         // 历史工具结果（旧数据 role:"tool"）没有配对的 tool_calls，不能以 tool 角色发送，
         // 否则 OpenAI 兼容接口会返回 400（messages with role 'tool' must be a response to a
         // preceding message with 'tool_calls'）。降级为 system 参考信息。
@@ -516,6 +495,20 @@ export function useChat() {
         // 白名单：只允许 user / assistant / system 三种角色发给接口，防止非法 role 触发 400
         if (m.role !== "user" && m.role !== "assistant" && m.role !== "system") continue;
         result.push({ role: m.role, content: m.content });
+      }
+      // 回复长度（简洁设置，仅故事生效）：追加到第一条 system 消息末尾，并注明以本条为准
+      // 自由聊天（空白会话）不追加，保持原有篇幅行为
+      if (!sessionIsBlank) {
+        const lenInstr = replyLengthInstruction(useUIStore.getState().replyLength);
+        if (lenInstr) {
+          const sysIdx = result.findIndex((m) => m.role === "system" && typeof m.content === "string");
+          if (sysIdx >= 0) {
+            const cur = result[sysIdx].content as string;
+            result[sysIdx] = { ...result[sysIdx], content: `${cur}\n\n${lenInstr}` };
+          } else {
+            result.unshift({ role: "system", content: lenInstr });
+          }
+        }
       }
       if (images && images.length > 0) {
         result.push({
@@ -542,12 +535,20 @@ export function useChat() {
     let provider = ps.providers.find((p) => p.id === ps.activeProviderId);
     let model = ps.activeModel;
     // 指定了快速模型才视为「专用分析模型」：才生成幕后进展、才允许失败重试
-    const dedicated = fm?.mode === "custom";
-    if (dedicated) {
+    // auto：服务商配置了 fastModel（且在可用模型列表里）就用它；否则跟随正文模型
+    let dedicated = false;
+    if (fm?.mode === "custom") {
       const cp = ps.providers.find((p) => p.id === fm?.providerId);
       if (!cp || !fm?.model) return;
       provider = cp;
       model = fm.model;
+      dedicated = true;
+    } else if (fm?.mode === "auto") {
+      const fast = provider?.fastModel;
+      if (fast && provider && (provider.models.includes(fast) || fast === ps.activeModel)) {
+        model = fast;
+        dedicated = true;
+      }
     }
     if (!provider || !model) return;
 
@@ -700,6 +701,8 @@ export function useChat() {
               if (p.presencePenalty !== 0) genParams.presence_penalty = p.presencePenalty;
               if (p.frequencyPenalty !== 0) genParams.frequency_penalty = p.frequencyPenalty;
               if (p.maxTokens > 0) genParams.max_tokens = p.maxTokens;
+              // 回复长度=短：预设未写上限时给一个硬上限，配合正文里的"约 300 字"指令
+              else if (useUIStore.getState().replyLength === "short") genParams.max_tokens = 1024;
             }
             for await (const chunk of chatStream(
               apiMessages,
@@ -791,24 +794,37 @@ export function useChat() {
             // 是否带图：多模态 user 消息的 content 是数组
             const hasImages = apiMessages.some((m) => Array.isArray(m.content));
             const raw = err instanceof Error ? err.message : String(err);
-            const errMsg = friendlyChatError(raw, hasImages);
+            const errorInfo = classifyChatError(raw, { hasImages, providerType: activeProvider?.type });
             logError("useChat.startStream", "正文流请求失败", {
               model: activeModel,
               provider: activeProvider.baseUrl,
               reason: raw,
             });
+            // 失败不再把错误文本写进故事：删除库里的占位消息，只在内存里保留一条带 error 的消息，
+            // 由 UI 显示成错误卡片；重新加载会话后错误消息自然消失（也不参与后续请求）
+            bg(deleteMessageDb(placeholderMsg.id), "useChat:deleteErrorPlaceholder");
+            // 限流（429）允许自动重试一次：按"本轮最后一条用户消息"记账，避免无限重试
+            const lastUserId =
+              [...messagesRef.current].reverse().find((m) => m.role === "user")?.id ?? "";
+            const allowAutoRetry = errorInfo.kind === "rate" && !!lastUserId && !rateRetryRef.current.has(lastUserId);
+            if (allowAutoRetry) rateRetryRef.current.add(lastUserId);
             setMessages((prev2) => {
               const last = prev2[prev2.length - 1];
               if (last?.id === placeholderMsg.id) {
                 const updated = [...prev2];
-                updated[updated.length - 1] = { ...last, content: errMsg };
+                updated[updated.length - 1] = {
+                  ...last,
+                  content: "",
+                  error: errorInfo,
+                  errorAutoRetry: allowAutoRetry,
+                };
+                messagesRef.current = updated;
                 return updated;
               }
               return prev2;
             });
-            updateMessageContent(placeholderMsg.id, errMsg).catch((e) => logError("useChat:saveErrorContent", String(e)));
-            // 失败返回：toast 通知用户（模型即使支持也可能因服务端/网络/格式失败）
-            useUIStore.getState().notify(errMsg);
+            // 失败返回：toast 只给一句话，细节在错误卡片里
+            useUIStore.getState().notify(errorInfo.title);
             // 让 sendMessage 流程正常走完，避免 Promise 挂起
             resolve({ content: "", thinking: "", messageId: placeholderMsg.id });
           } finally {
@@ -977,6 +993,11 @@ export function useChat() {
 
           result = await startStream(sessionId, transcript, tools.length ? tools : undefined, ac.signal);
         }
+        // 长故事自动整理（95% 阈值时由 maybePromptCompress 记账）：本轮正常结束后才整理，不打断叙事
+        if (!ac.signal.aborted && consumePendingAutoCompress(sessionId)) {
+          useUIStore.getState().notify("故事很长了，正在整理成新的一卷……");
+          void runCompression(sessionId);
+        }
       } catch (e) {
         console.error("[chat] runTurn failed:", e);
         useUIStore.getState().notify(e instanceof Error ? e.message : String(e));
@@ -1010,7 +1031,7 @@ export function useChat() {
         return;
       }
 
-      // 自动压缩触发检查：历史超阈值时弹确认框并拦截本次发送（确认后压缩，用户可再发送）
+      // 长故事检查（不拦截发送）：85% 起挂提示条，95% 记一笔"本轮结束后自动整理"；只有正在整理时才放弃本次发送
       if (!isBlankSession && maybePromptCompress(sessionId, messagesRef.current)) return;
       if (useUIStore.getState().compressing) return;
 
