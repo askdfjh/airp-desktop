@@ -6,6 +6,7 @@ import { useProviderStore } from "@/stores/providerStore";
 import { loadMessages } from "@/lib/db";
 import { groupSessions, storyVolumeNo, type StoryGroup } from "@/lib/storyGroups";
 import { deriveChapterInfo } from "@/lib/chapterInfo";
+import { takePendingGroupUndo } from "@/lib/groupUndo";
 import { registerBackHandler } from "@/lib/androidBack";
 
 /** 相对时间（与原型 ago() 文案一致） */
@@ -141,6 +142,15 @@ export function Bookshelf() {
     setUndo(null);
     if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
   };
+
+  // 对话页删除故事后回到书架：把刚删的那组接过来，弹 5 秒可撤销提示（规范 UI4-2）
+  useEffect(() => {
+    const p = takePendingGroupUndo();
+    if (!p) return;
+    setUndo({ ids: p.ids, key: p.key, title: p.title, hadFavorite: p.hadFavorite });
+    if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
+    undoTimerRef.current = setTimeout(() => setUndo(null), 5000);
+  }, []);
 
   const openMenuGroup = menuKey ? groups.find((g) => g.key === menuKey) ?? null : null;
 

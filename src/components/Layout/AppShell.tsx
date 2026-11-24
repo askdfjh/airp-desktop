@@ -26,7 +26,6 @@ import { Bookshelf } from "@/components/Home/Bookshelf";
 import { QuickStart } from "@/components/Home/QuickStart";
 import { Library } from "@/components/Library/Library";
 import { useCreateStore } from "@/stores/createStore";
-import { ArrowLeft } from "lucide-react";
 
 export function AppShell() {
   const {
@@ -40,6 +39,7 @@ export function AppShell() {
     setAppPhase,
     createMode,
   } = useUIStore();
+  const uiToast = useUIStore((s) => s.toast);
   const loadFromDb = useSessionStore((s) => s.loadFromDb);
   const removeSession = useSessionStore((s) => s.remove);
   const removeAllSessions = useSessionStore((s) => s.removeAll);
@@ -573,14 +573,6 @@ export function AppShell() {
             style={{ display: simpleRoute === "chat" ? "block" : "none", height: "100%", position: "relative" }}
           >
             <DialogueNovel />
-            {/* 第 4 批会换成对话页正式顶栏的“← 书架”；此处先提供最小返回入口，保证桌面端能回书架 */}
-            <button
-              className="nx-chatback"
-              onClick={() => useUIStore.getState().setSimpleRoute("home")}
-              aria-label="返回书架"
-            >
-              <ArrowLeft size={16} /> 书架
-            </button>
           </div>
         )}
 
@@ -590,6 +582,13 @@ export function AppShell() {
             {simpleRoute === "quickstart" && <QuickStart />}
             {simpleRoute === "library" && <Library />}
           </>
+        )}
+
+        {/* 全局提示：uiStore.notify 的落点（整理成新卷等后台动作的失败/进度提示靠它可见） */}
+        {uiToast && (
+          <div className="nx-globaltoast" role="status">
+            {uiToast}
+          </div>
         )}
 
         {settingsAnim.mounted && <ProviderConfigPanel phase={settingsAnim.phase} />}

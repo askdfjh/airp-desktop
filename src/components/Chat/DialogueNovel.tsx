@@ -20,8 +20,9 @@ import { bg } from "@/lib/bg";
 import { registerBackHandler } from "@/lib/androidBack";
 import { fitTextarea } from "@/lib/autoGrow";
 import { AttachmentPicker, type Attachment } from "./AttachmentPicker";
+import { SimpleChat } from "./SimpleChat";
 
-export function DialogueNovel() {
+function ClassicDialogue() {
   const { messages, sendMessage, streaming, busy, stopStreaming, regenerate, editAndSend, editMessage, deleteMessage, analysingScene } = useChat();
   const activeSession = useSessionStore((s) =>
     s.activeId ? s.sessions.find((ss) => ss.id === s.activeId) : null
@@ -1159,4 +1160,14 @@ function ToolCallBadge({
       </div>
     </div>
   );
+}
+
+/**
+ * 对话页分流（规范 UI4-2）：简洁模式渲染本批新壳（SimpleChat），
+ * 经典模式保持原来的 DialogueNovel 全部行为不变。
+ */
+export function DialogueNovel() {
+  const uiMode = useUIStore((s) => s.uiMode);
+  if (uiMode === "simple") return <SimpleChat />;
+  return <ClassicDialogue />;
 }
