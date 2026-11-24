@@ -1,4 +1,17 @@
-export type ProviderType = "openai" | "deepseek" | "anthropic" | "google" | "moonshot" | "dashscope" | "zhipuai" | "openrouter" | "opencode" | "custom";
+import type { ChatErrorInfo } from "@/lib/friendlyError";
+
+export type ProviderType =
+  | "openai"
+  | "deepseek"
+  | "siliconflow"
+  | "anthropic"
+  | "google"
+  | "moonshot"
+  | "dashscope"
+  | "zhipuai"
+  | "openrouter"
+  | "opencode"
+  | "custom";
 
 export interface ProviderConfig {
   id: string;
@@ -16,8 +29,10 @@ export interface ProviderConfig {
   thinkingParam?: "auto" | "send" | "omit";
   /** 已确认不支持 tools/function calling 的模型（降级成功后记录，后续不再发送 tools） */
   toolsUnsupportedModels?: string[];
-  /** 模型上下文窗口（token），用于控制压缩阈值；未配置按 128000 计 */
+  /** 模型上下文窗口（token），用于控制压缩阈值；未配置按模型名推断（见 smartDefaults） */
   contextWindow?: number;
+  /** 后台场景分析用的快速模型（获取模型列表时自动挑选；为空表示跟随正文模型） */
+  fastModel?: string;
 }
 
 export interface AttachedFile {
@@ -110,6 +125,10 @@ export interface Message {
   sceneAnalysis?: string | null;
   // token 消耗估算（input=上传/正文+分析输入合计，output=下载/正文+分析输出合计；持久化到 DB）
   tokenUsage?: { input: number; output: number } | null;
+  /** 请求失败的结构化错误（只存在内存，不入库；重新加载会话后错误消息自然消失） */
+  error?: ChatErrorInfo;
+  /** 该错误是否允许自动重试一次（限流类 429 用；只存在内存） */
+  errorAutoRetry?: boolean;
 }
 
 export interface ChatStreamChunk {
