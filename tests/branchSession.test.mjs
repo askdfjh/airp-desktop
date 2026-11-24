@@ -29,6 +29,12 @@ test("分支自成一本书：chainId 用自己的 id，卷号保留", () => {
   assert.equal(b.chainIndex, 3);
   assert.equal(b.parentId, "v2", "继承原卷的上一卷，不是原卷自己");
   assert.match(b.title, /另一条故事线/);
+  assert.equal(b.genre, vol3.genre ?? null, "题材名随分支继承（UR5）");
+});
+
+test("UR5：分支继承题材名", () => {
+  const vol = session({ id: "v1", genre: "重生" });
+  assert.equal(branchSessionFields(vol, "b1", 5000).genre, "重生");
 });
 
 test("分支不会顶替原书：书架出现两本书，原书 latest 仍是第 3 卷", () => {

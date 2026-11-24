@@ -328,6 +328,13 @@ const MIGRATIONS: Migration[] = [
       await tryAlter(d, `ALTER TABLE sessions ADD COLUMN stylePresetId TEXT;`);
     },
   },
+  {
+    version: 4,
+    description: "UR5：sessions.genre（书架显示开局题材）",
+    up: async (d) => {
+      await tryAlter(d, `ALTER TABLE sessions ADD COLUMN genre TEXT;`);
+    },
+  },
 ];
 
 /** 只执行比当前 user_version 新的迁移；失败记录日志并提示用户（数据库保持可用）。 */
@@ -387,6 +394,7 @@ interface SessionRow {
   sessionEntries?: string | null;
   webSearchOn?: number | null;
   stylePresetId?: string | null;
+  genre?: string | null;
 }
 
 interface MessageRow {
@@ -430,6 +438,7 @@ function rowToSession(r: SessionRow): Session {
     sessionEntries: parseSessionEntries(r.sessionEntries),
     webSearchOn: r.webSearchOn === null || r.webSearchOn === undefined ? undefined : Number(r.webSearchOn) === 1,
     stylePresetId: r.stylePresetId ?? null,
+    genre: r.genre ?? null,
   };
 }
 
@@ -486,7 +495,7 @@ function rowToMessage(r: MessageRow): Message {
 export async function loadSessions(): Promise<Session[]> {
   console.log("[db] loadSessions...");
   const rows = await getDb().select<SessionRow[]>(
-    "SELECT id, title, systemPrompt, providerId, model, thinkingEnabled, createdAt, updatedAt, deleted, deletedAt, kind, summaryUpdatedAt, summaryCount, lastSummarizedMessageId, chainId, chainIndex, parentId, locked, formatEnabled, webSearchOn, stylePresetId FROM sessions WHERE deleted = 0 ORDER BY updatedAt DESC;"
+    "SELECT id, title, systemPrompt, providerId, model, thinkingEnabled, createdAt, updatedAt, deleted, deletedAt, kind, summaryUpdatedAt, summaryCount, lastSummarizedMessageId, chainId, chainIndex, parentId, locked, formatEnabled, webSearchOn, stylePresetId, genre FROM sessions WHERE deleted = 0 ORDER BY updatedAt DESC;"
   );
   console.log("[db] loadSessions returned", rows.length, "rows");
   return rows.map(rowToSession);
@@ -520,8 +529,8 @@ export async function loadSessionHeavyFields(id: string): Promise<SessionHeavyFi
 export async function insertSession(s: Session): Promise<void> {
   console.log("[db] insertSession", s.id, s.title);
   await getDb().execute(
-    "INSERT INTO sessions (id, title, systemPrompt, providerId, model, thinkingEnabled, createdAt, updatedAt, kind, contextSummary, summaryUpdatedAt, summaryCount, lastSummarizedMessageId, chainId, chainIndex, parentId, locked, archive, contextIndex, formatEnabled, sessionEntries, webSearchOn, stylePresetId) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23);",
-    [s.id, s.title, s.systemPrompt, s.providerId, s.model, s.thinkingEnabled ? 1 : 0, s.createdAt, s.updatedAt, s.kind === "blank" ? "blank" : "adventure", s.contextSummary ?? "", s.summaryUpdatedAt ?? null, s.summaryCount ?? 0, s.lastSummarizedMessageId ?? null, s.chainId ?? null, s.chainIndex ?? null, s.parentId ?? null, s.locked ? 1 : 0, s.archive ?? null, s.contextIndex ?? null, s.formatEnabled ? 1 : 0, s.sessionEntries ? JSON.stringify(s.sessionEntries) : "[]", s.webSearchOn === undefined ? null : s.webSearchOn ? 1 : 0, s.stylePresetId ?? null]
+    "INSERT INTO sessions (id, title, systemPrompt, providerId, model, thinkingEnabled, createdAt, updatedAt, kind, contextSummary, summaryUpdatedAt, summaryCount, lastSummarizedMessageId, chainId, chainIndex, parentId, locked, archive, contextIndex, formatEnabled, sessionEntries, webSearchOn, stylePresetId, genre) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24);",
+    [s.id, s.title, s.systemPrompt, s.providerId, s.model, s.thinkingEnabled ? 1 : 0, s.createdAt, s.updatedAt, s.kind === "blank" ? "blank" : "adventure", s.contextSummary ?? "", s.summaryUpdatedAt ?? null, s.summaryCount ?? 0, s.lastSummarizedMessageId ?? null, s.chainId ?? null, s.chainIndex ?? null, s.parentId ?? null, s.locked ? 1 : 0, s.archive ?? null, s.contextIndex ?? null, s.formatEnabled ? 1 : 0, s.sessionEntries ? JSON.stringify(s.sessionEntries) : "[]", s.webSearchOn === undefined ? null : s.webSearchOn ? 1 : 0, s.stylePresetId ?? null, s.genre ?? null]
   );
 }
 
@@ -597,7 +606,7 @@ export async function hardDeleteSession(id: string): Promise<void> {
   await deleteSessionCascade(id);
 }
 
-const SESSION_FIELDS = ["title", "systemPrompt", "providerId", "model", "thinkingEnabled", "kind", "updatedAt", "contextSummary", "summaryUpdatedAt", "summaryCount", "lastSummarizedMessageId", "chainId", "chainIndex", "parentId", "locked", "archive", "contextIndex", "formatEnabled", "sessionEntries", "webSearchOn", "stylePresetId"] as const;
+const SESSION_FIELDS = ["title", "systemPrompt", "providerId", "model", "thinkingEnabled", "kind", "updatedAt", "contextSummary", "summaryUpdatedAt", "summaryCount", "lastSummarizedMessageId", "chainId", "chainIndex", "parentId", "locked", "archive", "contextIndex", "formatEnabled", "sessionEntries", "webSearchOn", "stylePresetId", "genre"] as const;
 type SessionUpdateField = (typeof SESSION_FIELDS)[number];
 
 const SESSION_BOOL_FIELDS = new Set(["locked", "thinkingEnabled", "formatEnabled"]);
@@ -2289,8 +2298,8 @@ export async function restoreConversations(snap: ConversationsSnapshot): Promise
   const cutoffs = await loadTombstoneCutoffs();
 
   const sessionsCfg = {
-    columns: ["id", "title", "systemPrompt", "providerId", "model", "thinkingEnabled", "createdAt", "updatedAt", "deleted", "deletedAt", "kind", "contextSummary", "summaryUpdatedAt", "summaryCount", "lastSummarizedMessageId", "chainId", "chainIndex", "parentId", "locked", "archive", "contextIndex", "formatEnabled", "sessionEntries", "webSearchOn", "stylePresetId"],
-    defaults: { title: "会话", systemPrompt: "", providerId: "", model: "", thinkingEnabled: 1, createdAt: 0, updatedAt: 0, deleted: 0, deletedAt: null, kind: "adventure", contextSummary: null, summaryUpdatedAt: null, summaryCount: 0, lastSummarizedMessageId: null, chainId: null, chainIndex: null, parentId: null, locked: 0, archive: null, contextIndex: null, formatEnabled: 0, sessionEntries: "[]", webSearchOn: null, stylePresetId: null },
+    columns: ["id", "title", "systemPrompt", "providerId", "model", "thinkingEnabled", "createdAt", "updatedAt", "deleted", "deletedAt", "kind", "contextSummary", "summaryUpdatedAt", "summaryCount", "lastSummarizedMessageId", "chainId", "chainIndex", "parentId", "locked", "archive", "contextIndex", "formatEnabled", "sessionEntries", "webSearchOn", "stylePresetId", "genre"],
+    defaults: { title: "会话", systemPrompt: "", providerId: "", model: "", thinkingEnabled: 1, createdAt: 0, updatedAt: 0, deleted: 0, deletedAt: null, kind: "adventure", contextSummary: null, summaryUpdatedAt: null, summaryCount: 0, lastSummarizedMessageId: null, chainId: null, chainIndex: null, parentId: null, locked: 0, archive: null, contextIndex: null, formatEnabled: 0, sessionEntries: "[]", webSearchOn: null, stylePresetId: null, genre: null },
   };
   const sessionRows = (snap.sessions ?? []).filter((row) =>
     !!row && typeof row === "object" && row.id != null &&

@@ -33,6 +33,8 @@ export interface ConnectProviderInput {
   apiKey: string;
   /** 自定义地址必填；预设服务不传（用预设 baseUrl） */
   baseUrl?: string;
+  /** 拉不到模型列表时用户手填的模型名（UR4）：跳过自动挑选，直接试写 */
+  manualModel?: string;
 }
 
 /** 规范 UI2-2：密钥去掉首尾空白、换行和误粘贴的 “Bearer ” 前缀 */
@@ -231,9 +233,14 @@ export async function connectProvider(
   if (!keyCheck.ok) return { ok: false, error: keyCheck.error };
   onStep("key", "done");
 
-  // —— 第 2 步：挑选模型（拉到的列表为空时用预设模型继续） ——
+  // —— 第 2 步：挑选模型（拉到的列表为空时用预设模型继续；仍为空则等用户手填，UR4） ——
   onStep("model", "running");
-  const modelList = keyCheck.models.length > 0 ? keyCheck.models : [...(preset?.models ?? [])];
+  const manual = input.manualModel?.trim();
+  const modelList = manual
+    ? [manual]
+    : keyCheck.models.length > 0
+      ? keyCheck.models
+      : [...(preset?.models ?? [])];
   const draft: ProviderConfig = {
     id: "",
     name: preset?.name ?? "自定义服务",
@@ -244,15 +251,15 @@ export async function connectProvider(
     visionModels: [],
     thinkingModels: preset ? [...preset.thinkingModels] : [],
   };
-  const defaults = applyProviderSmartDefaults(draft);
-  const model = defaults.activeModel ?? "";
+  const defaults = manual ? null : applyProviderSmartDefaults(draft);
+  const model = manual ?? defaults?.activeModel ?? "";
   if (!model) {
     return {
       ok: false,
       error: {
         kind: "model",
         title: "没有挑到能写故事的模型",
-        detail: "这个服务没有返回可用模型，可以换一个服务再试。",
+        detail: "这个服务没有返回可用模型。可以换一个服务，或者在下面直接填模型名称。",
         actions: ["reenterKey"],
         raw: "no model available",
       },
@@ -271,8 +278,10 @@ export async function connectProvider(
   const existing = store.providers.find((p) => p.type === type && p.baseUrl === keyCheck.baseUrl);
   let providerId: string;
   if (existing) {
-    // 同类型同地址已存在：只更新密钥
-    store.updateProvider(existing.id, { apiKey });
+    // 同类型同地址已存在：只更新密钥；手填的模型名补进模型列表（UR4）
+    store.updateProvider(existing.id, manual && !existing.models.includes(manual)
+      ? { apiKey, models: [...existing.models, manual] }
+      : { apiKey });
     providerId = existing.id;
   } else {
     providerId = crypto.randomUUID();
@@ -284,15 +293,15 @@ export async function connectProvider(
       apiKey,
       baseUrl: keyCheck.baseUrl,
       models: modelList,
-      visionModels: defaults.visionModels ?? [],
+      visionModels: defaults?.visionModels ?? [],
       thinkingModels: preset ? [...preset.thinkingModels] : [],
-      fastModel: defaults.fastModel,
-      contextWindow: defaults.contextWindow,
+      fastModel: defaults?.fastModel,
+      contextWindow: defaults?.contextWindow,
     };
     store.addProvider(newProvider);
   }
   store.setActiveProvider(providerId);
   store.setActiveModel(model);
 
-  return { ok: true, providerId, model, fastModel: defaults.fastModel };
+  return { ok: true, providerId, model, fastModel: defaults?.fastModel };
 }

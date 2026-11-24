@@ -104,6 +104,8 @@ export interface Session {
   webSearchOn?: boolean;
   /** 本会话文风预设 id（规范 UI4-1）；null/undefined 表示"自动匹配"，用全局 preset */
   stylePresetId?: string | null;
+  /** 开局题材名（规范 UR5：书架显示「题材 · N 卷 · 时间」；旧数据为空） */
+  genre?: string | null;
 }
 
 export interface Message {

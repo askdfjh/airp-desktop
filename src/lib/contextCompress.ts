@@ -375,12 +375,12 @@ export function consumePendingAutoCompress(sessionId: string): boolean {
 }
 
 /**
- * 长故事检查（不拦截发送）：
+ * 长故事检查：
  * - 85%（COMPRESS_HINT_PCT）起：只把「故事很长了」提示条挂到 state（不弹框、不拦截）；
  * - 95%（COMPRESS_AUTO_PCT）且 autoCompress = auto：记一笔"本轮回复结束后自动整理"；
- * - autoCompress = ask：沿用经典界面的确认弹窗（同样不拦截本次发送）；
+ * - autoCompress = ask：经典界面恢复改版前的确认弹窗，并拦截本次发送；简洁界面只挂提示条；
  * - autoCompress = off：什么都不做。
- * 返回 true 表示"正在整理中"——只有这种情况下调用方应当直接放弃本次发送。
+ * 返回 true 表示"本次不要发送"（正在整理中，或经典界面 ask 弹窗等待用户决定）。
  */
 export function maybePromptCompress(sessionId: string, messages: Message[]): boolean {
   const ui = useUIStore.getState();
@@ -411,9 +411,29 @@ export function maybePromptCompress(sessionId: string, messages: Message[]): boo
       if (ui.longStoryHint?.sessionId === sessionId) ui.setLongStoryHint(null);
       return false;
     }
-    // ask：只显示提示条（"整理成新卷"由用户点）。
-    // 注：规范里"经典界面 ask 保留原有弹窗"依赖第 2 批的 uiMode；本批还没有 uiMode，
-    // 为避免弹窗盖住正在进行的回复，这里统一走提示条，第 2 批按 uiMode === "classic" 恢复弹窗。
+    // ask：经典界面恢复原来的确认弹窗（并拦截本次发送，与改版前一致，UR3）；
+    // 简洁界面保持提示条，避免弹窗盖住正在进行的回复。
+    if (ui.uiMode === "classic" && !cooling) {
+      const { window } = computeCompressWindow(session, messages);
+      ui.setCompressPrompt({
+        sessionId,
+        count: messages.length,
+        estimatedTokens: estimateCompressTokens(session, messages),
+        windowCount: window.length,
+        keptCount: KEEP_RECENT,
+      });
+      ui.setCompressPromptCallbacks({
+        onConfirm: () => {
+          ui.setCompressPrompt(null);
+          void runCompression(sessionId);
+        },
+        onCancel: () => {
+          ui.setCompressPrompt(null);
+          ui.markCompressDeclined();
+        },
+      });
+      return true;
+    }
     if (!cooling) ui.setLongStoryHint({ sessionId });
     return false;
   }

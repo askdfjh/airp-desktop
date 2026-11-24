@@ -45,6 +45,9 @@ export function ConnectAI({ request, onFinished, onCancel }: Props) {
   const [connecting, setConnecting] = useState(false);
   const [steps, setSteps] = useState<Partial<Record<ConnectStep, ConnectStepStatus>>>({});
   const [error, setError] = useState<ChatErrorInfo | null>(null);
+  // UR4：服务不提供 /models 时，原地展开"模型名称"输入，跳过选模型直接试写
+  const [manualOpen, setManualOpen] = useState(false);
+  const [manualModel, setManualModel] = useState("");
   const [rawOpen, setRawOpen] = useState(false);
   const [success, setSuccess] = useState<{ model: string; fastModel?: string; name: string } | null>(null);
   const keyInputRef = useRef<HTMLInputElement>(null);
@@ -148,7 +151,7 @@ export function ConnectAI({ request, onFinished, onCancel }: Props) {
     useUIStore.getState().notify("按 Ctrl+V 粘贴");
   };
 
-  const doConnect = async () => {
+  const doConnect = async (manual?: string) => {
     if (!picked || connecting) return;
     if (!apiKey.trim()) {
       setError({
@@ -170,11 +173,16 @@ export function ConnectAI({ request, onFinished, onCancel }: Props) {
       });
       return;
     }
+    const manualName = (manual ?? manualModel).trim();
+    if (manual && !manualName) {
+      setError({ kind: "model", title: "先填模型名称", detail: "中转站的说明里一般会写，比如 deepseek-chat。", actions: [], raw: "empty manual model" });
+      return;
+    }
     setError(null);
     setSteps({});
     setConnecting(true);
     const result = await connectProvider(
-      { type: picked, apiKey, baseUrl: isCustom ? baseUrl : undefined },
+      { type: picked, apiKey, baseUrl: isCustom ? baseUrl : undefined, manualModel: manual ? manualName : undefined },
       (step, status) => setSteps((s) => ({ ...s, [step]: status })),
     );
     setConnecting(false);
@@ -184,6 +192,8 @@ export function ConnectAI({ request, onFinished, onCancel }: Props) {
       useUIStore.getState().markConnectSucceeded();
     } else {
       setError(result.error);
+      // 拉不到模型：不要卡死在错误里，展开手填（UR4）
+      if (result.error.kind === "model" || result.error.raw === "no model available") setManualOpen(true);
     }
   };
 
@@ -336,6 +346,24 @@ export function ConnectAI({ request, onFinished, onCancel }: Props) {
                           查看详情
                         </button>
                       )}
+                    </div>
+                  </div>
+                )}
+                {manualOpen && (
+                  <div className="nx-manual">
+                    <p className="nx-prov-d">这个服务没有返回模型列表。填一下它支持的模型名称，中转站的说明里一般会写，比如 deepseek-chat。</p>
+                    <div className="nx-field">
+                      <input
+                        className="nx-input"
+                        value={manualModel}
+                        onChange={(e) => setManualModel(e.target.value)}
+                        placeholder="模型名称，比如 deepseek-chat"
+                        autoComplete="off"
+                        spellCheck={false}
+                      />
+                      <button className="nx-btn nx-btn--primary" disabled={connecting || !manualModel.trim()} onClick={() => void doConnect(manualModel)}>
+                        用这个模型连接
+                      </button>
                     </div>
                   </div>
                 )}

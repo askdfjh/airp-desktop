@@ -409,6 +409,8 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       model: source.model,
       thinkingEnabled: source.thinkingEnabled ?? true,
       kind: source.kind ?? "adventure",
+      // 规范 UR5：续集继承题材名
+      genre: source.genre ?? null,
       createdAt: now,
       updatedAt: now,
       chainId: source.chainId || source.id,

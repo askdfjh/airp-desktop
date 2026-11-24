@@ -18,6 +18,8 @@ export function branchSessionFields(source: Session, newId: string, now: number)
     model: source.model,
     thinkingEnabled: source.thinkingEnabled,
     kind: source.kind,
+    // 规范 UR5：分支继承原故事的题材名，书架仍能显示
+    genre: source.genre ?? null,
     contextSummary: source.contextSummary,
     summaryUpdatedAt: source.summaryUpdatedAt,
     summaryCount: source.summaryCount,

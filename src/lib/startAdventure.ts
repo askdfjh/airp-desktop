@@ -203,6 +203,8 @@ export async function startAdventure(opts: StartAdventureOptions): Promise<strin
     model: useProviderStore.getState().activeModel || "",
     thinkingEnabled: true,
     kind: "adventure" as const,
+    // 规范 UR5：写入本次实际题材名（"随便来一个"时就是抽中的那个）
+    genre: topic?.label ?? selectedPresetWorld?.name ?? null,
     createdAt: now,
     updatedAt: now,
   };
