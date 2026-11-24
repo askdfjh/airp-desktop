@@ -185,6 +185,22 @@ export function SimpleChat() {
     if (tipStep >= 2) finishChatTips();
     else setTipStep(tipStep + 1);
   };
+
+  // UI6-7：Esc 关闭生成；有弹层/面板/菜单时让它们先处理，不误停正文
+  useEffect(() => {
+    if (!busy) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      if (document.querySelector(".nx-panel, .nx-sheet, .nx-msg-menu, .nx-plusmenu, [role='dialog']")) return;
+      e.preventDefault();
+      const lastA = [...messages].reverse().find((m) => m.role === "assistant");
+      setWaitSlow(false);
+      stopStreaming();
+      notify(lastA?.content?.trim() ? "已停止，保留了写出的部分" : "已停止");
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [busy, messages, stopStreaming, notify]);
   const provider = providers.find((p) => p.id === activeProviderId);
   const supportsImages = modelSupportsImages(provider, activeModel);
   const toolsUnsupported = !!provider?.toolsUnsupportedModels?.includes(activeModel);

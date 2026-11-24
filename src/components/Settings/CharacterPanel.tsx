@@ -235,7 +235,7 @@ export function CharacterPanel({ simple = false }: { simple?: boolean }) {
   const removeExtractedCard = async (id: string) => {
     const card = extractedCards.find((c) => c.id === id);
     if (!simple) {
-      if (!confirm("删除该提取角色卡？将移入回收站（保留30天），其绑定的会话将不再自动注入此角色，可随时恢复。")) return;
+      if (!confirm("删除该提取角色？将移入回收站（保留30天），以后不会再被写进故事，可随时恢复。")) return;
       await removeCard(id);
       await loadTrashFromDb();
       return;
@@ -475,7 +475,7 @@ export function CharacterPanel({ simple = false }: { simple?: boolean }) {
                     恢复
                   </button>
                   <button
-                    onClick={() => { if (confirm(`彻底删除角色卡「${c.name}」？此操作不可恢复，其会话绑定将一并清除。`)) purgeCardFromTrash(c.id); }}
+                    onClick={() => { if (confirm(`彻底删除角色「${c.name}」？此操作不可恢复，相关绑定将一并清除。`)) purgeCardFromTrash(c.id); }}
                     style={{ padding: "5px 12px", borderRadius: 8, fontSize: "var(--fs-11)", fontFamily: "inherit", color: "var(--danger)", background: "transparent", border: "1px solid var(--seed-border)", cursor: "pointer" }}
                   >
                     彻底删除
@@ -580,7 +580,7 @@ export function CharacterPanel({ simple = false }: { simple?: boolean }) {
                     style={{ padding: "6px 10px", borderRadius: 8, background: "var(--seed-input-bg)", border: "1px solid var(--seed-border)", color: "var(--seed-fg)", fontSize: "var(--fs-11)", fontFamily: "inherit", outline: "none" }}
                   />
                   {arcs.length > 0 && (
-                    <button onClick={() => { if (confirm("确定清空该世界上下文的所有经历？")) clearWorldArcs(selected.id, worldContext); }}
+                    <button onClick={() => { if (confirm("确定清空这个世界的所有经历？")) clearWorldArcs(selected.id, worldContext); }}
                       style={{ padding: "6px 10px", borderRadius: 8, fontSize: "var(--fs-11)", fontFamily: "inherit", color: "var(--danger)", background: "transparent", border: "1px solid var(--seed-border)", cursor: "pointer" }}>
                       清空
                     </button>
@@ -591,7 +591,7 @@ export function CharacterPanel({ simple = false }: { simple?: boolean }) {
               <div style={{ flex: 1, overflowY: "auto", display: "flex", flexDirection: "column", gap: 8 }}>
                 {arcs.length === 0 && (
                   <div style={{ padding: "30px 12px", textAlign: "center", color: "var(--seed-muted)", fontSize: "var(--fs-12)" }}>
-                    设置世界上下文后，AI 对话中将自动提取角色经历
+                    设置世界背景后，AI 写故事时会自动记录角色经历
                   </div>
                 )}
                 {arcs.map((arc) => (

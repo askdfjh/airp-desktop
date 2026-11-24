@@ -176,7 +176,7 @@ export function WorldPanel({ simple = false }: { simple?: boolean }) {
               </div>
               <button
                 onClick={openCreateMode}
-                title="与 AI 对话式创建规则书，完成后自动写入规则书条目"
+                title={simple ? "与 AI 对话式创建世界，完成后自动写入世界设定" : "与 AI 对话式创建规则书，完成后自动写入规则书条目"}
                 style={{ ...btnPrimary, padding: "8px 14px" }}
               >
                 <Wand2 size={12} /> AI 创建
@@ -315,11 +315,11 @@ export function WorldPanel({ simple = false }: { simple?: boolean }) {
           <div style={{ flex: 1, overflowY: "auto", display: "flex", flexDirection: "column", gap: 8 }}>
             {trashBooks.length === 0 && (
               <div style={{ padding: "30px 12px", textAlign: "center", color: "var(--seed-muted)", fontSize: "var(--fs-12)" }}>
-                回收站为空。删除规则书后将在这里保留 30 天。
+                回收站为空。删除{simple ? "世界" : "规则书"}后将在这里保留 30 天。
               </div>
             )}
             {trashBooks.map((t) => {
-              let name = "已删除规则书";
+              let name = simple ? "已删除世界" : "已删除规则书";
               try {
                 const parsed = JSON.parse(t.data);
                 name = parsed.book?.name || name;
@@ -350,8 +350,8 @@ export function WorldPanel({ simple = false }: { simple?: boolean }) {
             <div className="seed-empty-icon">
               <Trash2 size={28} style={{ color: "var(--seed-accent)" }} />
             </div>
-            <div className="seed-empty-title">规则书回收站</div>
-            <div className="seed-empty-sub">从左侧选择已删除的规则书进行恢复，或彻底删除（30 天后自动清理）</div>
+            <div className="seed-empty-title">{simple ? "世界回收站" : "规则书回收站"}</div>
+            <div className="seed-empty-sub">从左侧选择已删除的{simple ? "世界" : "规则书"}进行恢复，或彻底删除（30 天后自动清理）</div>
           </div>
         ) : !selectedBook ? (
           <div className="seed-empty-state" style={{ flex: 1, background: "var(--seed-surface)", borderRadius: 18, border: "1px solid var(--seed-border)" }}>
@@ -399,7 +399,7 @@ export function WorldPanel({ simple = false }: { simple?: boolean }) {
 
               {editingBook && (
                 <div style={{ padding: 12, borderRadius: 10, background: "var(--seed-hover-bg)", border: "1px solid var(--seed-border)", display: "flex", flexDirection: "column", gap: 8 }}>
-                  <div style={{ fontSize: "var(--fs-12)", fontWeight: 600, marginBottom: 2 }}>编辑规则书信息</div>
+                  <div style={{ fontSize: "var(--fs-12)", fontWeight: 600, marginBottom: 2 }}>编辑{simple ? "世界" : "规则书"}信息</div>
                   <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                     <input value={editingBook.name} onChange={(e) => setEditingBook({...editingBook, name: e.target.value})} placeholder="名称"
                       style={{ flex: 1, minWidth: 140, ...inputStyle, fontSize: "var(--fs-11)" }} />
