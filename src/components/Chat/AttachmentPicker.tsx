@@ -294,6 +294,7 @@ export function AttachmentPicker({ attachments, onChange, disabled, compact }: A
       <div className={compact ? "seed-attachment-compact-btns" : "seed-attachment-btns"}>
         <button
           className={compact ? "seed-attachment-compact-btn" : "seed-attachment-btn"}
+          data-pick="image"
           onClick={handleSelectImage}
           disabled={disabled || loading}
           data-tooltip={supportsImages ? "上传图片" : "当前模型不支持图片"}
@@ -303,6 +304,7 @@ export function AttachmentPicker({ attachments, onChange, disabled, compact }: A
         </button>
         <button
           className={compact ? "seed-attachment-compact-btn" : "seed-attachment-btn"}
+          data-pick="file"
           onClick={handleSelectFile}
           disabled={disabled || loading}
           data-tooltip="上传文件"
