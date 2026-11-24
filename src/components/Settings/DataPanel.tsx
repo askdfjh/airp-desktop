@@ -25,6 +25,7 @@ import {
   type BackupGroupKey,
 } from "@/lib/settingsBackup";
 import { useUIStore } from "@/stores/uiStore";
+import { loadAskBackupPassword, saveAskBackupPassword } from "@/lib/simpleBackupPref";
 import { ComplianceNotice } from "./ComplianceNotice";
 
 interface ImportTarget {
@@ -193,6 +194,8 @@ export function DataPanel() {
   const [backupLoading, setBackupLoading] = useState(false);
   // 加密导出密码（可选）：填写后备份文件用 AES-GCM 加密
   const [exportPassword, setExportPassword] = useState("");
+  // 简洁设置「备份到文件」是否每次询问密码（规范 UI5-3，本页可改回来）
+  const [askBackupPwd, setAskBackupPwd] = useState(() => loadAskBackupPassword());
   // 导入加密备份时的待解密文件
   const [decryptFile, setDecryptFile] = useState<{ env: EncryptedBackupEnvelope; source: string } | null>(null);
   const [decryptPassword, setDecryptPassword] = useState("");
@@ -540,6 +543,20 @@ export function DataPanel() {
           {busy === "export" ? <Loader2 size={14} className="seed-spin" /> : <Download size={14} />}
           导出所选数据（{selectedGroups.size} 项）
         </button>
+
+        {/* 规范 UI5-3：简洁设置「备份到文件」是否先问密码，在这里可以改回来 */}
+        <label style={{ display: "flex", alignItems: "center", gap: 8, margin: "12px 0 4px", fontSize: "var(--fs-11)", color: "var(--seed-muted)", cursor: "pointer" }}>
+          <input
+            type="checkbox"
+            checked={askBackupPwd}
+            onChange={(e) => {
+              setAskBackupPwd(e.target.checked);
+              saveAskBackupPassword(e.target.checked);
+            }}
+            style={{ width: 16, height: 16, accentColor: "var(--seed-accent)" }}
+          />
+          简洁设置的「备份到文件」每次先询问是否设置密码
+        </label>
         <button
           onClick={handleDebugExport}
           disabled={busy !== null}
