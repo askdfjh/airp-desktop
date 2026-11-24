@@ -59,7 +59,7 @@ export function Bookshelf() {
   const [menuKey, setMenuKey] = useState<string | null>(null);
   const [renameTarget, setRenameTarget] = useState<StoryGroup | null>(null);
   const [renameValue, setRenameValue] = useState("");
-  const [undo, setUndo] = useState<{ ids: string[]; title: string } | null>(null);
+  const [undo, setUndo] = useState<{ ids: string[]; key: string; title: string; hadFavorite: boolean } | null>(null);
   const undoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // 继续阅读卡片：最近一卷的章节号与最后一段正文（按需从库里读一次）
   const [preview, setPreview] = useState<Record<string, { chapterNo: number; text: string }>>({});
@@ -129,13 +129,15 @@ export function Bookshelf() {
     const ids = removeGroup(g.key);
     if (ids.length === 0) return;
     if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
-    setUndo({ ids, title: g.title });
+    setUndo({ ids, key: g.key, title: g.title, hadFavorite: g.favorite });
     undoTimerRef.current = setTimeout(() => setUndo(null), 5000);
   };
 
   const handleUndo = () => {
     if (!undo) return;
     restoreGroup(undo.ids);
+    // 撤销时把删除时自动取消的收藏一起恢复，保证「完整恢复」
+    if (undo.hadFavorite) favoriteGroup(undo.key, true);
     setUndo(null);
     if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
   };
@@ -412,7 +414,7 @@ export function Bookshelf() {
 
       {undo && (
         <div className="nx-toast" role="status">
-          <span>已删除「{undo.title}」</span>
+          <span>已删除「{undo.title}」{undo.hadFavorite ? "（已取消收藏）" : ""}</span>
           <button className="nx-toast-undo" onClick={handleUndo}>
             <Undo2 size={14} /> 撤销
           </button>
