@@ -1,0 +1,58 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { branchSessionFields, findDuplicateVolumeFixes } from "../src/lib/branchSession.ts";
+import { groupSessions } from "../src/lib/storyGroups.ts";
+
+function session(over = {}) {
+  return {
+    id: "s1",
+    title: "青云问道",
+    systemPrompt: "",
+    providerId: "",
+    model: "",
+    thinkingEnabled: false,
+    createdAt: 1000,
+    updatedAt: 1000,
+    deleted: 0,
+    kind: "adventure",
+    chainId: "book-a",
+    chainIndex: 1,
+    parentId: null,
+    ...over,
+  };
+}
+
+test("分支自成一本书：chainId 用自己的 id，卷号保留", () => {
+  const vol3 = session({ id: "v3", chainIndex: 3, parentId: "v2" });
+  const b = branchSessionFields(vol3, "branch-1", 5000);
+  assert.equal(b.chainId, "branch-1");
+  assert.equal(b.chainIndex, 3);
+  assert.equal(b.parentId, "v2", "继承原卷的上一卷，不是原卷自己");
+  assert.match(b.title, /另一条故事线/);
+});
+
+test("分支不会顶替原书：书架出现两本书，原书 latest 仍是第 3 卷", () => {
+  const v1 = session({ id: "v1", chainIndex: 1 });
+  const v2 = session({ id: "v2", chainIndex: 2, parentId: "v1", updatedAt: 2000 });
+  const v3 = session({ id: "v3", chainIndex: 3, parentId: "v2", updatedAt: 3000 });
+  const branch = branchSessionFields(v3, "b1", 9000);
+  branch.updatedAt = 9000;
+
+  const groups = groupSessions([v1, v2, v3, branch], []);
+  assert.equal(groups.length, 2, "原书 + 分支书");
+  const original = groups.find((g) => g.key === "book-a");
+  assert.equal(original.latest.id, "v3", "原书的 latest 不能被分支顶替");
+  const branchGroup = groups.find((g) => g.key === "b1");
+  assert.equal(branchGroup.latest.id, "b1");
+  assert.equal(branchGroup.volumes.length, 1);
+});
+
+test("脏数据修复：同一本书里重复卷号，保留最早的一条", () => {
+  const v3 = session({ id: "v3", chainIndex: 3, createdAt: 1000 });
+  const dup = session({ id: "dup", chainIndex: 3, createdAt: 8000, updatedAt: 9000 });
+  const fixes = findDuplicateVolumeFixes([dup, v3]);
+  assert.equal(fixes.length, 1);
+  assert.equal(fixes[0].id, "dup");
+  assert.equal(fixes[0].chainId, "dup");
+  assert.match(fixes[0].title, /另一条故事线/);
+});

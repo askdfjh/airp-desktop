@@ -1,6 +1,7 @@
 ﻿import { create } from "zustand";
 import type { Session, SessionEntry } from "@/types";
 import { storyGroupKey, storyVolumeNo } from "@/lib/storyGroups";
+import { branchSessionFields, findDuplicateVolumeFixes } from "@/lib/branchSession";
 import { useUIStore } from "./uiStore";
 import { useProviderStore } from "./providerStore";
 import {
@@ -269,6 +270,21 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     try {
       const sessions = await loadSessions();
       const favorites = await loadFavorites();
+      // 规范 UR1：修复历史脏数据——同一本书里出现重复卷号（分支曾复制原卷 chainId）
+      const fixes = findDuplicateVolumeFixes(sessions);
+      if (fixes.length > 0) {
+        const byId = new Map(fixes.map((f) => [f.id, f]));
+        for (const f of fixes) {
+          updateSession(f.id, { chainId: f.chainId, title: f.title }).catch((e) =>
+            console.error("[db] repair branch chain failed:", e),
+          );
+        }
+        for (let i = 0; i < sessions.length; i += 1) {
+          const f = byId.get(sessions[i].id);
+          if (f) sessions[i] = { ...sessions[i], chainId: f.chainId, title: f.title };
+        }
+        console.warn(`[db] repaired ${fixes.length} branch session(s) merged into the original book`);
+      }
       // 会话列表被整体替换（含导入备份后重新水合）：旧的大字段加载缓存全部失效，
       // 否则 ensureSessionHydrated 会误以为已加载，导致 archive/摘要/临时条目为空
       hydrateTasks.clear();
@@ -323,29 +339,8 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     if (!source) return false;
     const now = Date.now();
     const newId = "s_" + now + "_" + Math.random().toString(36).slice(2, 8);
-    const newSession: Session = {
-      id: newId,
-      title: source.title,
-      systemPrompt: source.systemPrompt,
-      providerId: source.providerId,
-      model: source.model,
-      thinkingEnabled: source.thinkingEnabled,
-      kind: source.kind,
-      contextSummary: source.contextSummary,
-      summaryUpdatedAt: source.summaryUpdatedAt,
-      summaryCount: source.summaryCount,
-      lastSummarizedMessageId: source.lastSummarizedMessageId,
-      sessionEntries: source.sessionEntries,
-      // 分支会话继承剧情档案、关键词索引与上卷关联（从续集会话分支时不再丢失上下文）
-      archive: source.archive,
-      contextIndex: source.contextIndex,
-      parentId: source.id,
-      chainId: source.chainId,
-      chainIndex: source.chainIndex,
-      formatEnabled: source.formatEnabled,
-      createdAt: now,
-      updatedAt: now,
-    };
+    // 规范 UR1：分支自成一本书（chainId 用自己的 id），卷号保留，parentId 继承原卷的上一卷
+    const newSession = branchSessionFields(source, newId, now);
     try {
       await createBranchSession(sourceId, messageId, newSession);
     } catch (e) {
