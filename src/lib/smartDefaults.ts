@@ -35,7 +35,7 @@ export const CONTEXT_WINDOW_TABLE: Array<{ pattern: RegExp; tokens: number }> = 
 export const DEFAULT_CONTEXT_WINDOW = 128_000;
 
 /** 名字含这些词的模型不参与"写故事/场景分析"候选（embedding、语音、图像生成等） */
-const NON_CHAT_RE = /embed|tts|whisper|image|dall-e|moderation|rerank|audio|realtime/i;
+const NON_CHAT_RE = /embed|bge|gte-|e5-|tts|whisper|image|dall-e|moderation|rerank|audio|realtime/i;
 
 /** 快速（后台分析）模型候选关键词 */
 const FAST_MODEL_RE = /flash|mini|lite|turbo|haiku|8b/i;

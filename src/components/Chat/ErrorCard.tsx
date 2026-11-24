@@ -63,15 +63,17 @@ export function ErrorCard({
   return (
     <>
       <div className="nx-errcard">
-        <div className="nx-errcard-icon">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
-            <circle cx="12" cy="12" r="9" />
-            <line x1="12" y1="8" x2="12" y2="13" />
-            <line x1="12" y1="16.5" x2="12" y2="16.6" />
-          </svg>
+        <div className="nx-errcard-head">
+          <div className="nx-errcard-icon">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M10.2 3.6 2.6 17a2 2 0 0 0 1.7 3h15.4a2 2 0 0 0 1.7-3L11.8 3.6a1 1 0 0 0-1.6 0Z" />
+              <line x1="12" y1="9" x2="12" y2="13.5" />
+              <line x1="12" y1="16.6" x2="12" y2="16.7" />
+            </svg>
+          </div>
+          <b className="nx-errcard-title">{error.title}</b>
         </div>
         <div className="nx-errcard-body">
-          <b className="nx-errcard-title">{error.title}</b>
           <p className="nx-errcard-detail">{error.detail}</p>
 
           {countdown !== null && (
