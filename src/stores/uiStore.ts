@@ -1,10 +1,24 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import type { HotTropeId } from "@/lib/popularTropes";
+import type { ProviderType } from "@/types";
 
 export type ThemeMode = "dark" | "light" | "system";
 export type MessageFontSize = "xs" | "sm" | "md" | "lg" | "xl";
 export type OnboardingStep = 1 | 2 | 3 | 4 | 5 | 6 | 7;
+
+/** 界面模式（规范 UI2-1）：simple=新外壳 / classic=原界面。新装 simple，老用户 simple + 一次提示 */
+export type UIMode = "simple" | "classic";
+
+/** 连接页入口（规范 UI2-3/UI2-4/UI2-5）：决定返回位置与成功按钮文案 */
+export type ConnectFrom = "first" | "later" | "settings" | "chat";
+export interface ConnectRequest {
+  from: ConnectFrom;
+  /** 指定服务商（设置页“添加”/错误卡片“重新填写密钥”时直接进入第二屏） */
+  presetType?: ProviderType;
+  /** 重新填写密钥：第二屏提示重新粘贴一次 */
+  rekey?: boolean;
+}
 
 /** 格式分析（章节/场景/对话推荐）执行模型设置：自动（用快速模型）/ 跟随当前模型 / 指定模型 / 关闭 */
 export interface FormatModelConfig {
@@ -127,6 +141,29 @@ interface UIState {
   // AI 创建模式（角色/世界）：null = 未打开
   createMode: "character" | "world" | null;
   setCreateMode: (m: "character" | "world" | null) => void;
+  // ===== 第 2 批：界面模式与连接流程（规范 UI2-1/UI2-4） =====
+  /** 界面模式：simple=新外壳 / classic=原界面 */
+  uiMode: UIMode;
+  setUiMode: (m: UIMode) => void;
+  /** 老用户升级提示（提示弹窗第 5 批实现，本批只记录字段） */
+  showModeIntro: boolean;
+  setShowModeIntro: (v: boolean) => void;
+  /** 点过“先逛逛”：启动不再强制显示连接页（不持久化重置，跟随用户选择） */
+  connectSkipped: boolean;
+  setConnectSkipped: (v: boolean) => void;
+  /** “需要 AI”统一引导的底部弹窗（不持久化） */
+  needConnectOpen: boolean;
+  setNeedConnectOpen: (v: boolean) => void;
+  /** 连接页弹层请求（不持久化）：null = 关闭 */
+  connectRequest: ConnectRequest | null;
+  openConnect: (req: ConnectRequest) => void;
+  closeConnect: () => void;
+  /** 点“开始故事”被引导进连接页：成功后自动继续开局（不持久化） */
+  connectPendingStart: boolean;
+  setConnectPendingStart: (v: boolean) => void;
+  /** 连接成功时间戳：useChat 监听它重试被拦下的开局消息（不持久化） */
+  connectSucceededAt: number;
+  markConnectSucceeded: () => void;
 }
 
 export const useUIStore = create<UIState>()(
@@ -258,10 +295,28 @@ export const useUIStore = create<UIState>()(
       // AI 创建模式（不持久化）
       createMode: null,
       setCreateMode: (m) => set({ createMode: m }),
+      // ===== 第 2 批：界面模式与连接流程 =====
+      // 新装默认简洁界面（规划 §14 决策）
+      uiMode: "simple",
+      setUiMode: (m) => set({ uiMode: m }),
+      // 新装不弹升级提示（showModeIntro 只给 migrate 出来的老用户）
+      showModeIntro: false,
+      setShowModeIntro: (v) => set({ showModeIntro: v }),
+      connectSkipped: false,
+      setConnectSkipped: (v) => set({ connectSkipped: v }),
+      needConnectOpen: false,
+      setNeedConnectOpen: (v) => set({ needConnectOpen: v }),
+      connectRequest: null,
+      openConnect: (req) => set({ connectRequest: req, needConnectOpen: false }),
+      closeConnect: () => set({ connectRequest: null }),
+      connectPendingStart: false,
+      setConnectPendingStart: (v) => set({ connectPendingStart: v }),
+      connectSucceededAt: 0,
+      markConnectSucceeded: () => set({ connectSucceededAt: Date.now() }),
     }),
     {
       name: "airp-ui-v3",
-      version: 1,
+      version: 2,
       // 仅持久化用户偏好,不持久化开局流程状态
       // appPhase/onboardingStep/selected* 每次启动由 AppShell 根据有无活跃会话重新判定
       partialize: (s) => ({
@@ -279,18 +334,29 @@ export const useUIStore = create<UIState>()(
         replyLength: s.replyLength,
         storyAssistOn: s.storyAssistOn,
         autoCompress: s.autoCompress,
+        // 第 2 批（规范 UI2-1）：界面模式与连接引导字段
+        uiMode: s.uiMode,
+        showModeIntro: s.showModeIntro,
+        connectSkipped: s.connectSkipped,
       }),
       /**
        * v0 → v1 迁移（老用户，规范 UI1-6）：
        * - 新增 storyAssistOn：**不修改**用户原有的三个剧情插件开关，
        *   取值 = "narrativeGuardOn / progressionGuardOn / hiddenProgressOn 任一为 true"；
        * - 其余字段（含 formatModel）老用户已有持久化值，一律不动。
-       * 新装（没有持久化数据）直接用 state 默认值：三个开关 + storyAssistOn = true、formatModel = auto。
+       * v1 → v2 迁移（规范 UI2-1）：
+       * - 老用户（有持久化数据但没有 uiMode 字段）默认简洁界面（uiMode="simple"）
+       *   且记录一次升级提示（showModeIntro=true，提示弹窗第 5 批实现）；
+       * - 新装（没有持久化数据）走 state 默认值：simple + showModeIntro=false。
        */
       migrate: (persisted, version) => {
         const state = { ...((persisted ?? {}) as Partial<UIState>) };
         if (version < 1 && typeof state.storyAssistOn !== "boolean") {
           state.storyAssistOn = !!(state.narrativeGuardOn || state.progressionGuardOn || state.hiddenProgressOn);
+        }
+        if (version < 2 && typeof state.uiMode !== "string") {
+          state.uiMode = "simple";
+          state.showModeIntro = true;
         }
         return state as UIState;
       },
@@ -308,3 +374,22 @@ export const useUIStore = create<UIState>()(
     },
   ),
 );
+
+/**
+ * “需要 AI 才能继续”的统一出口（规范 UI2-4）：
+ * - 简洁模式下 getSendBlocker 返回“未配置服务”时不再弹 toast，
+ *   改为打开底部引导弹窗（文案见 AppShell 的 needConnect sheet）；
+ * - 其余情况（锁定、缺地址、缺密钥等）维持原有 toast 行为。
+ *
+ * 使用方：useChat.blockSend（发送/重写/重新生成）、CreateModeView（AI 创建角色/世界）、
+ * contextCompress（整理新卷）——所有“需要 AI”的入口统一走这里。
+ */
+export function surfaceAiBlocker(reason: string | null | undefined): void {
+  if (!reason) return;
+  const ui = useUIStore.getState();
+  if (ui.uiMode === "simple" && reason.includes("未配置")) {
+    ui.setNeedConnectOpen(true);
+    return;
+  }
+  ui.notify(reason, "settings");
+}

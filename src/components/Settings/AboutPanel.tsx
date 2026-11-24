@@ -2,6 +2,7 @@ import { useState } from "react";
 import { ChevronDown, ChevronRight, ExternalLink, Gift, Scale, ShieldAlert } from "lucide-react";
 import { ComplianceNotice } from "./ComplianceNotice";
 import { RuntimeLogPanel } from "./RuntimeLogPanel";
+import { useUIStore, type UIMode } from "@/stores/uiStore";
 
 const legalRiskItems = [
   "违法或违规内容：不要生成、传播、协助制作违法信息，或用本软件规避平台、安全与内容治理规则。",
@@ -21,6 +22,13 @@ const references = [
 
 export function AboutPanel() {
   const [showLogs, setShowLogs] = useState(false);
+  // 规范 UI2-1：界面模式临时开关（正式设置入口在第 5 批）
+  const uiMode = useUIStore((s) => s.uiMode);
+  const setUiMode = useUIStore((s) => s.setUiMode);
+  const modeOptions: Array<{ value: UIMode; label: string }> = [
+    { value: "simple", label: "简洁" },
+    { value: "classic", label: "经典" },
+  ];
   return (
     <div style={{ maxWidth: 760, width: "100%", margin: "0 auto", display: "flex", flexDirection: "column", gap: 14 }}>
       <div style={{ padding: 22, borderRadius: 22, background: "var(--seed-surface)", border: "1px solid var(--seed-border)" }}>
@@ -34,6 +42,40 @@ export function AboutPanel() {
               本软件是本地运行的文字创作与排版优化工具，支持桌面端与移动端共用数据结构与界面能力。
             </div>
           </div>
+        </div>
+      </div>
+
+      {/* 界面模式临时开关（规范 UI2-1，正式入口第 5 批补） */}
+      <div style={{ padding: "12px 14px", borderRadius: 16, background: "var(--seed-surface)", border: "1px dashed var(--seed-accent-border)", display: "flex", alignItems: "center", gap: 12 }}>
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div style={{ fontSize: 13, fontWeight: 600, color: "var(--seed-fg)" }}>界面模式</div>
+          <div style={{ fontSize: 11, lineHeight: 1.6, color: "var(--seed-muted)", marginTop: 2 }}>
+            简洁=新界面（首次连接引导等）；经典=原有界面。开发期临时开关，正式设置入口后续批次提供。
+          </div>
+        </div>
+        <div style={{ display: "inline-flex", borderRadius: 10, border: "1px solid var(--seed-border)", overflow: "hidden", flexShrink: 0 }}>
+          {modeOptions.map((opt) => {
+            const active = uiMode === opt.value;
+            return (
+              <button
+                key={opt.value}
+                onClick={() => setUiMode(opt.value)}
+                style={{
+                  width: 64,
+                  height: 44,
+                  border: "none",
+                  cursor: "pointer",
+                  fontSize: 13,
+                  fontWeight: active ? 600 : 400,
+                  color: active ? "#fff" : "var(--seed-fg)",
+                  background: active ? "var(--seed-accent)" : "transparent",
+                  fontFamily: "inherit",
+                }}
+              >
+                {opt.label}
+              </button>
+            );
+          })}
         </div>
       </div>
 
