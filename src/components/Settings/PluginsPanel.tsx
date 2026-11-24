@@ -1,6 +1,6 @@
 import { useUIStore } from "@/stores/uiStore";
 import { useProviderStore } from "@/stores/providerStore";
-import { Shield, TrendingUp, Sparkles, Eye, Shuffle } from "lucide-react";
+import { Shield, TrendingUp, Sparkles, Eye, Shuffle, Archive } from "lucide-react";
 
 function Toggle({ on, onChange }: { on: boolean; onChange: (v: boolean) => void }) {
   return (
@@ -29,6 +29,8 @@ export function PluginsPanel() {
   const setHiddenProgressOn = useUIStore((s) => s.setHiddenProgressOn);
   const randomWorldEventOn = useUIStore((s) => s.randomWorldEventOn);
   const setRandomWorldEventOn = useUIStore((s) => s.setRandomWorldEventOn);
+  const autoCompress = useUIStore((s) => s.autoCompress);
+  const setAutoCompress = useUIStore((s) => s.setAutoCompress);
   const providers = useProviderStore((s) => s.providers);
   const enabledProviders = useProviderStore((s) => s.enabledProviders);
 
@@ -113,7 +115,47 @@ export function PluginsPanel() {
         )}
       </div>
 
-      {/* 场景与推荐执行模型 */}
+      {/* 长故事自动整理（规范 UI5-6 / UI1-4：对应 autoCompress） */}
+      <div style={card}>
+        <div style={headRow}>
+          <div style={{ width: 40, height: 40, borderRadius: "50%", background: "var(--seed-accent-bg)", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+            <Archive size={18} style={{ color: "var(--seed-accent)" }} />
+          </div>
+          <div style={{ flex: 1 }}>
+            <div style={{ fontSize: "var(--fs-14)", fontWeight: 600, color: "var(--seed-fg)" }}>长故事自动整理</div>
+            <div style={{ fontSize: "var(--fs-11)", color: "var(--seed-muted)", marginTop: 2 }}>上下文快满时，把前面的剧情整理成新的一卷，角色和设定都会记住</div>
+          </div>
+        </div>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 4 }}>
+          {([
+            { key: "auto" as const, label: "自动（默认）" },
+            { key: "ask" as const, label: "每次询问" },
+            { key: "off" as const, label: "关闭" },
+          ]).map((opt) => (
+            <button
+              key={opt.key}
+              onClick={() => setAutoCompress(opt.key)}
+              style={{
+                height: 38, padding: "0 14px", borderRadius: 10, fontSize: 12, fontWeight: 500, cursor: "pointer", fontFamily: "inherit",
+                background: autoCompress === opt.key ? "var(--seed-accent-bg)" : "var(--seed-input-bg)",
+                color: autoCompress === opt.key ? "var(--seed-accent)" : "var(--seed-muted)",
+                border: "1px solid " + (autoCompress === opt.key ? "var(--seed-accent-border)" : "var(--seed-border)"),
+              }}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+        <div style={{ fontSize: "var(--fs-11)", color: "var(--seed-muted)", lineHeight: 1.6, marginTop: 10 }}>
+          {autoCompress === "auto"
+            ? "占用到 95% 时，本轮回复结束后自动整理，不会打断你正在看的内容。"
+            : autoCompress === "ask"
+              ? "占用到 95% 时先问你一次；经典界面会弹确认框并暂停发送，简洁界面显示一条提示。"
+              : "从不自动整理；故事很长时 AI 可能开始忘记前面的细节，可在对话页手动整理。"}
+        </div>
+      </div>
+
+
       <div style={card}>
         <div style={headRow}>
           <div style={{ width: 40, height: 40, borderRadius: "50%", background: "var(--seed-accent-bg)", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>

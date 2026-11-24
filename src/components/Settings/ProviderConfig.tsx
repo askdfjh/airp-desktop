@@ -24,7 +24,7 @@ import { PromptInjectionSection } from "./PromptInjectionSection";
 import { ComplianceNotice } from "./ComplianceNotice";
 import { AboutPanel } from "./AboutPanel";
 
-type NavKey = "models" | "character" | "world" | "plugins" | "tools" | "generation" | "data" | "about";type ConnectionStatus = "unknown" | "checking" | "online" | "offline" | "invalid_key";
+export type NavKey = "models" | "character" | "world" | "plugins" | "tools" | "generation" | "data" | "about";type ConnectionStatus = "unknown" | "checking" | "online" | "offline" | "invalid_key";
 
 const NAV_ITEMS: { key: NavKey; icon: React.ComponentType<{ size?: number }>; label: string }[] = [
   { key: "models", icon: NarraModel, label: "模型服务" },
@@ -1312,23 +1312,69 @@ function SectionContent({ activeTab }: { activeTab: NavKey }) {
   return <ToolsPanel />;
 }
 
-export function ProviderConfigPanel({ phase = "in" }: { phase?: AnimPhase }) {
+interface ProviderConfigPanelProps {
+  phase?: AnimPhase;
+  /** 嵌进高级设置外壳（规范 UI5-6）：去掉自带全屏外框与背景 */
+  embedded?: boolean;
+  /** 简洁模式下隐藏的标签（角色 / 规则书已搬到素材库） */
+  hiddenTabs?: NavKey[];
+  /** 初始标签（高级设置的搜索跳转用） */
+  initialTab?: NavKey;
+  onTabChange?: (tab: NavKey) => void;
+  /** 关闭按钮（默认关闭设置面板） */
+  onClose?: () => void;
+}
+
+export function ProviderConfigPanel({
+  phase = "in",
+  embedded = false,
+  hiddenTabs = [],
+  initialTab,
+  onTabChange,
+  onClose,
+ }: ProviderConfigPanelProps) {
   // Android 无自绘标题栏（TitleBar 不渲染），设置面板需从顶部 0 开始
   const isAndroid = typeof navigator !== "undefined" && /Android/i.test(navigator.userAgent);
   const { setSettingsOpen } = useUIStore();
   const { activeProviderId } = useProviderStore();
-  const [activeTab, setActiveTab] = useState<NavKey>("models");
+  const visibleItems = NAV_ITEMS.filter((item) => !hiddenTabs.includes(item.key));
+  const [activeTab, setActiveTab] = useState<NavKey>(
+    initialTab && visibleItems.some((i) => i.key === initialTab) ? initialTab : (visibleItems[0]?.key ?? "models")
+  );
   const rightContentRef = useRef<HTMLDivElement>(null);
+
+  // 高级设置搜索跳转：外部传入标签变化时跟随（同一标签不重置滚动）
+  useEffect(() => {
+    if (initialTab && initialTab !== activeTab) setActiveTab(initialTab);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialTab]);
+
+  // 当前标签被隐藏时回到第一个可见标签
+  useEffect(() => {
+    if (!visibleItems.some((i) => i.key === activeTab)) {
+      setActiveTab(visibleItems[0]?.key ?? "models");
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hiddenTabs.join(",")]);
 
   useEffect(() => {
     const el = rightContentRef.current;
     if (el) el.scrollTo({ top: 0, behavior: 'smooth' });
   }, [activeProviderId, activeTab]);
 
-    return (
+  const pickTab = (key: NavKey) => {
+    setActiveTab(key);
+    onTabChange?.(key);
+  };
+
+  const rootStyle: React.CSSProperties = embedded
+    ? { flex: 1, minHeight: 0, display: "flex", flexDirection: "column", background: "transparent" }
+    : { top: isAndroid ? 0 : 40, left: 0, right: 0, bottom: 0, zIndex: 200, display: "flex", flexDirection: "column", background: "radial-gradient(ellipse 80% 60% at 50% 0%, var(--seed-accent-bg) 0%, transparent 60%), radial-gradient(ellipse 60% 50% at 20% 100%, color-mix(in srgb, var(--seed-accent) 3%, transparent) 0%, transparent 50%), var(--seed-bg)" };
+
+  return (
     <div
-      className={"fixed " + (phase === "in" ? "anim-sheet-in" : phase === "out" ? "anim-sheet-out" : "anim-init")}
-      style={{ top: isAndroid ? 0 : 40, left: 0, right: 0, bottom: 0, zIndex: 200, display: "flex", flexDirection: "column", background: "radial-gradient(ellipse 80% 60% at 50% 0%, var(--seed-accent-bg) 0%, transparent 60%), radial-gradient(ellipse 60% 50% at 20% 100%, color-mix(in srgb, var(--seed-accent) 3%, transparent) 0%, transparent 50%), var(--seed-bg)" }}>
+      className={embedded ? "nx-adv-inner" : "fixed " + (phase === "in" ? "anim-sheet-in" : phase === "out" ? "anim-sheet-out" : "anim-init")}
+      style={rootStyle}>
       {/* 主内容区 */}
       <div style={{ flex: 1, display: "flex", flexDirection: "column", minHeight: 0 }}>
         <div className="seed-page-header">
@@ -1359,7 +1405,7 @@ export function ProviderConfigPanel({ phase = "in" }: { phase?: AnimPhase }) {
       }}>
         <div style={{ maxWidth: 720, margin: "0 auto", padding: "0 24px 12px" }}>
           <nav className="seed-func-bar">
-            {NAV_ITEMS.map((item) => {
+            {visibleItems.map((item) => {
               const isActive = activeTab === item.key;
               const Icon = item.icon;
               return (
@@ -1367,7 +1413,7 @@ export function ProviderConfigPanel({ phase = "in" }: { phase?: AnimPhase }) {
                   key={item.key}
                   className={"seed-func-btn" + (isActive ? " seed-func-btn--active" : "")}
                   data-tooltip={item.label}
-                  onClick={() => setActiveTab(item.key)}
+                  onClick={() => pickTab(item.key)}
                 >
                   <Icon size={16} />
                 </button>
@@ -1376,7 +1422,7 @@ export function ProviderConfigPanel({ phase = "in" }: { phase?: AnimPhase }) {
             <button
               className="seed-func-btn"
               data-tooltip="关闭"
-              onClick={() => setSettingsOpen(false)}
+              onClick={() => (onClose ? onClose() : setSettingsOpen(false))}
             >
               <X size={16} />
             </button>
