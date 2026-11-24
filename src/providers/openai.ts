@@ -1,12 +1,15 @@
 import type { ChatStreamChunk, ToolDefinition, ToolCall } from "@/types";
 import { logError, logWarn } from "@/lib/appLog";
 import { parseCommandError } from "@/lib/commandError";
+import { acquireRequestSlot } from "@/lib/requestGate";
 
 export async function fetchAvailableModels(
   baseUrl: string,
   apiKey: string,
+  signal?: AbortSignal,
 ): Promise<string[]> {
   const url = `${baseUrl.replace(/\/+$/, "")}/models`;
+  await acquireRequestSlot(url, { signal });
   const headers: Record<string, string> = {
     Authorization: `Bearer ${apiKey}`,
     "Content-Type": "application/json",
@@ -226,6 +229,9 @@ async function* readStream(
   signal?: AbortSignal,
 ): AsyncGenerator<ChatStreamChunk> {
   // 已中止：直接抛出统一的中止错误，不要当成正常空流返回
+  if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
+  // 同一中转站按 RPM 限流时，给上一次请求（通常是拉模型列表）留出间隔
+  await acquireRequestSlot(url, { signal });
   if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
   const requestId = crypto.randomUUID();
 

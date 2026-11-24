@@ -1,5 +1,5 @@
 import type { ProviderConfig, ProviderType } from "@/types";
-import { inferVisionModels } from "./vision";
+import { inferVisionModels } from "./vision.ts";
 
 /**
  * 智能默认：把"要用户手动判断"的事交给程序（规划第 6 节）。
@@ -37,8 +37,8 @@ export const DEFAULT_CONTEXT_WINDOW = 128_000;
 /** 名字含这些词的模型不参与"写故事/场景分析"候选（embedding、语音、图像生成等） */
 const NON_CHAT_RE = /embed|bge|gte-|e5-|tts|whisper|image|dall-e|moderation|rerank|audio|realtime/i;
 
-/** 快速（后台分析）模型候选关键词 */
-const FAST_MODEL_RE = /flash|mini|lite|turbo|haiku|8b/i;
+/** 快速（后台分析）模型候选关键词；mini 必须落在分隔符后，避免把 gemini 误判成 mini */
+const FAST_MODEL_RE = /flash|[-_.]mini(?:$|[-_.])|\blite\b|turbo|haiku|8b/i;
 
 /** 非对话模型：embedding / tts / 语音 / 图像生成 / 审核 / 重排 等 */
 export function isNonChatModel(id: string): boolean {
@@ -84,6 +84,22 @@ export function pickFastModel(models: string[], storyModel: string): string | un
   const candidates = models.filter((m) => !isNonChatModel(m) && m !== storyModel);
   const hits = candidates.filter((m) => FAST_MODEL_RE.test(m));
   return hits.length > 0 ? hits[0] : undefined;
+}
+
+/**
+ * 连接时用来“试写一句”的探测模型：
+ * 优先 flash，其次 mini / turbo / lite / haiku。探测请求越便宜越快，
+ * 中转站按 RPM 限流时也更容易在第一次就成功，不会因为选了昂贵的正文模型被拒而进不去。
+ * 没有快速模型时退回正文模型。
+ */
+export function pickProbeModel(models: string[], storyModel: string): string {
+  const candidates = (models ?? []).filter((m) => !isNonChatModel(m));
+  const flash = candidates.find((m) => /flash/i.test(m));
+  if (flash) return flash;
+  const fast = candidates.find((m) => FAST_MODEL_RE.test(m));
+  if (fast) return fast;
+  if (storyModel && candidates.includes(storyModel)) return storyModel;
+  return candidates[0] ?? storyModel ?? "";
 }
 
 /** 猜上下文窗口：先从模型名解析 8k/32k/128k/1m → 查对照表 → 兜底 128000 */

@@ -2441,6 +2441,25 @@ details > :not(summary) { margin-top: 6px; }
   transition: transform 0.16s ease;
 }
 /* 顶部信息条避让状态栏（安卓无自绘标题栏，内容从顶部开始；这些条是 relative/flow，用 padding 控制留白） */
+[data-platform="android"] .nx-topbar {
+  height: auto;
+  min-height: 52px;
+  box-sizing: border-box;
+  padding-top: max(28px, env(safe-area-inset-top, 0px));
+}
+[data-platform="android"] .nx-chat-head {
+  padding-top: max(24px, env(safe-area-inset-top, 0px));
+}
+[data-platform="android"] .nx-panel-head {
+  height: auto;
+  min-height: 52px;
+  box-sizing: border-box;
+  padding-top: max(24px, env(safe-area-inset-top, 0px));
+}
+/* 卷切换弹层锚在顶栏下方，顶栏加了状态栏留白后同步下移 */
+[data-platform="android"] .nx-volpop {
+  top: max(76px, calc(env(safe-area-inset-top, 0px) + 52px));
+}
 [data-platform="android"] .seed-info-badge {
   top: calc(env(safe-area-inset-top, 0px) + 10px);
 }

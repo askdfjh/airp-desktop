@@ -87,10 +87,11 @@ tag：`ui-batch-6.1`、`v0.3.1`
 ## Android 0.3.1
 
 - 产物：`src-tauri/gen/android/app/build/outputs/apk/arm64/release/app-arm64-release.apk`
-- 包名 `com.airp.app`，`versionName 0.3.1`，`versionCode 3001`，`minSdk 24`，`targetSdk 36`，仅 `arm64-v8a`
-- 大小 25,737,218 B（24.54 MB）
-- SHA-256 `D14ACB119A16938E4D43C6D7BE6952B837EDEC3B290478653974C7B13CFA6B62`
-- 已重新编译 `.so` 以嵌入最新前端（`libairp_desktop_lib.so` 22,276,728 B）；APK 内确认包含 `lib/arm64-v8a/libairp_desktop_lib.so`
+- 包名 `com.airp.app`，`versionName 0.3.1`，`versionCode 3002`，`minSdk 24`，`targetSdk 36`，仅 `arm64-v8a`
+- 大小 25,737,666 B（24.55 MB）
+- SHA-256 `352A267CF26CBDB9C4390A9F0AC2D839C1544A619D28ED95630A4DE128B7289D`
+- 已重新编译 `.so` 以嵌入最新前端，APK 内确认包含 `lib/arm64-v8a/libairp_desktop_lib.so`
+- 本版补丁：顶栏避让状态栏；同域请求至少间隔 2 秒；连接时优先用 flash/mini 探测模型
 - 正式 keystore 签名已通过 `apksigner` 校验：`CN=AIRP, OU=Mobile, O=AIRP`，SHA-256 `62afc9ffd54501102d985544ddc77900e187ba52d6ddf9d6acb8f45a605de7ba`
 - 本机没有连接 Android 设备，也没有可用模拟器，因此未安装、未做真机启动与版本页核验
 

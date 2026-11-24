@@ -1,6 +1,6 @@
 import type { ProviderConfig, ProviderType } from "@/types";
 import { getPreset } from "@/lib/providerPresets";
-import { applyProviderSmartDefaults } from "@/lib/smartDefaults";
+import { applyProviderSmartDefaults, pickProbeModel } from "@/lib/smartDefaults";
 import { classifyChatError, type ChatErrorInfo } from "@/lib/friendlyError";
 import { fetchAvailableModels, chatStream } from "@/providers/openai";
 import { useProviderStore } from "@/stores/providerStore";
@@ -99,7 +99,7 @@ async function checkKeyAndFetchModels(
     let models: string[];
     try {
       if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
-      models = await fetchAvailableModels(url, apiKey);
+      models = await fetchAvailableModels(url, apiKey, signal);
       // 拉到了：空列表 = 不支持 /models，用预设模型继续
       return { ok: true, models, baseUrl: url };
     } catch (e) {
@@ -269,7 +269,19 @@ export async function connectProvider(
 
   // —— 第 3 步：试写一句 ——
   onStep("test", "running");
-  const test = await testWrite(keyCheck.baseUrl, apiKey, model, type, signal);
+  // 优先用 flash / mini 这类快速模型探测：中转站有 RPM 限制且正文模型更贵时，
+  // 直接拿 deepseek-chat / gemini-pro 试写容易被限流或拒绝，导致密钥有效也进不去。
+  const probeModel = manual ? manual : (defaults?.fastModel ?? pickProbeModel(modelList, model));
+  let test = await testWrite(keyCheck.baseUrl, apiKey, probeModel, type, signal);
+  // 快速模型不存在/不可用时，再退回正文模型试一次；限流与密钥错误不再补发，避免雪上加霜
+  if (
+    !test.ok &&
+    !manual &&
+    probeModel !== model &&
+    (test.error.kind === "model" || test.error.kind === "unknown")
+  ) {
+    test = await testWrite(keyCheck.baseUrl, apiKey, model, type, signal);
+  }
   if (!test.ok) return { ok: false, error: test.error };
   onStep("test", "done");
 
