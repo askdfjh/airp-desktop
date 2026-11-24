@@ -132,6 +132,7 @@ export function PluginsPanel() {
         </div>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: formatModel.mode === "custom" ? 12 : 0 }}>
           {([
+            { key: "auto" as const, label: "自动（有快速模型就用）" },
             { key: "follow" as const, label: "跟随当前模型" },
             { key: "custom" as const, label: "指定模型" },
             { key: "off" as const, label: "关闭" },

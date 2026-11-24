@@ -1,8 +1,10 @@
 import { useState } from "react";
 import { useProviderStore } from "@/stores/providerStore";
-import { PRESETS, PRESET_ORDER, PresetIcon } from "@/components/Settings/ProviderConfig";
+import { PRESETS, PRESET_ORDER } from "@/lib/providerPresets";
+import { PresetIcon } from "@/components/Settings/ProviderConfig";
 import { inferVisionModels } from "@/lib/vision";
-import type { ProviderType } from "@/types";
+import { applyProviderSmartDefaults } from "@/lib/smartDefaults";
+import type { ProviderConfig, ProviderType } from "@/types";
 
 const INPUT_STYLE: React.CSSProperties = {
   width: "100%",
@@ -25,6 +27,7 @@ export function WelcomeApiSetup({
   onSaved: () => void;
 }) {
   const { addProvider, setActiveProvider, setActiveModel } = useProviderStore();
+  const [presetType, setPresetType] = useState<ProviderType>("custom");
   const [name, setName] = useState("");
   const [baseUrl, setBaseUrl] = useState("");
   const [apiKey, setApiKey] = useState("");
@@ -38,8 +41,11 @@ export function WelcomeApiSetup({
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [showPicker, setShowPicker] = useState(false);
   const [fetchingModels, setFetchingModels] = useState(false);
+  // 获取模型列表后自动挑出的"最适合写故事"的模型（用户不做选择也能直接对话）
+  const [autoModel, setAutoModel] = useState<string | null>(null);
 
   const applyPreset = (type: ProviderType) => {
+    setPresetType(type);
     if (type === "custom") {
       setName("");
       setBaseUrl("");
@@ -144,6 +150,19 @@ export function WelcomeApiSetup({
       setFetchedModels(models);
       setPicked(new Set(models));
       setShowPicker(true);
+      // 智能默认：自动挑正文模型 / 快速模型 / 上下文窗口 / 视觉能力（只补空值）
+      const smart = applyProviderSmartDefaults(
+        {
+          id: "draft",
+          name: name.trim() || PRESETS[presetType]?.name || "自定义",
+          type: presetType,
+          apiKey: apiKey.trim(),
+          baseUrl: baseUrl.trim().replace(/\/+$/, ""),
+          models,
+        } as ProviderConfig,
+        undefined,
+      );
+      setAutoModel(smart.activeModel ?? models[0] ?? null);
     } catch {
       setTestStatus("fail");
       setTestMsg("获取失败，请检查接口地址与密钥");
@@ -175,19 +194,28 @@ export function WelcomeApiSetup({
     if (!url) return setErr("请填写接口地址");
     if (!models.length) return setErr("请至少填写一个模型");
     const newId = crypto.randomUUID();
-    addProvider({
+    const draft: ProviderConfig = {
       id: newId,
       name: n,
-      type: "custom",
+      type: presetType,
       apiKey: key,
       baseUrl: url,
       models,
       // 按模型名自动推断视觉能力（qwen-vl/gpt-4o/gemini/claude 等），可在设置中手动勾选调整
       visionModels: inferVisionModels(models),
       thinkingModels: [],
+    };
+    // 智能默认：正文模型 / 快速模型 / 上下文窗口（当前模型为空或已不在列表里时才算失效）
+    const preferred = autoModel && models.includes(autoModel) ? autoModel : models[0];
+    const smart = applyProviderSmartDefaults(draft, preferred);
+    addProvider({
+      ...draft,
+      ...(smart.fastModel ? { fastModel: smart.fastModel } : {}),
+      ...(smart.contextWindow ? { contextWindow: smart.contextWindow } : {}),
+      ...(smart.visionModels && smart.visionModels.length > 0 ? { visionModels: smart.visionModels } : {}),
     });
     setActiveProvider(newId);
-    setActiveModel(models[0]);
+    setActiveModel(smart.activeModel || preferred);
     onSaved();
   };
 

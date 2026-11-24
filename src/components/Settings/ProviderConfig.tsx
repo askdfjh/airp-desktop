@@ -6,12 +6,14 @@ import {
   Plus, Trash2, Eye, EyeOff, Sparkles, Download, Check, ChevronDown,
   Server, Brain, Globe, Search, Bot, Settings2, Zap, Wrench, Shield, Cpu,
   Wifi, Loader2, Code2, Filter, Image, Cog, ChevronRight, Pencil, X,
-  Info,
+  Info, Layers,
 } from "lucide-react";
 import { NarraModel, NarraCharacter, NarraWorld, NarraAppearance, NarraTools, NarraMcp, NarraData } from "@/components/icons/NarraIcon";
-import type { ProviderType } from "@/types";
+import type { ProviderType, ProviderConfig } from "@/types";
 import type { AnimPhase } from "@/hooks/useAnimatedVisibility";
 import { visionModelsOf } from "@/lib/vision";
+import { PRESETS, PRESET_ORDER } from "@/lib/providerPresets";
+import { applyProviderSmartDefaults } from "@/lib/smartDefaults";
 import { DataPanel } from "./DataPanel";
 import { CharacterPanel } from "./CharacterPanel";
 import { WorldPanel } from "./WorldPanel";
@@ -48,58 +50,10 @@ const NAV_SUBTITLES: Record<NavKey, string> = {
   generation: "调节 AI 的创意与输出风格", data: "导出与导入全部设置", about: "免费说明与合规风险提醒",
 };
 
-export const PRESETS: Record<string, { name: string; baseUrl: string; models: string[]; visionModels: string[]; thinkingModels: string[]; color: string }> = {
-  openai: { name: "OpenAI", baseUrl: "https://api.openai.com/v1", models: ["gpt-4o", "gpt-4o-mini"], visionModels: ["gpt-4o", "gpt-4o-mini"], thinkingModels: [], color: "#10a37f" },
-  deepseek: { name: "DeepSeek", baseUrl: "https://api.deepseek.com/v1", models: ["deepseek-chat", "deepseek-reasoner"], visionModels: [], thinkingModels: ["deepseek-reasoner"], color: "#4f46e5" },
-  anthropic: { name: "Anthropic", baseUrl: "https://api.anthropic.com/v1", models: ["claude-3-5-sonnet-latest", "claude-3-5-haiku-latest", "claude-3-opus-latest"], visionModels: ["claude-3-5-sonnet-latest", "claude-3-5-haiku-latest", "claude-3-opus-latest"], thinkingModels: [], color: "#e879f9" },
-  google: { name: "Google", baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai", models: ["gemini-2.5-pro-exp", "gemini-2.0-flash-exp"], visionModels: ["gemini-2.5-pro-exp", "gemini-2.0-flash-exp"], thinkingModels: [], color: "#ef4444" },
-  moonshot: { name: "Moonshot", baseUrl: "https://api.moonshot.cn/v1", models: ["moonshot-v1-8k", "moonshot-v1-32k", "moonshot-v1-128k"], visionModels: [], thinkingModels: [], color: "#f97316" },
-  dashscope: { name: "DashScope", baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1", models: ["qwen-plus", "qwen-max", "qwen-turbo", "qwen-vl-max", "qwen-vl-plus"], visionModels: ["qwen-vl-max", "qwen-vl-plus"], thinkingModels: [], color: "#0ea5e9" },
-  zhipuai: { name: "ZhipuAI", baseUrl: "https://open.bigmodel.cn/api/paas/v4", models: ["glm-4", "glm-4-flash", "glm-3-turbo", "glm-4v"], visionModels: ["glm-4v"], thinkingModels: [], color: "#8b5cf6" },
-  openrouter: {
-    name: "OpenRouter",
-    baseUrl: "https://openrouter.ai/api/v1",
-    models: [
-      "openrouter/auto",
-      "openai/gpt-4o",
-      "openai/gpt-4o-mini",
-      "anthropic/claude-3.5-sonnet",
-      "deepseek/deepseek-chat",
-      "google/gemini-2.5-flash",
-      "meta-llama/llama-3.3-70b-instruct"
-    ],
-    visionModels: ["openai/gpt-4o", "openai/gpt-4o-mini", "anthropic/claude-3.5-sonnet", "google/gemini-2.5-flash"],
-    thinkingModels: [],
-    color: "#f59e0b"
-  },
-  opencode: {
-    name: "OpenCode Zen",
-    baseUrl: "https://opencode.ai/zen/v1",
-    models: [
-      "gpt-5.5",
-      "gpt-5.4-pro",
-      "gpt-5.3-codex",
-      "claude-opus-5",
-      "claude-sonnet-5",
-      "claude-sonnet-4.6",
-      "gemini-3.6-flash",
-      "deepseek-v4-pro",
-      "deepseek-v4-flash",
-      "kimi-k3",
-      "qwen3.7-max"
-    ],
-    visionModels: ["gpt-5.5", "gpt-5.4-pro", "claude-opus-5", "claude-sonnet-5", "claude-sonnet-4.6", "gemini-3.6-flash"],
-    thinkingModels: ["gpt-5.5", "gpt-5.4-pro", "claude-opus-5", "deepseek-v4-pro"],
-    color: "#06b6d4"
-  },
-  custom: { name: "自定义", baseUrl: "", models: [], visionModels: [], thinkingModels: [], color: "#6b7280" },
-};
-
-export const PRESET_ORDER: ProviderType[] = ["openai", "deepseek", "anthropic", "google", "moonshot", "dashscope", "zhipuai", "openrouter", "opencode"];
-
 const PRESET_ICONS: Record<string, React.ComponentType<{ size?: number; style?: React.CSSProperties }>> = {
   openai: Bot,
   deepseek: Brain,
+  siliconflow: Layers,
   anthropic: Shield,
   google: Cpu,
   moonshot: Zap,
@@ -339,6 +293,18 @@ function ModelsSection() {
     try {
       const models = await fetchAvailableModels(p.baseUrl, p.apiKey);
       setFetchedModels((s) => ({ ...s, [providerId]: models }));
+      // 智能默认只补空值：fastModel / contextWindow / visionModels；当前模型失效时只切换 activeModel
+      const smart = applyProviderSmartDefaults({ ...p, models }, p.id === activeProviderId ? activeModel : undefined);
+      const patch: Partial<ProviderConfig> = {};
+      if (smart.fastModel && !p.fastModel) patch.fastModel = smart.fastModel;
+      if (smart.contextWindow && !p.contextWindow) patch.contextWindow = smart.contextWindow;
+      if (smart.visionModels && (!p.visionModels || p.visionModels.length === 0)) patch.visionModels = smart.visionModels;
+      if (Object.keys(patch).length > 0) updateProvider(providerId, patch);
+      const needPickActive = !!smart.activeModel && (!activeModel || !models.includes(activeModel));
+      if (needPickActive) {
+        setActiveProvider(providerId);
+        setActiveModel(smart.activeModel as string);
+      }
     } catch (err) {
       setFetchError((s) => ({ ...s, [providerId]: err instanceof Error ? err.message : String(err) }));
     } finally {
@@ -608,7 +574,7 @@ interface ProviderDetailProps {
     id: string; name: string; type: ProviderType; apiKey: string; baseUrl: string;
     models: string[]; visionModels: string[]; supportsImages: boolean; thinkingModels: string[];
     thinkingParam: "auto" | "send" | "omit"; toolsUnsupportedModels: string[];
-    contextWindow: number;
+    contextWindow: number; fastModel: string;
   }>) => void;
   removeProvider: (id: string) => void;
   toggleModel: (providerId: string, model: string) => void;
@@ -882,7 +848,7 @@ function ProviderDetail({
             }}
           />
           <div style={{ fontSize: 'var(--fs-10)', color: 'var(--seed-muted)', marginTop: 6 }}>
-            达到窗口 90% 时提示整理记忆；默认 128000。
+            达到窗口 85% 时提示整理成新卷（不拦截发送），95% 时本轮结束后自动整理；默认 128000。
           </div>
         </div>
 
