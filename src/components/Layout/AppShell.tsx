@@ -25,6 +25,8 @@ import { ConnectAI } from "@/components/Connect/ConnectAI";
 import { Bookshelf } from "@/components/Home/Bookshelf";
 import { QuickStart } from "@/components/Home/QuickStart";
 import { Library } from "@/components/Library/Library";
+import { SimpleSettings } from "@/components/Settings/SimpleSettings";
+import { ModeIntroSheet } from "@/components/Settings/ModeIntroSheet";
 import { useCreateStore } from "@/stores/createStore";
 
 export function AppShell() {
@@ -38,6 +40,7 @@ export function AppShell() {
     appPhase,
     setAppPhase,
     createMode,
+    showModeIntro,
   } = useUIStore();
   const uiToast = useUIStore((s) => s.toast);
   const loadFromDb = useSessionStore((s) => s.loadFromDb);
@@ -243,8 +246,12 @@ export function AppShell() {
         return true;
       }
       if (s.settingsOpen) {
-        s.setSettingsOpen(false);
-        if (s.uiMode === "simple" && s.simpleRoute === "settings") s.setSimpleRoute("home");
+        // 简洁设置：先退内部页（高级/指南/云同步），再关整个设置
+        if (s.uiMode === "simple" && s.settingsView !== "main") {
+          s.setSettingsView("main");
+          return true;
+        }
+        s.closeSettings();
         return true;
       }
       // 规范 UI3-1：简洁模式的路由返回（chat → home；quickstart/library → home；connect → 取消连接）
@@ -591,7 +598,8 @@ export function AppShell() {
           </div>
         )}
 
-        {settingsAnim.mounted && <ProviderConfigPanel phase={settingsAnim.phase} />}
+        {settingsAnim.mounted && <SimpleSettings phase={settingsAnim.phase} />}
+        {showModeIntro && !settingsOpen && <ModeIntroSheet />}
         {exitConfirmAnim.mounted && (
           <ConfirmDialog
             phase={exitConfirmAnim.phase}

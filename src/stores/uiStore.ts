@@ -23,6 +23,9 @@ export interface ConnectRequest {
 /** 简洁模式路由（规范 UI3-1）：与经典模式的 appPhase 互不影响，不持久化 */
 export type SimpleRoute = "connect" | "home" | "quickstart" | "chat" | "settings" | "library";
 
+/** 简洁设置内部页面（规范 UI5-1/5-4/5-5/5-6）：main=四组简洁设置 / advanced=高级设置 / help=使用指南 / sync=云同步向导 */
+export type SettingsView = "main" | "advanced" | "help" | "sync";
+
 /** 格式分析（章节/场景/对话推荐）执行模型设置：自动（用快速模型）/ 跟随当前模型 / 指定模型 / 关闭 */
 export interface FormatModelConfig {
   mode: "auto" | "follow" | "custom" | "off";
@@ -174,6 +177,15 @@ interface UIState {
   /** 素材库默认标签页（从“我的世界”卡片进入时是 world） */
   libraryTab: "character" | "world";
   setLibraryTab: (t: "character" | "world") => void;
+  /** ===== 第 5 批：简洁设置（规范 UI5-1/5-4/5-5/5-6） ===== */
+  /** 简洁设置内部页面 */
+  settingsView: SettingsView;
+  setSettingsView: (v: SettingsView) => void;
+  /** 打开设置前所在的页面（返回时回到这里） */
+  settingsReturn: SimpleRoute;
+  /** 从指定页面打开简洁设置（置于 settingsOpen 之前，保证返回页正确） */
+  openSettings: (from: SimpleRoute) => void;
+  closeSettings: () => void;
 }
 
 export const useUIStore = create<UIState>()(
@@ -328,6 +340,23 @@ export const useUIStore = create<UIState>()(
       setSimpleRoute: (r) => set({ simpleRoute: r }),
       libraryTab: "character",
       setLibraryTab: (t) => set({ libraryTab: t }),
+      // ===== 第 5 批：简洁设置（内部页面与返回页均不持久化） =====
+      settingsView: "main",
+      setSettingsView: (v) => set({ settingsView: v }),
+      settingsReturn: "home",
+      openSettings: (from) =>
+        set({
+          settingsReturn: from === "settings" ? "home" : from,
+          settingsView: "main",
+          settingsOpen: true,
+          simpleRoute: "settings",
+        }),
+      closeSettings: () =>
+        set((s) => ({
+          settingsOpen: false,
+          settingsView: "main",
+          simpleRoute: s.uiMode === "simple" ? (s.settingsReturn === "settings" ? "home" : s.settingsReturn) : s.simpleRoute,
+        })),
     }),
     {
       name: "airp-ui-v3",

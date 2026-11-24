@@ -50,7 +50,7 @@ export function Bookshelf() {
   const restoreGroup = useSessionStore((s) => s.restoreGroup);
   const setSimpleRoute = useUIStore((s) => s.setSimpleRoute);
   const setLibraryTab = useUIStore((s) => s.setLibraryTab);
-  const setSettingsOpen = useUIStore((s) => s.setSettingsOpen);
+  const openSettings = useUIStore((s) => s.openSettings);
   const connectSkipped = useUIStore((s) => s.connectSkipped);
   const openConnect = useUIStore((s) => s.openConnect);
   const providerCount = useProviderStore((s) => s.providers.length);
@@ -171,10 +171,7 @@ export function Bookshelf() {
         </button>
         <button
           className="nx-iconbtn"
-          onClick={() => {
-            setSimpleRoute("settings");
-            setSettingsOpen(true);
-          }}
+          onClick={() => openSettings("home")}
           aria-label="设置"
         >
           <Settings size={18} />
@@ -313,6 +310,7 @@ export function Bookshelf() {
                       {g.title}
                     </span>
                     <span className="nx-row-m">
+                      {g.kind === "story" && g.latest.genre ? `${g.latest.genre} · ` : ""}
                       {volumeLabel(g)} · {ago(g.updatedAt)}
                     </span>
                   </span>

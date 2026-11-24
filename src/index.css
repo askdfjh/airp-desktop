@@ -3575,3 +3575,126 @@ details > :not(summary) { margin-top: 6px; }
   box-shadow: 0 10px 30px rgba(0,0,0,0.28);
   pointer-events: none;
 }
+
+/* ===== 第 5 批：简洁设置 / 高级设置 / 云同步 / 使用指南（规范 UI5-1 ~ UI5-7） ===== */
+.nx-settings { position: fixed; top: 40px; left: 0; right: 0; bottom: 0; z-index: 220; display: flex; flex-direction: column; background: var(--seed-bg); color: var(--seed-fg); font-family: var(--font); }
+[data-platform="android"] .nx-settings { top: 0; }
+.nx-set-scroll { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; -webkit-overflow-scrolling: touch; }
+.nx-set-wrap { max-width: 700px; margin: 0 auto; padding: 4px 24px 36px; }
+.nx-set-group-h { margin: 20px 0 7px; font-size: 12px; letter-spacing: .08em; color: var(--seed-muted); }
+.nx-set-card { border: 1px solid var(--seed-border); border-radius: 16px; background: var(--seed-surface); overflow: hidden; }
+.nx-set-row { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 58px; padding: 13px 16px; border: 0; border-bottom: 1px solid var(--seed-border); background: transparent; color: inherit; font-family: inherit; text-align: left; }
+.nx-set-row:last-child { border-bottom: 0; }
+.nx-set-row--btn { cursor: pointer; }
+.nx-set-row--btn:hover, .nx-set-row[role="button"]:hover { background: var(--seed-hover-bg); }
+.nx-set-row--active { background: color-mix(in srgb, var(--seed-accent) 5%, transparent); box-shadow: inset 3px 0 0 var(--seed-accent); }
+.nx-set-row--static { cursor: default; }
+.nx-set-row--wrap { flex-wrap: wrap; }
+.nx-set-row-b { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.nx-set-t { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 14px; color: var(--seed-fg); line-height: 1.4; }
+.nx-set-sub { font-size: 11.5px; color: var(--seed-accent); font-weight: 500; }
+.nx-set-d { font-size: 12px; line-height: 1.55; color: var(--seed-muted); }
+.nx-set-label { flex: 1; min-width: 120px; font-size: 14px; color: var(--seed-fg); display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.nx-set-custom { padding: 1px 6px; border-radius: 6px; background: var(--seed-hover-bg); border: 1px solid var(--seed-border); color: var(--seed-muted); font-size: 10.5px; font-weight: 400; }
+.nx-set-seg { display: flex; flex-wrap: wrap; gap: 6px; flex: 0 0 auto; }
+.nx-set-seg button { height: 40px; min-width: 48px; padding: 0 13px; border-radius: 10px; border: 1px solid var(--seed-border); background: transparent; color: var(--seed-muted); font-size: 13px; font-family: inherit; cursor: pointer; transition: all .12s ease; }
+.nx-set-seg button.on { color: var(--seed-fg); border-color: var(--seed-accent-border); background: var(--seed-hover-bg); }
+.nx-set-seg button:hover { color: var(--seed-fg); }
+.nx-set-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--seed-border); flex: 0 0 auto; }
+.nx-set-dot.on { background: var(--seed-accent); box-shadow: 0 0 0 3px var(--seed-accent-bg); }
+.nx-set-plus { width: 30px; height: 30px; flex: 0 0 auto; display: flex; align-items: center; justify-content: center; border-radius: 9px; background: var(--seed-hover-bg); color: var(--seed-muted); }
+.nx-set-chev { color: var(--seed-muted); flex: 0 0 auto; }
+.nx-set-ope { flex: 0 0 auto; height: 34px; }
+.nx-set-btns { display: flex; flex-wrap: wrap; gap: 8px; flex: 0 0 auto; }
+.nx-set-btns .nx-btn { height: 38px; font-size: 12.5px; padding: 0 12px; }
+.nx-set-advcard { margin-top: 10px; border-style: dashed; }
+.nx-set-foot { display: flex; justify-content: center; padding: 22px 0 4px; }
+
+/* 弹层 */
+.nx-setmodal-mask { position: fixed; inset: 0; z-index: 3000; background: rgba(0,0,0,.45); backdrop-filter: blur(6px); display: flex; align-items: center; justify-content: center; padding: 20px; }
+.nx-setmodal { width: 440px; max-width: calc(100vw - 28px); max-height: 86vh; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding: 22px 22px 18px; border-radius: 18px; border: 1px solid var(--seed-border); background: var(--seed-surface); box-shadow: 0 18px 48px rgba(0,0,0,.35); animation: seed-fade-in-up .18s ease-out; }
+.nx-setmodal-h { font-size: 16px; font-weight: 650; color: var(--seed-fg); }
+.nx-setmodal-p { margin: 0; font-size: 13px; line-height: 1.7; color: var(--seed-muted); }
+.nx-setmodal-note { font-size: 12px; opacity: .85; }
+.nx-setmodal-ops { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.nx-setmodal-ops .nx-btn { height: 42px; min-width: 84px; }
+.nx-setmodal .nx-input { width: 100%; height: 44px; }
+
+/* 开关 */
+.nx-switch { width: 46px; height: 26px; flex: 0 0 auto; position: relative; border: none; border-radius: 13px; padding: 0; background: var(--seed-border); cursor: pointer; transition: background .2s ease; }
+.nx-switch.on { background: var(--seed-accent); }
+.nx-switch-dot { position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.25); transition: left .2s ease; }
+.nx-switch.on .nx-switch-dot { left: calc(100% - 23px); }
+
+/* 高级设置 */
+.nx-adv-head { flex: 0 0 auto; padding: 12px 24px 14px; border-bottom: 1px solid var(--seed-border); }
+.nx-setadv-note { max-width: 700px; margin: 0 auto 10px; font-size: 12px; line-height: 1.6; color: var(--seed-muted); }
+.nx-adv-search { max-width: 700px; margin: 0 auto; display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 12px; border: 1px solid var(--seed-border); border-radius: 12px; background: var(--seed-glass); }
+.nx-adv-search > svg { color: var(--seed-muted); flex: 0 0 auto; }
+.nx-adv-search input { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: transparent; color: var(--seed-fg); font-size: 13px; font-family: inherit; }
+.nx-adv-results { max-width: 700px; margin: 8px auto 0; border: 1px solid var(--seed-border); border-radius: 12px; overflow: hidden; }
+.nx-adv-result { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; min-height: 44px; padding: 8px 12px; border: 0; border-bottom: 1px solid var(--seed-border); background: transparent; color: var(--seed-fg); font-size: 13px; font-family: inherit; text-align: left; cursor: pointer; }
+.nx-adv-result:last-child { border-bottom: 0; }
+.nx-adv-result:hover { background: var(--seed-hover-bg); }
+.nx-adv-result--empty { color: var(--seed-muted); cursor: default; justify-content: flex-start; }
+.nx-adv-panel { flex: 1; min-height: 0; display: flex; }
+.nx-adv-inner { flex: 1; min-height: 0; }
+.nx-adv-foot { flex: 0 0 auto; display: flex; justify-content: center; padding: 8px 16px calc(10px + env(safe-area-inset-bottom)); border-top: 1px solid var(--seed-border); background: var(--seed-glass); }
+
+/* 使用指南 */
+.nx-help-list { margin-top: 6px; }
+.nx-help-item { display: flex; flex-direction: column; gap: 8px; width: 100%; padding: 14px 16px; border: 0; border-bottom: 1px solid var(--seed-border); background: transparent; color: inherit; font-family: inherit; text-align: left; cursor: pointer; }
+.nx-help-item:last-child { border-bottom: 0; }
+.nx-help-q { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--seed-fg); }
+.nx-help-q > svg { color: var(--seed-muted); flex: 0 0 auto; }
+.nx-help-a { padding-left: 23px; font-size: 13px; line-height: 1.8; color: var(--seed-muted); font-family: "Noto Serif SC","Source Han Serif SC","Songti SC",serif; }
+.nx-help-foot { margin-top: 16px; }
+
+/* 云同步 */
+.nx-sync-wrap { padding-top: 14px; }
+.nx-sync-steps { display: flex; gap: 14px; flex-wrap: wrap; margin: 0 0 14px; font-size: 12px; color: var(--seed-muted); }
+.nx-sync-steps span.on { color: var(--seed-accent); font-weight: 600; }
+.nx-sync-prov { display: flex; flex-direction: column; gap: 5px; width: 100%; padding: 16px; border: 0; border-bottom: 1px solid var(--seed-border); background: transparent; color: inherit; font-family: inherit; text-align: left; cursor: pointer; }
+.nx-sync-prov.on { background: var(--seed-accent-bg); }
+.nx-sync-prov-n { display: flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 600; color: var(--seed-fg); }
+.nx-sync-ops { padding: 14px 16px; margin-top: 0; border-top: 1px solid var(--seed-border); }
+.nx-sync-form { padding: 4px 16px 0; }
+.nx-sync-field { display: flex; flex-direction: column; gap: 6px; padding: 12px 0; font-size: 12.5px; color: var(--seed-muted); }
+.nx-sync-field .nx-input { height: 44px; }
+.nx-sync-hint { margin: 0; padding-bottom: 10px; }
+.nx-sync-hint .nx-btn { padding: 0; margin-left: 4px; }
+.nx-sync-error { margin: 0 0 6px; font-size: 12.5px; line-height: 1.6; color: #d05b5b; }
+.nx-sync-ok { display: flex; align-items: center; gap: 8px; padding: 16px; font-size: 13px; line-height: 1.6; color: var(--seed-fg); }
+.nx-sync-ok > svg { color: var(--seed-accent); flex: 0 0 auto; }
+.nx-sync-outcomes { padding: 0 16px 10px; display: flex; flex-direction: column; gap: 6px; }
+.nx-sync-outcome { display: flex; justify-content: space-between; gap: 10px; font-size: 12px; color: var(--seed-muted); }
+.nx-sync-outcome.err { color: #d05b5b; }
+
+/* 老用户首次提示 */
+.nx-modeintro-mask { z-index: 2600; }
+
+/* 连接页：手填模型名称（UR4） */
+.nx-manual { margin-top: 10px; padding: 12px; border: 1px dashed var(--seed-accent-border); border-radius: 12px; }
+.nx-manual p { margin: 0 0 8px; line-height: 1.65; }
+.nx-manual .nx-btn { flex: 0 0 auto; height: 40px; }
+
+@media (max-width: 560px) {
+  .nx-set-wrap { padding: 4px 14px 30px; }
+  .nx-set-row { flex-wrap: wrap; padding: 12px 14px; }
+  .nx-set-seg { width: 100%; }
+  .nx-set-seg button { flex: 1 1 auto; min-width: 0; height: 42px; }
+  .nx-set-btns { width: 100%; }
+  .nx-set-btns .nx-btn { flex: 1 1 46%; justify-content: center; }
+  .nx-adv-head { padding: 10px 14px 12px; }
+  .nx-adv-foot { padding-bottom: calc(10px + env(safe-area-inset-bottom)); }
+  .nx-setmodal { padding: 18px 16px 14px; }
+}
+.nx-adv-inner .seed-page-header { padding: 10px 4px 6px; text-align: left; }
+.nx-adv-inner .seed-page-title { font-size: 16px; font-weight: 600; }
+.nx-adv-inner .seed-page-subtitle { font-size: 12px; margin-top: 3px; }
+.nx-set-seg button { height: 44px; }
+.nx-set-ope { height: 44px; }
+.nx-set-btns .nx-btn { height: 44px; }
+.nx-switch::after { content: ""; position: absolute; left: 0; right: 0; top: 50%; height: 44px; transform: translateY(-50%); }
+.nx-adv-inner .seed-page-header { padding-left: 16px; padding-right: 16px; }
+@media (max-width: 560px) { .nx-set-seg button { height: 44px; } }

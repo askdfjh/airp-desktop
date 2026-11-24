@@ -47,7 +47,7 @@ export function SimpleChat() {
 
   const ui = useUIStore();
   const messageFontSize = useUIStore((s) => s.messageFontSize);
-  const setSettingsOpen = useUIStore((s) => s.setSettingsOpen);
+  const openSettings = useUIStore((s) => s.openSettings);
   const setSimpleRoute = useUIStore((s) => s.setSimpleRoute);
   const longStoryHint = useUIStore((s) => s.longStoryHint);
   const compressing = useUIStore((s) => s.compressing);
@@ -370,10 +370,7 @@ export function SimpleChat() {
         onOpenSetup={() => setStoryOpen(true)}
         onOpenModel={() => setModelOpen(true)}
         onExport={() => void handleExport()}
-        onSettings={() => {
-          setSimpleRoute("settings");
-          setSettingsOpen(true);
-        }}
+        onSettings={() => openSettings("chat")}
         onDelete={() => setDeleting(true)}
         onNewVolume={() => setConfirmNewVolume(true)}
       />
@@ -438,8 +435,7 @@ export function SimpleChat() {
                     <ErrorCard error={m.error} allowAutoRetry={!!m.errorAutoRetry} onAction={(action) => {
                       if (action === "retry") void regenerate(m.id);
                       else if (action === "reenterKey") {
-                        setSimpleRoute("settings");
-                        setSettingsOpen(true);
+                        openSettings("chat");
                       } else if (action === "switchModel" || action === "switchVisionModel") {
                         setModelOpen(true);
                       } else if (action === "topup") {
