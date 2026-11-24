@@ -22,7 +22,11 @@ import { WelcomeScreen } from "@/components/Layout/WelcomeScreen";
 import { WelcomeApiSetup } from "@/components/Layout/WelcomeApiSetup";
 import { CreateModeView } from "@/components/Create/CreateModeView";
 import { ConnectAI } from "@/components/Connect/ConnectAI";
+import { Bookshelf } from "@/components/Home/Bookshelf";
+import { QuickStart } from "@/components/Home/QuickStart";
+import { Library } from "@/components/Library/Library";
 import { useCreateStore } from "@/stores/createStore";
+import { ArrowLeft } from "lucide-react";
 
 export function AppShell() {
   const {
@@ -75,6 +79,7 @@ export function AppShell() {
   const connectSkipped = useUIStore((s) => s.connectSkipped);
   const connectRequest = useUIStore((s) => s.connectRequest);
   const needConnectOpen = useUIStore((s) => s.needConnectOpen);
+  const simpleRoute = useUIStore((s) => s.simpleRoute);
   const connectOpen = !!connectRequest;
   // 设置面板进出场动画：300ms 与 .anim-sheet-in/out 时长一致（全屏面板档）
   const settingsAnim = useAnimatedVisibility(settingsOpen, 300);
@@ -86,6 +91,8 @@ export function AppShell() {
   const exitConfirmRef = useRef(false);
   const [deleteTarget, setDeleteTarget] = useState<{ id: string; title: string } | null>(null);
   const [showRemoveAllConfirm, setShowRemoveAllConfirm] = useState(false);
+  // 简洁模式：对话层一旦进入就保持挂载（回书架时隐藏），避免再次进入时消息重新加载闪烁（规范 UI3-1）
+  const [chatMounted, setChatMounted] = useState(false);
   const phaseInitializedRef = useRef(false);
   const lastBackRef = useRef(0);
 
@@ -160,6 +167,22 @@ export function AppShell() {
           setAppPhase(finalActiveId ? "dialogue" : "onboarding");
         }
 
+        // 规范 UI3-1：简洁模式的启动路由（与 appPhase 互不影响）
+        {
+          const ui = useUIStore.getState();
+          if (ui.uiMode === "simple") {
+            const { sessions } = useSessionStore.getState();
+            const hasProvider = useProviderStore.getState().providers.length > 0;
+            const route =
+              !hasProvider && !ui.connectSkipped
+                ? "connect"
+                : sessions.length === 0
+                  ? "quickstart"
+                  : "home";
+            ui.setSimpleRoute(route);
+          }
+        }
+
         setDbReady(true);
       } catch (e) {
         console.error("[db] init failed:", e);
@@ -221,9 +244,30 @@ export function AppShell() {
       }
       if (s.settingsOpen) {
         s.setSettingsOpen(false);
+        if (s.uiMode === "simple" && s.simpleRoute === "settings") s.setSimpleRoute("home");
         return true;
       }
-      if (s.appPhase === "onboarding" && s.onboardingStep > 1) {
+      // 规范 UI3-1：简洁模式的路由返回（chat → home；quickstart/library → home；connect → 取消连接）
+      if (s.uiMode === "simple") {
+        if (s.simpleRoute === "chat") {
+          s.setSimpleRoute("home");
+          return true;
+        }
+        if (s.simpleRoute === "library") {
+          s.setSimpleRoute("home");
+          return true;
+        }
+        if (s.simpleRoute === "quickstart") {
+          s.setSimpleRoute("home");
+          return true;
+        }
+        if (s.simpleRoute === "connect") {
+          s.closeConnect();
+          s.setSimpleRoute(useSessionStore.getState().sessions.length > 0 ? "home" : "quickstart");
+          return true;
+        }
+      }
+      if (s.uiMode !== "simple" && s.appPhase === "onboarding" && s.onboardingStep > 1) {
         s.setOnboardingStep((s.onboardingStep - 1) as any);
         return true;
       }
@@ -353,6 +397,7 @@ export function AppShell() {
     const s = useUIStore.getState();
     if (s.uiMode !== "simple") return;
     if (providerCount === 0 && !s.connectSkipped && !connectOpen) {
+      s.setSimpleRoute("connect");
       s.openConnect({ from: "first" });
     }
   }, [dbReady, providerCount, uiMode, connectSkipped, connectOpen]);
@@ -366,6 +411,18 @@ export function AppShell() {
     }
   }, [uiMode]);
 
+  // 规范 UI3-1：简洁模式的对话层保持挂载；设置面板关闭后回到书架
+  useEffect(() => {
+    if (uiMode === "simple" && simpleRoute === "chat") setChatMounted(true);
+  }, [uiMode, simpleRoute]);
+
+  useEffect(() => {
+    if (uiMode !== "simple") return;
+    if (simpleRoute === "settings" && !settingsOpen) {
+      useUIStore.getState().setSimpleRoute("home");
+    }
+  }, [uiMode, simpleRoute, settingsOpen]);
+
   // 连接成功（规范 UI2-3）：关闭连接页并回到入口位置；
   // “开始故事”被引导进来的自动续开局由 useChat 监听 connectSucceededAt 完成（规范 UI2-4）
   const handleConnectFinished = () => {
@@ -373,6 +430,15 @@ export function AppShell() {
     const from = ui.connectRequest?.from;
     ui.closeConnect();
     ui.setConnectPendingStart(false);
+    if (ui.uiMode === "simple") {
+      // 规范 UI3-1：连上之后的落点由路由决定（有故事回书架，没有去快速开始）
+      if (from === "first") {
+        ui.setSimpleRoute(useSessionStore.getState().sessions.length > 0 ? "home" : "quickstart");
+      } else if (ui.simpleRoute === "connect") {
+        ui.setSimpleRoute(useSessionStore.getState().sessions.length > 0 ? "home" : "quickstart");
+      }
+      return;
+    }
     if (from === "first") {
       setAppPhase(useSessionStore.getState().activeId ? "dialogue" : "onboarding");
     }
@@ -383,7 +449,13 @@ export function AppShell() {
   const handleConnectCancel = () => {
     const ui = useUIStore.getState();
     ui.closeConnect();
-    if (ui.uiMode === "simple" && !useSessionStore.getState().activeId && ui.appPhase !== "onboarding") {
+    if (ui.uiMode === "simple") {
+      if (!useSessionStore.getState().activeId) {
+        ui.setSimpleRoute(useSessionStore.getState().sessions.length > 0 ? "home" : "quickstart");
+      }
+      return;
+    }
+    if (!useSessionStore.getState().activeId && ui.appPhase !== "onboarding") {
       setAppPhase("onboarding");
     }
   };
@@ -393,7 +465,9 @@ export function AppShell() {
     const ui = useUIStore.getState();
     ui.setNeedConnectOpen(false);
     const hasActive = !!useSessionStore.getState().activeId;
-    ui.openConnect({ from: hasActive ? "chat" : "later" });
+    // 快速开始页还没建会话：完成后回到快速开始（from=later），页面会留在原位
+    const route = ui.uiMode === "simple" ? ui.simpleRoute : null;
+    ui.openConnect({ from: route === "quickstart" ? "later" : hasActive ? "chat" : "later" });
   };
 
   const handleDeleteConfirm = () => {
@@ -481,6 +555,56 @@ export function AppShell() {
           <span style={{ fontSize: 13, color: "var(--seed-muted, #6b6880)", letterSpacing: "0.05em" }}>正在加载...</span>
         </div>
         <style>{`@keyframes spin { to { transform: rotate(360deg); } }`}</style>
+      </div>
+    );
+  }
+
+  // 简洁模式（规范 UI3-1）：书架 / 快速开始 / 对话 / 素材库，由 simpleRoute 决定当前页面；
+  // 经典模式以下的所有分支保持不变
+  if (uiMode === "simple") {
+    return (
+      <div data-platform={isAndroid ? "android" : "desktop"} className={`theme-${eff}`} style={{ height: "100vh", width: "100vw", position: "relative", overflow: "hidden", background: "var(--seed-bg)" }}>
+        <TitleBar />
+        {renderConnectLayers("none")}
+
+        {chatMounted && (
+          <div
+            className="nx-chatroute"
+            style={{ display: simpleRoute === "chat" ? "block" : "none", height: "100%", position: "relative" }}
+          >
+            <DialogueNovel />
+            {/* 第 4 批会换成对话页正式顶栏的“← 书架”；此处先提供最小返回入口，保证桌面端能回书架 */}
+            <button
+              className="nx-chatback"
+              onClick={() => useUIStore.getState().setSimpleRoute("home")}
+              aria-label="返回书架"
+            >
+              <ArrowLeft size={16} /> 书架
+            </button>
+          </div>
+        )}
+
+        {simpleRoute !== "chat" && (
+          <>
+            {(simpleRoute === "home" || simpleRoute === "connect" || simpleRoute === "settings") && <Bookshelf />}
+            {simpleRoute === "quickstart" && <QuickStart />}
+            {simpleRoute === "library" && <Library />}
+          </>
+        )}
+
+        {settingsAnim.mounted && <ProviderConfigPanel phase={settingsAnim.phase} />}
+        {exitConfirmAnim.mounted && (
+          <ConfirmDialog
+            phase={exitConfirmAnim.phase}
+            title="退出应用"
+            message="确定要退出吗？"
+            confirmLabel="退出"
+            cancelLabel="取消"
+            onConfirm={handleExitConfirm}
+            onCancel={handleExitCancel}
+          />
+        )}
+        {createAnim.mounted && <CreateModeView phase={createAnim.phase} />}
       </div>
     );
   }

@@ -20,6 +20,9 @@ export interface ConnectRequest {
   rekey?: boolean;
 }
 
+/** 简洁模式路由（规范 UI3-1）：与经典模式的 appPhase 互不影响，不持久化 */
+export type SimpleRoute = "connect" | "home" | "quickstart" | "chat" | "settings" | "library";
+
 /** 格式分析（章节/场景/对话推荐）执行模型设置：自动（用快速模型）/ 跟随当前模型 / 指定模型 / 关闭 */
 export interface FormatModelConfig {
   mode: "auto" | "follow" | "custom" | "off";
@@ -164,6 +167,13 @@ interface UIState {
   /** 连接成功时间戳：useChat 监听它重试被拦下的开局消息（不持久化） */
   connectSucceededAt: number;
   markConnectSucceeded: () => void;
+  /** ===== 第 3 批：简洁模式路由（规范 UI3-1，不持久化） ===== */
+  /** 当前页面：connect/home/quickstart/chat/settings/library */
+  simpleRoute: SimpleRoute;
+  setSimpleRoute: (r: SimpleRoute) => void;
+  /** 素材库默认标签页（从“我的世界”卡片进入时是 world） */
+  libraryTab: "character" | "world";
+  setLibraryTab: (t: "character" | "world") => void;
 }
 
 export const useUIStore = create<UIState>()(
@@ -313,6 +323,11 @@ export const useUIStore = create<UIState>()(
       setConnectPendingStart: (v) => set({ connectPendingStart: v }),
       connectSucceededAt: 0,
       markConnectSucceeded: () => set({ connectSucceededAt: Date.now() }),
+      // ===== 第 3 批：简洁模式路由（不持久化；启动时由 AppShell 判定） =====
+      simpleRoute: "home",
+      setSimpleRoute: (r) => set({ simpleRoute: r }),
+      libraryTab: "character",
+      setLibraryTab: (t) => set({ libraryTab: t }),
     }),
     {
       name: "airp-ui-v3",
