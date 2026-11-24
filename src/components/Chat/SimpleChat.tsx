@@ -60,7 +60,7 @@ export function SimpleChat() {
   const activeProviderId = useProviderStore((s) => s.activeProviderId);
   const activeModel = useProviderStore((s) => s.activeModel);
 
-  const { messages, streaming, busy, loadingMessages, deleteMessage, regenerate, editMessage, editAndSend, sendMessage, stopStreaming } = useChat();
+  const { messages, streaming, busy, loadingMessages, getDeletePairIds, commitDeleteMessages, regenerate, editMessage, editAndSend, sendMessage, stopStreaming } = useChat();
 
   const [input, setInput] = useState("");
   const [attachments, setAttachments] = useState<Attachment[]>([]);
@@ -75,13 +75,29 @@ export function SimpleChat() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editValue, setEditValue] = useState("");
   const [hiddenIds, setHiddenIds] = useState<string[]>([]);
-  const [undo, setUndo] = useState<{ id: string; title: string } | null>(null);
+  const [undo, setUndo] = useState<{ ids: string[]; title: string } | null>(null);
   const [thinkingOpen, setThinkingOpen] = useState<string[]>([]);
   const [thinkingSeconds, setThinkingSeconds] = useState<Record<string, number>>({});
   const thinkStartRef = useRef<Record<string, number>>({});
-  const undoRef = useRef<{ id: string; timer: number } | null>(null);
+  const undoRef = useRef<{ ids: string[]; timer: number } | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const longPressRef = useRef<{ timer: number; id: string } | null>(null);
+
+  // 规范 UR2：5 秒撤销期内离开（切会话/回书架/关窗口）时，把待删除项立刻写进数据库
+  useEffect(() => {
+    const flushPendingDelete = () => {
+      const pending = undoRef.current;
+      if (!pending) return;
+      window.clearTimeout(pending.timer);
+      undoRef.current = null;
+      void commitDeleteMessages(pending.ids);
+    };
+    window.addEventListener("beforeunload", flushPendingDelete);
+    return () => {
+      window.removeEventListener("beforeunload", flushPendingDelete);
+      flushPendingDelete();
+    };
+  }, [commitDeleteMessages, activeSession?.id]);
 
   const isBlank = (activeSession?.kind ?? "adventure") === "blank";
   const hasFormat = !isBlank;
@@ -230,26 +246,30 @@ export function SimpleChat() {
   };
 
   const handleDeleteMessage = (id: string) => {
+    // 上一次的待删除项先立即提交（批量删除时不丢）
     if (undoRef.current) {
       window.clearTimeout(undoRef.current.timer);
-      void deleteMessage(undoRef.current.id);
-    }
-    setHiddenIds((h) => [...h, id]);
-    setUndo({ id, title: "这条消息" });
-    const timer = window.setTimeout(() => {
-      void deleteMessage(id);
-      setUndo(null);
+      void commitDeleteMessages(undoRef.current.ids);
       undoRef.current = null;
+    }
+    // 规范 UR2：删除按成对规则一起隐藏（删 AI 回复时连同前一条用户消息），撤销一起恢复
+    const ids = getDeletePairIds(id);
+    setHiddenIds((h) => Array.from(new Set([...h, ...ids])));
+    setUndo({ ids, title: "这条消息" });
+    const timer = window.setTimeout(() => {
+      undoRef.current = null;
+      setUndo(null);
+      void commitDeleteMessages(ids);
     }, 5000);
-    undoRef.current = { id, timer };
+    undoRef.current = { ids, timer };
   };
 
   const handleUndoDelete = () => {
     if (!undoRef.current) return;
-    const id = undoRef.current.id;
+    const ids = undoRef.current.ids;
     window.clearTimeout(undoRef.current.timer);
     undoRef.current = null;
-    setHiddenIds((h) => h.filter((x) => x !== id));
+    setHiddenIds((h) => h.filter((x) => !ids.includes(x)));
     setUndo(null);
   };
 

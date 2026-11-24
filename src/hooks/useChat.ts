@@ -1173,32 +1173,33 @@ export function useChat() {
     setToolRunning(false);
   }, []);
 
-  const deleteMessage = useCallback(async (id: string) => {
+  /** 删除一条消息时，按现有成对规则要一起删的 id（含自己） */
+  const getDeletePairIds = useCallback((id: string): string[] => {
     const prev = messagesRef.current;
     const msg = prev.find((m) => m.id === id);
-    if (!msg) return;
-
-    let newList = prev.filter((m) => m.id !== id);
-
-    if (msg.role === "assistant") {
-      const idx = prev.findIndex((m) => m.id === id);
-      if (idx > 0 && prev[idx - 1].role === "user") {
-        const prevUser = prev[idx - 1];
-        newList = newList.filter((m) => m.id !== prevUser.id);
-        bg(deleteMessageDb(prevUser.id), "useChat:deletePrevUser");
-      }
-    } else if (msg.role === "user") {
-      const idx = prev.findIndex((m) => m.id === id);
-      if (idx < prev.length - 1 && prev[idx + 1].role === "assistant") {
-        const nextAssistant = prev[idx + 1];
-        newList = newList.filter((m) => m.id !== nextAssistant.id);
-        bg(deleteMessageDb(nextAssistant.id), "useChat:deleteNextAssistant");
-      }
+    if (!msg) return [id];
+    const ids = [id];
+    const idx = prev.findIndex((m) => m.id === id);
+    if (msg.role === "assistant" && idx > 0 && prev[idx - 1].role === "user") {
+      ids.push(prev[idx - 1].id);
+    } else if (msg.role === "user" && idx < prev.length - 1 && prev[idx + 1].role === "assistant") {
+      ids.push(prev[idx + 1].id);
     }
-    bg(deleteMessageDb(id), "useChat:deleteMessage");
-    setMessages(newList);
-    messagesRef.current = newList;
+    return ids;
   }, []);
+
+  /** 立即提交一批删除（不依赖 messagesRef 里的会话，切换会话后也能删干净） */
+  const commitDeleteMessages = useCallback(async (ids: string[]) => {
+    const uniq = Array.from(new Set(ids.filter(Boolean)));
+    await Promise.all(uniq.map((x) => deleteMessageDb(x).catch((e) => logError("useChat:commitDelete", String(e)))));
+    const next = messagesRef.current.filter((m) => !uniq.includes(m.id));
+    setMessages(next);
+    messagesRef.current = next;
+  }, []);
+
+  const deleteMessage = useCallback(async (id: string) => {
+    await commitDeleteMessages(getDeletePairIds(id));
+  }, [commitDeleteMessages, getDeletePairIds]);
 
   const editMessage = useCallback(async (id: string, content: string) => {
     setMessages((prev) => {
@@ -1337,6 +1338,8 @@ export function useChat() {
     stopStreaming,
     clearMessages,
     deleteMessage,
+    getDeletePairIds,
+    commitDeleteMessages,
     editMessage,
     regenerate,
     editAndSend,
