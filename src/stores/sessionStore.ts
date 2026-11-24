@@ -273,17 +273,30 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       // 规范 UR1：修复历史脏数据——同一本书里出现重复卷号（分支曾复制原卷 chainId）
       const fixes = findDuplicateVolumeFixes(sessions);
       if (fixes.length > 0) {
-        const byId = new Map(fixes.map((f) => [f.id, f]));
+        const chainBySession = new Map<string, string>();
+        const titleBySession = new Map<string, string>();
         for (const f of fixes) {
-          updateSession(f.id, { chainId: f.chainId, title: f.title }).catch((e) =>
+          for (const id of f.ids) chainBySession.set(id, f.chainId);
+          titleBySession.set(f.id, f.title);
+        }
+        for (const [id, chainId] of chainBySession) {
+          const title = titleBySession.get(id);
+          updateSession(id, title ? { chainId, title } : { chainId }).catch((e) =>
             console.error("[db] repair branch chain failed:", e),
           );
         }
+        const movedCount = chainBySession.size;
         for (let i = 0; i < sessions.length; i += 1) {
-          const f = byId.get(sessions[i].id);
-          if (f) sessions[i] = { ...sessions[i], chainId: f.chainId, title: f.title };
+          const chainId = chainBySession.get(sessions[i].id);
+          if (chainId) {
+            sessions[i] = {
+              ...sessions[i],
+              chainId,
+              title: titleBySession.get(sessions[i].id) ?? sessions[i].title,
+            };
+          }
         }
-        console.warn(`[db] repaired ${fixes.length} branch session(s) merged into the original book`);
+        console.warn(`[db] repaired ${movedCount} branch session(s) merged into the original book`);
       }
       // 会话列表被整体替换（含导入备份后重新水合）：旧的大字段加载缓存全部失效，
       // 否则 ensureSessionHydrated 会误以为已加载，导致 archive/摘要/临时条目为空

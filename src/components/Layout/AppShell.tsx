@@ -6,6 +6,7 @@ import { useMcpStore } from "@/stores/mcpStore";
 import { useWorldStore } from "@/stores/worldStore";
 import { useProviderStore } from "@/stores/providerStore";
 import { initDb } from "@/lib/db";
+import { migrateStyleScopeOnce } from "@/lib/styleScopeMigration";
 import { bg } from "@/lib/bg";
 import { logError, flushLogsAsync } from "@/lib/appLog";
 import { DialogueNovel } from "@/components/Chat/DialogueNovel";
@@ -164,6 +165,13 @@ export function AppShell() {
             logError(`[startup] ${tasks[i][0]} 加载失败`, r.reason instanceof Error ? r.reason.message : String(r.reason), r.reason);
           }
         });
+
+        // V2：升级后一次性把 0.3.0 的玩家视角故事固定住，再恢复全局文风
+        try {
+          await migrateStyleScopeOnce();
+        } catch (e) {
+          console.error("[startup] style scope migration failed:", e);
+        }
 
         // Initialize tools enabled flag from DB
         try {

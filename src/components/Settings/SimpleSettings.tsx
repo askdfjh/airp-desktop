@@ -18,7 +18,7 @@ import { runSync } from "@/lib/webdavClient";
 import { applyProviderSmartDefaults } from "@/lib/smartDefaults";
 import {
   STYLE_OPTIONS, FONT_OPTIONS, REPLY_OPTIONS, STORY_ASSIST_HINT,
-  styleStateOf, fontStateOf, fontSizeOf, storyAssistStateOf, customizedStyleIds,
+  styleStateOf, fontStateOf, fontSizeOf, storyAssistStateOf, creativityCustomized,
 } from "@/lib/simpleSettingsMap";
 import { loadAskBackupPassword, saveAskBackupPassword } from "@/lib/simpleBackupPref";
 import { exportDiagnosticFile } from "@/lib/diagnosticExport";
@@ -63,6 +63,8 @@ export function SimpleSettings({ phase = "in" }: Props) {
   const setMessageFontSize = useUIStore((s) => s.setMessageFontSize);
   const replyLength = useUIStore((s) => s.replyLength);
   const setReplyLength = useUIStore((s) => s.setReplyLength);
+  const creativity = useUIStore((s) => s.creativity);
+  const setCreativity = useUIStore((s) => s.setCreativity);
   const storyAssistOn = useUIStore((s) => s.storyAssistOn);
   const narrativeGuardOn = useUIStore((s) => s.narrativeGuardOn);
   const progressionGuardOn = useUIStore((s) => s.progressionGuardOn);
@@ -77,8 +79,6 @@ export function SimpleSettings({ phase = "in" }: Props) {
   const setActiveModel = useProviderStore((s) => s.setActiveModel);
 
   const presets = useGenerationStore((s) => s.presets);
-  const activePresetId = useGenerationStore((s) => s.activePresetId);
-  const setActivePreset = useGenerationStore((s) => s.setActivePreset);
   const upsertPreset = useGenerationStore((s) => s.upsertPreset);
 
   const isAndroid = typeof navigator !== "undefined" && /Android/i.test(navigator.userAgent);
@@ -87,8 +87,8 @@ export function SimpleSettings({ phase = "in" }: Props) {
     getVersion().then(setAppVersion).catch(() => setAppVersion(""));
   }, []);
 
-  const styleState = styleStateOf(activePresetId, presets, BUILTIN_PRESETS);
-  const styleCustomized = customizedStyleIds(presets, BUILTIN_PRESETS).length > 0;
+  const styleState = styleStateOf(creativity, presets, BUILTIN_PRESETS);
+  const styleCustomized = creativityCustomized(creativity, presets, BUILTIN_PRESETS);
   const fontState = fontStateOf(messageFontSize);
   const assistState = storyAssistStateOf({ storyAssistOn, narrativeGuardOn, progressionGuardOn, hiddenProgressOn });
 
@@ -96,16 +96,17 @@ export function SimpleSettings({ phase = "in" }: Props) {
   const [styleConfirm, setStyleConfirm] = useState<null | "stable" | "balanced" | "creative">(null);
 
   const applyStyle = (id: "stable" | "balanced" | "creative") => {
-    // 选任一档 = 用内置初始参数覆盖这三档（清掉高级设置里改过的"自定义"）
-    for (const opt of STYLE_OPTIONS) {
-      const builtin = BUILTIN_PRESETS.find((p) => p.id === opt.id);
-      if (builtin) upsertPreset({ ...builtin });
+    // 只把这一档被改过的温度 / Top P 恢复为初始值；文风、视角和其他参数都不动
+    const builtin = BUILTIN_PRESETS.find((p) => p.id === id);
+    const current = presets.find((p) => p.id === id);
+    if (builtin && current && (current.temperature !== builtin.temperature || current.topP !== builtin.topP)) {
+      upsertPreset({ ...current, temperature: builtin.temperature, topP: builtin.topP });
     }
-    setActivePreset(id);
+    setCreativity(id);
   };
 
   const pickStyle = (id: "stable" | "balanced" | "creative") => {
-    if (styleState === "custom" || styleCustomized) {
+    if (styleCustomized) {
       setStyleConfirm(id);
       return;
     }
@@ -559,7 +560,7 @@ export function SimpleSettings({ phase = "in" }: Props) {
       {styleConfirm && modalLayer(
         <>
           <div className="nx-setmodal-h">换成「{STYLE_OPTIONS.find((o) => o.id === styleConfirm)?.label}」？</div>
-          <p className="nx-setmodal-p">这会替换你在高级设置里调整过的输出参数，确定吗？</p>
+          <p className="nx-setmodal-p">这会恢复这一档的温度与 Top P 初始值，并应用到你之后写的所有故事。确定吗？</p>
           <div className="nx-setmodal-ops">
             <button className="nx-btn nx-btn--ghost" onClick={() => setStyleConfirm(null)}>取消</button>
             <button

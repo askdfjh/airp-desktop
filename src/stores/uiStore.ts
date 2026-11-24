@@ -35,6 +35,8 @@ export interface FormatModelConfig {
 
 /** 回复长度（简洁设置）：短 / 适中 / 长 */
 export type ReplyLength = "short" | "medium" | "long";
+/** 创作风格（简洁设置）：只控制放开程度，不绑定视角/文风 */
+export type Creativity = "stable" | "balanced" | "creative";
 /** 长故事整理策略（简洁设置）：自动整理 / 每次询问 / 关闭 */
 export type AutoCompressMode = "auto" | "ask" | "off";
 
@@ -68,6 +70,9 @@ interface UIState {
   // 简洁参数底座（第 1 批只做数据与生效逻辑，界面在第 5 批）
   replyLength: ReplyLength;
   setReplyLength: (v: ReplyLength) => void;
+  /** 创作风格：只覆盖温度与 Top P，不改变故事绑定的文风视角（默认平衡） */
+  creativity: Creativity;
+  setCreativity: (v: Creativity) => void;
   /** 剧情助手：一次控制 叙事防护 / 剧情推进 / 角色后台进展 三个开关（新装默认开） */
   storyAssistOn: boolean;
   setStoryAssistOn: (v: boolean) => void;
@@ -218,6 +223,8 @@ export const useUIStore = create<UIState>()(
       setRandomWorldEventOn: (v) => set({ randomWorldEventOn: v }),
       replyLength: "medium",
       setReplyLength: (v) => set({ replyLength: v }),
+      creativity: "balanced",
+      setCreativity: (v) => set({ creativity: v }),
       storyAssistOn: true,
       setStoryAssistOn: (v) =>
         set({
@@ -386,6 +393,7 @@ export const useUIStore = create<UIState>()(
         hiddenProgressOn: s.hiddenProgressOn,
         randomWorldEventOn: s.randomWorldEventOn,
         replyLength: s.replyLength,
+        creativity: s.creativity,
         storyAssistOn: s.storyAssistOn,
         autoCompress: s.autoCompress,
         // 第 2 批（规范 UI2-1）：界面模式与连接引导字段

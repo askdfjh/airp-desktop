@@ -8,7 +8,7 @@ import type { MessageFontSize, ReplyLength } from "@/stores/uiStore";
  */
 
 export type StyleChoice = "stable" | "balanced" | "creative";
-/** 创作风格的三档；custom = 当前预设不在三档内，或三档预设的参数被高级设置改过 */
+/** 创作风格的三档；custom = 当前这一档预设的温度或 Top P 被高级设置改过 */
 export type StyleState = StyleChoice | "custom";
 
 export const STYLE_OPTIONS: Array<{ id: StyleChoice; label: string; hint: string }> = [
@@ -17,50 +17,36 @@ export const STYLE_OPTIONS: Array<{ id: StyleChoice; label: string; hint: string
   { id: "creative", label: "天马行空", hint: "更多转折与脑洞" },
 ];
 
-/** 参与"是否被改过"比较的参数（名称/描述不算，它们不影响输出） */
-const PARAM_KEYS = [
-  "temperature",
-  "topP",
-  "topK",
-  "minP",
-  "presencePenalty",
-  "frequencyPenalty",
-  "maxTokens",
-  "outputStyle",
-] as const;
+/** 创作风格只覆盖这两个参数，其余仍来自故事绑定的文风预设（V2） */
+export const CREATIVITY_PARAMS: Record<StyleChoice, { temperature: number; topP: number }> = {
+  stable: { temperature: 0.6, topP: 0.9 },
+  balanced: { temperature: 0.9, topP: 0.95 },
+  creative: { temperature: 1.0, topP: 0.98 },
+};
 
-export function presetSignature(p: GenerationPreset): string {
-  return JSON.stringify(PARAM_KEYS.map((k) => p[k] ?? null));
-}
-
-/** 三个内置预设里是否有任意一个被高级设置改过（UI5-2「已自定义」判定） */
-export function customizedStyleIds(
+/** 当前这一档预设的“放开程度”是否被高级设置改过（只看温度与 Top P） */
+export function creativityCustomized(
+  choice: StyleChoice,
   presets: GenerationPreset[],
   builtins: GenerationPreset[],
-): StyleChoice[] {
-  const out: StyleChoice[] = [];
-  for (const opt of STYLE_OPTIONS) {
-    const cur = presets.find((p) => p.id === opt.id);
-    const base = builtins.find((p) => p.id === opt.id);
-    if (!cur || !base) continue;
-    if (presetSignature(cur) !== presetSignature(base)) out.push(opt.id);
-  }
-  return out;
+): boolean {
+  const cur = presets.find((p) => p.id === choice);
+  const base = builtins.find((p) => p.id === choice);
+  if (!cur || !base) return false;
+  return cur.temperature !== base.temperature || cur.topP !== base.topP;
 }
 
 /**
  * 当前创作风格状态：
- * - 当前预设是 stable/balanced/creative 且参数未被改过 → 对应档位
- * - 其余（当前预设是 roleplay 等，或三档中有参数被改过）→ custom
+ * - 当前这一档的温度/Top P 未被改过 → 对应档位
+ * - 被高级设置改过 → custom（与视角、其他预设无关）
  */
 export function styleStateOf(
-  activePresetId: string,
+  choice: StyleChoice,
   presets: GenerationPreset[],
   builtins: GenerationPreset[],
 ): StyleState {
-  if (customizedStyleIds(presets, builtins).length > 0) return "custom";
-  const opt = STYLE_OPTIONS.find((o) => o.id === activePresetId);
-  return opt ? opt.id : "custom";
+  return creativityCustomized(choice, presets, builtins) ? "custom" : choice;
 }
 
 /** 字号三档（xs/xl 视为自定义） */
@@ -92,6 +78,41 @@ export const REPLY_OPTIONS: Array<{ id: ReplyLength; label: string; hint: string
 export function maxTokensOfReplyLength(len: ReplyLength): number | undefined {
   if (len === "short") return 1024;
   return undefined;
+}
+
+/** 实际发给服务端的采样参数：经典界面沿用预设，简洁界面用创作风格覆盖温度/Top P */
+export interface GenerationParamsInput {
+  uiMode: "simple" | "classic";
+  creativity: StyleChoice;
+  replyLength: ReplyLength;
+  preset: GenerationPreset | undefined;
+  isBlank: boolean;
+}
+
+export function generationParamsOf(input: GenerationParamsInput): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  const p = input.preset;
+  if (input.isBlank || !p) return out;
+
+  let temperature = p.temperature;
+  let topP = p.topP;
+  if (input.uiMode === "simple") {
+    const creativity = CREATIVITY_PARAMS[input.creativity] ?? CREATIVITY_PARAMS.balanced;
+    temperature = creativity.temperature;
+    topP = creativity.topP;
+  }
+  out.temperature = temperature;
+  if (topP > 0) out.top_p = topP;
+  if (p.topK > 0) out.top_k = p.topK;
+  if (p.minP > 0) out.min_p = p.minP;
+  if (p.presencePenalty !== 0) out.presence_penalty = p.presencePenalty;
+  if (p.frequencyPenalty !== 0) out.frequency_penalty = p.frequencyPenalty;
+  if (p.maxTokens > 0) out.max_tokens = p.maxTokens;
+  else if (input.uiMode === "simple") {
+    const maxTokens = maxTokensOfReplyLength(input.replyLength);
+    if (maxTokens !== undefined) out.max_tokens = maxTokens;
+  }
+  return out;
 }
 
 /** 剧情助手显示状态：开 / 关 / 部分开启（高级设置里单独关掉其中任意一个） */

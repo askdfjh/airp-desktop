@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  styleStateOf, customizedStyleIds, fontStateOf, fontSizeOf,
-  maxTokensOfReplyLength, storyAssistStateOf,
+  styleStateOf, creativityCustomized, fontStateOf, fontSizeOf,
+  CREATIVITY_PARAMS, generationParamsOf, maxTokensOfReplyLength, storyAssistStateOf,
 } from "../src/lib/simpleSettingsMap.ts";
 
 function preset(id, over = {}) {
@@ -25,20 +25,57 @@ function preset(id, over = {}) {
 
 const BUILTINS = [preset("stable"), preset("balanced"), preset("creative")];
 
-test("三档预设未改动时，按 activePresetId 显示对应档位", () => {
+test("创作风格只看当前档：平衡未改就显示平衡，不受其他档影响", () => {
   assert.equal(styleStateOf("balanced", BUILTINS, BUILTINS), "balanced");
   assert.equal(styleStateOf("stable", BUILTINS, BUILTINS), "stable");
+  const stableChanged = [{ ...BUILTINS[0], temperature: 0.2 }, BUILTINS[1], BUILTINS[2]];
+  assert.equal(styleStateOf("balanced", stableChanged, BUILTINS), "balanced");
+  assert.equal(creativityCustomized("balanced", stableChanged, BUILTINS), false);
 });
 
-test("当前是其他预设（如沉浸扮演）显示自定义", () => {
-  assert.equal(styleStateOf("roleplay", BUILTINS, BUILTINS), "custom");
-});
-
-test("高级设置改过任一内置参数后显示自定义，改回后恢复", () => {
-  const changed = [{ ...BUILTINS[0], temperature: 0.2 }, BUILTINS[1], BUILTINS[2]];
-  assert.deepEqual(customizedStyleIds(changed, BUILTINS), ["stable"]);
+test("当前档的温度或 Top P 被改过才显示自定义，改回后恢复", () => {
+  const changed = [BUILTINS[0], { ...BUILTINS[1], temperature: 0.2 }, BUILTINS[2]];
+  assert.equal(creativityCustomized("balanced", changed, BUILTINS), true);
   assert.equal(styleStateOf("balanced", changed, BUILTINS), "custom");
   assert.equal(styleStateOf("balanced", BUILTINS, BUILTINS), "balanced");
+});
+
+test("创作风格参数：稳定/平衡/天马行空只覆盖温度与 Top P", () => {
+  assert.deepEqual(CREATIVITY_PARAMS.stable, { temperature: 0.6, topP: 0.9 });
+  assert.deepEqual(CREATIVITY_PARAMS.balanced, { temperature: 0.9, topP: 0.95 });
+  assert.deepEqual(CREATIVITY_PARAMS.creative, { temperature: 1.0, topP: 0.98 });
+});
+
+test("发送参数：简洁界面用创作风格覆盖温度/TopP，但保留故事文风的其余参数", () => {
+  const storyPreset = preset("player-control", {
+    temperature: 0.77,
+    topP: 0.88,
+    topK: 40,
+    presencePenalty: 0.1,
+  });
+  const params = generationParamsOf({
+    uiMode: "simple",
+    creativity: "creative",
+    replyLength: "medium",
+    preset: storyPreset,
+    isBlank: false,
+  });
+  assert.equal(params.temperature, 1.0, "创作风格覆盖温度");
+  assert.equal(params.top_p, 0.98, "创作风格覆盖 Top P");
+  assert.equal(params.top_k, 40, "文风预设的其他参数保留");
+  assert.equal(params.presence_penalty, 0.1);
+  assert.equal(params.max_tokens, undefined, "适中不限 token");
+});
+
+test("发送参数：只有短文设 1024 上限；经典界面不追加回复长度上限", () => {
+  const p = preset("balanced");
+  const short = generationParamsOf({ uiMode: "simple", creativity: "balanced", replyLength: "short", preset: p, isBlank: false });
+  assert.equal(short.max_tokens, 1024);
+  const long = generationParamsOf({ uiMode: "simple", creativity: "balanced", replyLength: "long", preset: p, isBlank: false });
+  assert.equal(long.max_tokens, undefined);
+  const classic = generationParamsOf({ uiMode: "classic", creativity: "balanced", replyLength: "short", preset: p, isBlank: false });
+  assert.equal(classic.max_tokens, undefined);
+  assert.equal(classic.temperature, p.temperature, "经典界面沿用预设温度");
 });
 
 test("字号：小/中/大映射到 sm/md/lg，xs/xl 显示自定义", () => {

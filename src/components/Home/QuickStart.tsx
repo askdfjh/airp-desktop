@@ -147,7 +147,6 @@ export function QuickStart() {
         await startAdventure({ worldId: "random", playerName: name.trim(), mode: "player" });
       } else {
         const mainEntryId = resolvedBook ? pickMainEntries(resolvedBook)[0]?.id ?? null : null;
-        if (style?.id) useGenerationStore.getState().setActivePreset(style.id);
         await startAdventure({
           worldId: pick.type === "book" ? (book?.id ?? undefined) : topic?.worldBaseId,
           topicSchemeId: topic?.id ?? null,

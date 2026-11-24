@@ -28,7 +28,7 @@ import { buildCharacterContext, type LoadedExtractedCard } from "@/lib/character
 let lastSceneFailNotifyAt = 0;
 import { maybePromptCompress, isPostCompress, runCompression, consumePendingAutoCompress } from "@/lib/contextCompress";
 import { classifyChatError } from "@/lib/friendlyError";
-import { maxTokensOfReplyLength } from "@/lib/simpleSettingsMap";
+import { generationParamsOf } from "@/lib/simpleSettingsMap";
 
 /** 回复长度指令（追加到第一条 system 消息末尾，并注明"以本条为准"）；medium 不追加 */
 function replyLengthInstruction(len: "short" | "medium" | "long"): string {
@@ -733,22 +733,24 @@ export function useChat() {
             // 服务端真实用量（部分服务商最后一个 chunk 给出），优先于本地估算
             let apiUsage: { input: number; output: number } | undefined;
             const genParams: Record<string, unknown> = {};
-            if (!isBlankSession && activeGenPreset) {
-              const p = activeGenPreset;
-              genParams.temperature = p.temperature;
-              if (p.topP > 0) genParams.top_p = p.topP;
-              if (p.topK > 0) genParams.top_k = p.topK;
-              if (p.minP > 0) genParams.min_p = p.minP;
-              if (p.presencePenalty !== 0) genParams.presence_penalty = p.presencePenalty;
-              if (p.frequencyPenalty !== 0) genParams.frequency_penalty = p.frequencyPenalty;
-              if (p.maxTokens > 0) genParams.max_tokens = p.maxTokens;
-              // 回复长度（简洁设置）：只有“短”设 1024 上限；适中/长不设上限，靠正文里的字数指令。
-              // 经典界面保持旧行为，不追加这个上限。
-              else if (useUIStore.getState().uiMode === "simple") {
-                const maxTokens = maxTokensOfReplyLength(useUIStore.getState().replyLength);
-                if (maxTokens !== undefined) genParams.max_tokens = maxTokens;
-              }
-            }
+            const uiState = useUIStore.getState();
+            const genState = useGenerationStore.getState();
+            const sessionForGen = useSessionStore.getState().sessions.find((s) => s.id === activeSession?.id);
+            // 简洁界面：文风/视角来自这个故事的预设；经典界面沿用全局预设（与 0.2.2 一致）
+            const storyPreset = sessionForGen?.stylePresetId
+              ? genState.presets.find((x) => x.id === sessionForGen.stylePresetId)
+              : undefined;
+            const p = (uiState.uiMode === "simple" ? storyPreset ?? activeGenPreset : activeGenPreset);
+            Object.assign(
+              genParams,
+              generationParamsOf({
+                uiMode: uiState.uiMode,
+                creativity: uiState.creativity,
+                replyLength: uiState.replyLength,
+                preset: p,
+                isBlank: isBlankSession,
+              }),
+            );
             for await (const chunk of chatStream(
               apiMessages,
               activeModel,

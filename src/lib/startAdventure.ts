@@ -45,6 +45,7 @@ export interface StartAdventureOptions {
  */
 export async function startAdventure(opts: StartAdventureOptions): Promise<string> {
   const ui = useUIStore.getState();
+  const isSimple = ui.uiMode === "simple";
 
   // ===== “随便来一个”：复用原随机开局逻辑（世界、主角、场景随机；视角固定玩家视角） =====
   let worldId = opts.worldId;
@@ -65,12 +66,27 @@ export async function startAdventure(opts: StartAdventureOptions): Promise<strin
     characterId = resolved.characterId;
     scenarioId = resolved.scenarioId;
     mode = "player";
+    // 经典界面沿用原行为；简洁界面的视角随故事走，不在这里改全局文风
+    if (!isSimple) useGenerationStore.getState().setActivePreset("player-control");
+  }
+
+  // 视角为玩家视角时：经典模式沿用原行为切到 player-control；简洁模式稍后写入会话
+  if (!isSimple && mode === "player" && useGenerationStore.getState().activePresetId !== "player-control") {
     useGenerationStore.getState().setActivePreset("player-control");
   }
 
-  // 视角为玩家视角时，沿用经典模式的行为：切到 player-control 输出风格
-  if (mode === "player" && useGenerationStore.getState().activePresetId !== "player-control") {
-    useGenerationStore.getState().setActivePreset("player-control");
+  // V2：简洁界面的文风/视角跟着故事走
+  let storyStylePresetId: string | null = null;
+  if (isSimple) {
+    if (mode === "player") {
+      storyStylePresetId = "player-control";
+    } else {
+      const autoPool = useGenerationStore.getState().presets.filter((p) =>
+        ["balanced", "creative", "roleplay", "longform", "stable"].includes(p.id),
+      );
+      storyStylePresetId = stylePresetId || autoPool[Math.floor(Math.random() * autoPool.length)]?.id || null;
+    }
+    stylePresetId = storyStylePresetId;
   }
 
   const worldState = useWorldStore.getState();
@@ -203,6 +219,8 @@ export async function startAdventure(opts: StartAdventureOptions): Promise<strin
     model: useProviderStore.getState().activeModel || "",
     thinkingEnabled: true,
     kind: "adventure" as const,
+    // V2：简洁界面的视角/文风随故事保存；经典界面保持 null（跟随全局）
+    stylePresetId: isSimple ? storyStylePresetId : null,
     // 规范 UR5：写入本次实际题材名（"随便来一个"时就是抽中的那个）
     genre: topic?.label ?? selectedPresetWorld?.name ?? null,
     createdAt: now,
@@ -283,7 +301,8 @@ function resolveRandomSetup(filter: "all" | "male" | "female") {
   const stylePool = useGenerationStore.getState().presets.filter((p) => ["balanced", "creative", "roleplay", "longform", "stable"].includes(p.id));
   const pickedStyle = stylePool[Math.floor(Math.random() * stylePool.length)];
   if (pickedStyle) {
-    useGenerationStore.getState().setActivePreset(pickedStyle.id);
+    // 简洁界面的文风随故事保存，不改全局预设；经典界面保持原行为
+    if (ui.uiMode !== "simple") useGenerationStore.getState().setActivePreset(pickedStyle.id);
     ui.setSelectedStylePreset(pickedStyle.id, pickedStyle.name);
   }
 
