@@ -1,5 +1,6 @@
 ﻿import { create } from "zustand";
 import type { Session, SessionEntry } from "@/types";
+import { storyGroupKey, storyVolumeNo } from "@/lib/storyGroups";
 import { useUIStore } from "./uiStore";
 import { useProviderStore } from "./providerStore";
 import {
@@ -93,6 +94,15 @@ interface SessionState {
   lockSession: (id: string) => Promise<void>;
   /** 创建角色扮演会话（AI 扮演该角色，空白会话类型 + 自动开场自我介绍），返回新会话 id */
   createRoleplaySession: (role: { name: string; systemPrompt: string; intro?: string }) => Promise<string>;
+  // ===== 按“书”操作（规范 UI3-3）：内部逐卷调用现有方法，不改动原有语义 =====
+  /** 整本书改名（所有卷一起改） */
+  renameGroup: (key: string, title: string) => void;
+  /** 收藏/取消收藏整本书（收藏挂在最新一卷上） */
+  favoriteGroup: (key: string, on: boolean) => void;
+  /** 整本书软删除，返回被删除的会话 id（供撤销恢复）；组内有收藏时先自动取消收藏 */
+  removeGroup: (key: string) => string[];
+  /** 撤销删除：按 id 逐卷从回收站恢复 */
+  restoreGroup: (ids: string[]) => void;
 }
 
 export const useSessionStore = create<SessionState>((set, get) => ({
@@ -513,7 +523,64 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       console.error("[db] setThinkingEnabled failed:", e)
     );
   },
+
+  // ===== 按“书”操作（规范 UI3-3）：内部逐卷调用现有方法，不改动原有语义 =====
+  renameGroup: (key, title) => {
+    const vols = volumesOfGroup(get().sessions, key);
+    for (const v of vols) get().rename(v.id, title);
+  },
+
+  favoriteGroup: (key, on) => {
+    const vols = volumesOfGroup(get().sessions, key);
+    const latest = latestVolumeOf(vols);
+    if (!latest) return;
+    if (on) {
+      if (!get().isFavorited(latest.id)) void get().favorite(latest.id);
+      return;
+    }
+    // 取消收藏：收藏记录挂在最新一卷（也可能残留旧卷），全部清掉
+    for (const f of get().favorites) {
+      if (vols.some((v) => v.id === f.sessionId)) get().unfavorite(f.id);
+    }
+  },
+
+  removeGroup: (key) => {
+    const vols = volumesOfGroup(get().sessions, key);
+    if (vols.length === 0) return [];
+    // remove() 会拦截已收藏的会话：删除整本书时先自动取消收藏（规范 UI3-3）
+    for (const f of get().favorites) {
+      if (vols.some((v) => v.id === f.sessionId)) get().unfavorite(f.id);
+    }
+    const removed: string[] = [];
+    for (const v of vols) {
+      const r = get().remove(v.id);
+      if (r.ok) removed.push(v.id);
+    }
+    return removed;
+  },
+
+  restoreGroup: (ids) => {
+    for (const id of ids) {
+      if (get().trash.some((t) => t.id === id)) get().restoreFromTrash(id);
+    }
+  },
 }));
+
+/** 某个分组（书）下的全部会话 */
+function volumesOfGroup(sessions: Session[], key: string): Session[] {
+  return sessions.filter((s) => storyGroupKey(s) === key);
+}
+
+/** 分组里 chainIndex 最大的会话（同卷号取最近更新） */
+function latestVolumeOf(vols: Session[]): Session | undefined {
+  if (vols.length === 0) return undefined;
+  return vols.reduce((best, v) => {
+    const cmp = storyVolumeNo(v) - storyVolumeNo(best);
+    if (cmp > 0) return v;
+    if (cmp < 0) return best;
+    return v.updatedAt >= best.updatedAt ? v : best;
+  }, vols[0]);
+}
 
 /**
  * 等待会话大字段（档案/摘要/临时条目/父卷档案）加载完成。
