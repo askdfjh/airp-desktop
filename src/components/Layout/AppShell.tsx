@@ -135,11 +135,8 @@ export function AppShell() {
         // 仅首次启动时判定一次，避免后续切换会话被覆盖
         if (!phaseInitializedRef.current) {
           phaseInitializedRef.current = true;
-          const { sessions, activeId, createBlankSession } = useSessionStore.getState();
-          // 若无任何会话，自动创建一个空白会话
-          if (sessions.length === 0) {
-            createBlankSession();
-          }
+          const { sessions, activeId } = useSessionStore.getState();
+          // 首次启动（无任何会话）不再自动创建空白会话：直接进入开局流程（先选题材再开故事）
           const hasActive = activeId && sessions.some((s) => s.id === activeId);
           // 若无活跃会话且有历史会话，激活最近一条
           if (!hasActive && sessions.length > 0) {
