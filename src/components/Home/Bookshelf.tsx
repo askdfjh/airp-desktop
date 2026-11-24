@@ -1,0 +1,423 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Book, ChevronRight, MessageSquare, MoreHorizontal, Search, Settings, Sparkles, Star, Trash2, Undo2, X } from "lucide-react";
+import { useSessionStore } from "@/stores/sessionStore";
+import { useUIStore } from "@/stores/uiStore";
+import { useProviderStore } from "@/stores/providerStore";
+import { loadMessages } from "@/lib/db";
+import { groupSessions, storyVolumeNo, type StoryGroup } from "@/lib/storyGroups";
+import { deriveChapterInfo } from "@/lib/chapterInfo";
+import { registerBackHandler } from "@/lib/androidBack";
+
+/** 相对时间（与原型 ago() 文案一致） */
+function ago(ts: number): string {
+  const diff = Date.now() - ts;
+  const min = Math.floor(diff / 60000);
+  if (min < 1) return "刚刚";
+  if (min < 60) return `${min} 分钟前`;
+  const h = Math.floor(min / 60);
+  if (h < 24) return `${h} 小时前`;
+  const d = Math.floor(h / 24);
+  if (d === 1) return "昨天";
+  if (d < 7) return `${d} 天前`;
+  return `${Math.floor(d / 7)} 周前`;
+}
+
+/** 书名 + 卷数说明 */
+function volumeLabel(g: StoryGroup): string {
+  return g.kind === "chat" ? "聊天" : `${g.volumes.length} 卷`;
+}
+
+/**
+ * 书架首页（规范 UI3-4，照原型“书架”页）：
+ * 继续阅读 → 开始新故事 / 自由聊天 → 我的故事（续集折叠成一本）→ 最近删除。
+ * 搜索：先按书名过滤；输入 2 个字以上再搜正文，结果跳转到对应消息。
+ */
+export function Bookshelf() {
+  const sessions = useSessionStore((s) => s.sessions);
+  const trash = useSessionStore((s) => s.trash);
+  const favorites = useSessionStore((s) => s.favorites);
+  const setActive = useSessionStore((s) => s.setActive);
+  const createBlankSession = useSessionStore((s) => s.createBlankSession);
+  const jumpToMessage = useSessionStore((s) => s.jumpToMessage);
+  const doSearch = useSessionStore((s) => s.doSearch);
+  const clearSearch = useSessionStore((s) => s.clearSearch);
+  const searchResults = useSessionStore((s) => s.searchResults);
+  const searching = useSessionStore((s) => s.searching);
+  const renameGroup = useSessionStore((s) => s.renameGroup);
+  const favoriteGroup = useSessionStore((s) => s.favoriteGroup);
+  const removeGroup = useSessionStore((s) => s.removeGroup);
+  const restoreGroup = useSessionStore((s) => s.restoreGroup);
+  const setSimpleRoute = useUIStore((s) => s.setSimpleRoute);
+  const setLibraryTab = useUIStore((s) => s.setLibraryTab);
+  const setSettingsOpen = useUIStore((s) => s.setSettingsOpen);
+  const connectSkipped = useUIStore((s) => s.connectSkipped);
+  const openConnect = useUIStore((s) => s.openConnect);
+  const providerCount = useProviderStore((s) => s.providers.length);
+
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [menuKey, setMenuKey] = useState<string | null>(null);
+  const [renameTarget, setRenameTarget] = useState<StoryGroup | null>(null);
+  const [renameValue, setRenameValue] = useState("");
+  const [undo, setUndo] = useState<{ ids: string[]; title: string } | null>(null);
+  const undoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // 继续阅读卡片：最近一卷的章节号与最后一段正文（按需从库里读一次）
+  const [preview, setPreview] = useState<Record<string, { chapterNo: number; text: string }>>({});
+
+  const groups = useMemo(() => groupSessions(sessions, favorites), [sessions, favorites]);
+  const trashGroups = useMemo(() => groupSessions(trash, favorites), [trash, favorites]);
+  const recent = useMemo(() => [...groups].sort((a, b) => b.updatedAt - a.updatedAt)[0] ?? null, [groups]);
+
+  const q = query.trim();
+  const shown = q ? groups.filter((g) => g.title.includes(q)) : groups;
+
+  // 搜索结果（正文检索）：2 个字以上才查
+  useEffect(() => {
+    if (q.length >= 2) void doSearch(q);
+    else clearSearch();
+  }, [q, doSearch, clearSearch]);
+
+  // 读取最近一卷的消息：章节号 + 最后一段 AI 正文
+  const previewId = recent?.latest.id ?? null;
+  useEffect(() => {
+    if (!previewId) return;
+    let cancelled = false;
+    loadMessages(previewId)
+      .then((msgs) => {
+        if (cancelled) return;
+        const sess = useSessionStore.getState().sessions.find((s) => s.id === previewId);
+        const hasFormat = (sess?.kind ?? "adventure") !== "blank" || !!sess?.formatEnabled;
+        const { chapterNo } = deriveChapterInfo(msgs, hasFormat);
+        const lastAi = [...msgs].reverse().find((m) => m.role === "assistant" && !m.error && m.content.trim());
+        const text = lastAi ? lastAi.content.replace(/\n+/g, " ").slice(0, 120) : "";
+        setPreview((p) => ({ ...p, [previewId]: { chapterNo, text } }));
+      })
+      .catch((e) => console.error("[shelf] load preview failed:", e));
+    return () => {
+      cancelled = true;
+    };
+  }, [previewId]);
+
+  // Android 返回：菜单 → 重命名弹层 → 搜索 → 交给 AppShell（回上一路由/退出）
+  useEffect(() => {
+    const unregister = registerBackHandler(() => {
+      if (renameTarget) {
+        setRenameTarget(null);
+        return true;
+      }
+      if (menuKey) {
+        setMenuKey(null);
+        return true;
+      }
+      if (searchOpen) {
+        setSearchOpen(false);
+        setQuery("");
+        return true;
+      }
+      return false;
+    });
+    return unregister;
+  }, [renameTarget, menuKey, searchOpen]);
+
+  const openGroup = (g: StoryGroup) => {
+    setActive(g.latest.id);
+    setSimpleRoute("chat");
+  };
+
+  const handleDelete = (g: StoryGroup) => {
+    setMenuKey(null);
+    const ids = removeGroup(g.key);
+    if (ids.length === 0) return;
+    if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
+    setUndo({ ids, title: g.title });
+    undoTimerRef.current = setTimeout(() => setUndo(null), 5000);
+  };
+
+  const handleUndo = () => {
+    if (!undo) return;
+    restoreGroup(undo.ids);
+    setUndo(null);
+    if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
+  };
+
+  const openMenuGroup = menuKey ? groups.find((g) => g.key === menuKey) ?? null : null;
+
+  return (
+    <div className="nx-page nx-shelf">
+      <div className="nx-topbar">
+        <span className="nx-shelf-brand">灵叙</span>
+        <span className="nx-topbar-sp" />
+        <button
+          className="nx-iconbtn"
+          onClick={() => {
+            setSearchOpen((v) => !v);
+            if (searchOpen) setQuery("");
+          }}
+          aria-label="搜索故事"
+        >
+          <Search size={18} />
+        </button>
+        <button
+          className="nx-iconbtn"
+          onClick={() => {
+            setSimpleRoute("settings");
+            setSettingsOpen(true);
+          }}
+          aria-label="设置"
+        >
+          <Settings size={18} />
+        </button>
+      </div>
+
+      {providerCount === 0 && connectSkipped && (
+        <div className="nx-connectbanner">
+          <span>还没连接 AI，故事暂时写不了。</span>
+          <button className="nx-connectbanner-btn" onClick={() => openConnect({ from: "later" })}>
+            去连接
+          </button>
+        </div>
+      )}
+
+      {searchOpen && (
+        <div className="nx-searchbar">
+          <Search size={15} />
+          <input
+            className="nx-search-input"
+            autoFocus
+            placeholder="搜索故事名或聊天记录"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+          {query && (
+            <button className="nx-iconbtn" onClick={() => setQuery("")} aria-label="清空">
+              <X size={16} />
+            </button>
+          )}
+        </div>
+      )}
+
+      <div className="nx-page-scroll">
+        <div className="nx-wrap">
+          {groups.length === 0 ? (
+            <div className="nx-empty">
+              <h2>还没有故事</h2>
+              <p>选一个题材，AI 会马上为你写下第一章。<br />不想选也行，交给“随便来一个”。</p>
+              <button className="nx-btn nx-btn--primary nx-btn--lg" onClick={() => setSimpleRoute("quickstart")}>
+                <Sparkles size={18} /> 开始我的第一个故事
+              </button>
+              <div className="nx-empty-alt">
+                <button className="nx-btn nx-btn--text" onClick={() => { createBlankSession(); setSimpleRoute("chat"); }}>
+                  或者，先随便聊聊 ›
+                </button>
+              </div>
+            </div>
+          ) : (
+            <>
+              {recent && (
+                <button className="nx-continue" onClick={() => openGroup(recent)}>
+                  <span className="nx-continue-k">{recent.kind === "story" ? "继续阅读" : "继续聊天"}</span>
+                  <span className="nx-continue-t">{recent.title}</span>
+                  <span className="nx-continue-m">
+                    {recent.kind === "story"
+                      ? `第 ${storyVolumeNo(recent.latest)} 卷 · 第 ${preview[recent.latest.id]?.chapterNo ?? 1} 章 · `
+                      : ""}
+                    {ago(recent.updatedAt)}
+                  </span>
+                  {preview[recent.latest.id]?.text ? (
+                    <span className="nx-continue-q">{preview[recent.latest.id].text}</span>
+                  ) : (
+                    <span className="nx-continue-q">还没有正文，点进去开始写 ›</span>
+                  )}
+                  <span className="nx-continue-go">
+                    继续 <ChevronRight size={16} />
+                  </span>
+                </button>
+              )}
+
+              <div className="nx-shelf-acts">
+                <button className="nx-btn nx-btn--primary nx-btn--lg" onClick={() => setSimpleRoute("quickstart")}>
+                  <Sparkles size={18} /> 开始新故事
+                </button>
+                <button
+                  className="nx-btn nx-btn--ghost nx-btn--lg"
+                  onClick={() => {
+                    createBlankSession();
+                    setSimpleRoute("chat");
+                  }}
+                >
+                  <MessageSquare size={18} /> 自由聊天
+                </button>
+              </div>
+
+              <div className="nx-sec-head">
+                <span>我的故事</span>
+                <button
+                  className="nx-btn nx-btn--text"
+                  onClick={() => {
+                    setLibraryTab("character");
+                    setSimpleRoute("library");
+                  }}
+                >
+                  素材库：角色与世界 ›
+                </button>
+              </div>
+
+              {q.length >= 2 && (
+                <div className="nx-search-results">
+                  <div className="nx-search-results-head">
+                    {searching ? "正在搜索正文…" : `在故事内容中找到 ${searchResults.length} 处`}
+                  </div>
+                  {searchResults.slice(0, 8).map((r) => (
+                    <button
+                      key={`${r.sessionId}:${r.messageId}`}
+                      className="nx-search-result"
+                      onClick={() => {
+                        jumpToMessage(r.sessionId, r.messageId, q);
+                        setSimpleRoute("chat");
+                      }}
+                    >
+                      <span className="nx-search-result-t">{r.sessionTitle}</span>
+                      <span className="nx-search-result-x">{r.content.replace(/\n+/g, " ").slice(0, 80)}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {shown.map((g) => (
+                <div
+                  key={g.key}
+                  className="nx-row"
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => openGroup(g)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") openGroup(g);
+                  }}
+                >
+                  <span className="nx-row-ic">{g.kind === "story" ? <Book size={17} /> : <MessageSquare size={17} />}</span>
+                  <span className="nx-row-b">
+                    <span className="nx-row-t">
+                      {g.favorite && <Star size={13} className="nx-row-star" />}
+                      {g.title}
+                    </span>
+                    <span className="nx-row-m">
+                      {volumeLabel(g)} · {ago(g.updatedAt)}
+                    </span>
+                  </span>
+                  <button
+                    className="nx-iconbtn nx-row-more"
+                    aria-label="更多"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setMenuKey(g.key);
+                    }}
+                  >
+                    <MoreHorizontal size={18} />
+                  </button>
+                </div>
+              ))}
+              {shown.length === 0 && <p className="nx-muted nx-list-empty">没有找到相关的故事</p>}
+
+              {trashGroups.length > 0 && (
+                <div className="nx-deleted">
+                  <div className="nx-sec-head">
+                    <span>最近删除 · 30 天内可以恢复</span>
+                  </div>
+                  {trashGroups.map((g) => (
+                    <div key={g.key} className="nx-row nx-row--static">
+                      <span className="nx-row-ic"><Trash2 size={16} /></span>
+                      <span className="nx-row-b">
+                        <span className="nx-row-t">{g.title}</span>
+                        <span className="nx-row-m">{g.volumes.length} 卷 · {ago(g.updatedAt)}</span>
+                      </span>
+                      <button
+                        className="nx-btn nx-btn--text nx-row-restore"
+                        onClick={() => restoreGroup(g.volumes.map((v) => v.id))}
+                      >
+                        恢复
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      </div>
+
+      {menuKey && openMenuGroup && (
+        <div className="nx-sheetmask anim-overlay-in" onClick={() => setMenuKey(null)}>
+          <div className="nx-sheet nx-sheet-in" role="dialog" aria-label="更多操作" onClick={(e) => e.stopPropagation()}>
+            <div className="nx-sheet-head">
+              <h3>{openMenuGroup.title}</h3>
+              <button className="nx-iconbtn" onClick={() => setMenuKey(null)} aria-label="关闭">
+                <X size={18} />
+              </button>
+            </div>
+            <div className="nx-menu">
+              <button
+                className="nx-menu-item"
+                onClick={() => {
+                  setRenameValue(openMenuGroup.title);
+                  setRenameTarget(openMenuGroup);
+                  setMenuKey(null);
+                }}
+              >
+                重命名
+              </button>
+              <button
+                className="nx-menu-item"
+                onClick={() => {
+                  favoriteGroup(openMenuGroup.key, !openMenuGroup.favorite);
+                  setMenuKey(null);
+                }}
+              >
+                {openMenuGroup.favorite ? "取消收藏" : "收藏（置顶显示）"}
+              </button>
+              <button className="nx-menu-item nx-menu-item--danger" onClick={() => handleDelete(openMenuGroup)}>
+                {openMenuGroup.kind === "story" ? "删除这本书" : "删除这个聊天"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {renameTarget && (
+        <div className="nx-sheetmask anim-overlay-in" onClick={() => setRenameTarget(null)}>
+          <div className="nx-sheet nx-sheet-in" role="dialog" aria-label="重命名" onClick={(e) => e.stopPropagation()}>
+            <h3>重命名</h3>
+            <input
+              className="nx-input nx-rename-input"
+              autoFocus
+              value={renameValue}
+              maxLength={40}
+              onChange={(e) => setRenameValue(e.target.value)}
+            />
+            <div className="nx-sheet-ops">
+              <button className="nx-btn nx-btn--ghost" onClick={() => setRenameTarget(null)}>取消</button>
+              <button
+                className="nx-btn nx-btn--primary"
+                onClick={() => {
+                  const t = renameValue.trim();
+                  if (t) renameGroup(renameTarget.key, t);
+                  setRenameTarget(null);
+                }}
+              >
+                保存
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {undo && (
+        <div className="nx-toast" role="status">
+          <span>已删除「{undo.title}」</span>
+          <button className="nx-toast-undo" onClick={handleUndo}>
+            <Undo2 size={14} /> 撤销
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}

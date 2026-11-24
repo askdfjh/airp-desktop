@@ -13,6 +13,7 @@ import { FunctionBar } from "./FunctionBar";
 import { ConfirmDialog } from "@/components/Layout/ConfirmDialog";
 import { MarkdownRender } from "./MarkdownRender";
 import { parseSceneAnalysis, type SceneAnalysis } from "@/lib/sceneAnalyzer";
+import { deriveChapterInfo } from "@/lib/chapterInfo";
 import type { SceneInfo } from "@/lib/sceneTemplate";
 import { stopCompress, estimateHistoryTokens, runCompression } from "@/lib/contextCompress";
 import { bg } from "@/lib/bg";
@@ -360,22 +361,11 @@ export function DialogueNovel() {
   const suggestions = sceneAnalysisData?.suggestions ?? [];
   const hasSceneAnalysis = !!sceneAnalysisData;
 
-  // 章节名/章节号由历史推导：按时间遍历 assistant 消息，章节标题变化即推进一章
-  const { chapterName, chapterNo } = useMemo(() => {
-    if (!hasFormat) return { chapterName: null as string | null, chapterNo: 1 };
-    let name: string | null = null;
-    let no = 0;
-    for (const m of messages) {
-      if (m.role !== "assistant" || !m.sceneAnalysis) continue;
-      const title = parseSceneAnalysis(m.sceneAnalysis)?.chapterTitle?.trim();
-      if (!title) continue;
-      if (title !== name) {
-        name = title;
-        no += 1;
-      }
-    }
-    return { chapterName: name, chapterNo: Math.max(1, no) };
-  }, [messages, hasFormat]);
+  // 章节名/章节号由历史推导（规范 UI3-4：逻辑抽到 lib/chapterInfo，书架与对话页共用）
+  const { chapterName, chapterNo } = useMemo(
+    () => deriveChapterInfo(messages, hasFormat),
+    [messages, hasFormat],
+  );
 
   // 开局生成状态：已有开局消息且第一条 AI 回复尚未完成 → 显示「规则书生成中...」/「完成规划」
   // 用 ref 记忆「开局已完成」，避免每次发送消息时（全局 streaming 变化）状态条反复出现
