@@ -1,0 +1,97 @@
+import { useEffect, useState } from "react";
+import { X, Check, ShieldAlert } from "lucide-react";
+import { useProviderStore } from "@/stores/providerStore";
+import { useSessionStore } from "@/stores/sessionStore";
+import { isNonChatModel } from "@/lib/smartDefaults";
+import { registerBackHandler } from "@/lib/androidBack";
+import type { Session } from "@/types";
+
+/**
+ * 换个 AI 模型（规范 UI4-9）：列出当前服务商里能聊天的模型，推荐模型排前面，
+ * 选择后同时更新全局 activeModel 和当前会话的 model。
+ */
+export function ModelSheet({
+  session,
+  onClose,
+}: {
+  session: Session;
+  onClose: () => void;
+}) {
+  const providers = useProviderStore((s) => s.providers);
+  const activeProviderId = useProviderStore((s) => s.activeProviderId);
+  const setActiveProvider = useProviderStore((s) => s.setActiveProvider);
+  const activeModel = useProviderStore((s) => s.activeModel);
+  const setActiveModel = useProviderStore((s) => s.setActiveModel);
+  const updateSessionModel = useSessionStore((s) => s.updateSessionModel);
+  const [selected, setSelected] = useState(session.model || activeModel);
+
+  const provider = providers.find((p) => p.id === session.providerId) ?? providers.find((p) => p.id === activeProviderId) ?? providers[0];
+  const models = (provider?.models ?? []).filter((m) => !isNonChatModel(m));
+  const recommended = models.slice(0, 2);
+
+  useEffect(() =>
+    registerBackHandler(() => {
+      onClose();
+      return true;
+    }),
+  [onClose]);
+
+  const choose = (m: string) => {
+    if (!provider) return;
+    if (provider.id !== activeProviderId) setActiveProvider(provider.id);
+    setActiveModel(m);
+    updateSessionModel(session.id, provider.id, m);
+    onClose();
+  };
+
+  return (
+    <div className="nx-panel-mask" onClick={onClose}>
+      <div className="nx-sheet nx-model-sheet" onClick={(e) => e.stopPropagation()}>
+        <div className="nx-panel-head">
+          <span className="nx-panel-title">换个 AI 模型</span>
+          <button type="button" className="nx-iconbtn" aria-label="关闭" onClick={onClose}>
+            <X size={18} />
+          </button>
+        </div>
+
+        {providers.length > 1 && (
+          <div className="nx-model-providers">
+            {providers.map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                className={"nx-chip" + (p.id === provider?.id ? " on" : "")}
+                onClick={() => setActiveProvider(p.id)}
+              >
+                {p.name}
+              </button>
+            ))}
+          </div>
+        )}
+
+        <div className="nx-model-list">
+          {models.length === 0 && <p className="nx-muted">这个服务商还没有可用的对话模型。</p>}
+          {models.map((m) => (
+            <button
+              key={m}
+              type="button"
+              className={"nx-model" + (m === (session.model || selected) ? " on" : "")}
+              onClick={() => {
+                setSelected(m);
+                choose(m);
+              }}
+            >
+              <span className="nx-model-n">{m}</span>
+              {recommended.includes(m) && <span className="nx-model-tag">推荐</span>}
+              {m === (session.model || selected) && <Check size={14} />}
+            </button>
+          ))}
+        </div>
+
+        <p className="nx-panel-hint nx-model-hint">
+          <ShieldAlert size={13} /> 需要更多模型？在 设置 → 高级设置 → 模型服务 里管理
+        </p>
+      </div>
+    </div>
+  );
+}
