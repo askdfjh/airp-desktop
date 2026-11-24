@@ -1,0 +1,737 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { X, RotateCcw, Sparkles } from "lucide-react";
+import { useChat } from "@/hooks/useChat";
+import { useSessionStore } from "@/stores/sessionStore";
+import { useUIStore } from "@/stores/uiStore";
+import { useProviderStore } from "@/stores/providerStore";
+import { ErrorCard } from "./ErrorCard";
+import { openExternalUrl, topupUrlOf } from "@/lib/friendlyError";
+import { StreamingText } from "./StreamingText";
+import { MarkdownRender } from "./MarkdownRender";
+import { MessageActions } from "./MessageActions";
+import { ChatHeader } from "./ChatHeader";
+import { Composer } from "./Composer";
+import { StoryPanel } from "./StoryPanel";
+import { ModelSheet } from "./ModelSheet";
+import type { Attachment } from "./AttachmentPicker";
+import { ConfirmDialog } from "@/components/Layout/ConfirmDialog";
+import { parseSceneAnalysis, type SceneAnalysis } from "@/lib/sceneAnalyzer";
+import { deriveChapterInfo } from "@/lib/chapterInfo";
+import { groupSessions } from "@/lib/storyGroups";
+import { exportStoryToFile } from "@/lib/exportStory";
+import { setPendingGroupUndo } from "@/lib/groupUndo";
+import { stopCompress, runCompression } from "@/lib/contextCompress";
+import { modelSupportsImages } from "@/lib/vision";
+import { registerBackHandler } from "@/lib/androidBack";
+import { FREE_CHAT_EMPTY_TITLE, FREE_CHAT_EMPTY_SUB } from "@/components/Chat/freeChatCopy";
+import type { Message } from "@/types";
+
+const FONT_SIZE_MAP: Record<string, number> = { xs: 13, sm: 15, md: 17, lg: 19, xl: 21 };
+
+/** 简洁模式对话页（规范第 4 批）：常驻控件只剩 +、输入框、发送/停止 */
+export function SimpleChat() {
+  const activeSession = useSessionStore((s) =>
+    s.activeId ? s.sessions.find((ss) => ss.id === s.activeId) : null,
+  );
+  const sessions = useSessionStore((s) => s.sessions);
+  const favorites = useSessionStore((s) => s.favorites);
+  const setActive = useSessionStore((s) => s.setActive);
+  const rename = useSessionStore((s) => s.rename);
+  const renameGroup = useSessionStore((s) => s.renameGroup);
+  const removeGroup = useSessionStore((s) => s.removeGroup);
+  const setSessionWebSearch = useSessionStore((s) => s.setSessionWebSearch);
+  const branchFromMessage = useSessionStore((s) => s.branchFromMessage);
+  const targetMessageId = useSessionStore((s) => s.targetMessageId);
+  const targetKeyword = useSessionStore((s) => s.targetKeyword);
+  const clearTargetMessage = useSessionStore((s) => s.clearTargetMessage);
+
+  const ui = useUIStore();
+  const messageFontSize = useUIStore((s) => s.messageFontSize);
+  const setSettingsOpen = useUIStore((s) => s.setSettingsOpen);
+  const setSimpleRoute = useUIStore((s) => s.setSimpleRoute);
+  const longStoryHint = useUIStore((s) => s.longStoryHint);
+  const compressing = useUIStore((s) => s.compressing);
+  const compressStage = useUIStore((s) => s.compressStage);
+  const compressPrompt = useUIStore((s) => s.compressPrompt);
+  const compressPromptCallbacks = useUIStore((s) => s.compressPromptCallbacks);
+  const notify = useUIStore((s) => s.notify);
+
+  const providers = useProviderStore((s) => s.providers);
+  const activeProviderId = useProviderStore((s) => s.activeProviderId);
+  const activeModel = useProviderStore((s) => s.activeModel);
+
+  const { messages, streaming, busy, loadingMessages, deleteMessage, regenerate, editMessage, editAndSend, sendMessage, stopStreaming } = useChat();
+
+  const [input, setInput] = useState("");
+  const [attachments, setAttachments] = useState<Attachment[]>([]);
+  const [storyOpen, setStoryOpen] = useState(false);
+  const [modelOpen, setModelOpen] = useState(false);
+  const [renameOpen, setRenameOpen] = useState(false);
+  const [renameValue, setRenameValue] = useState("");
+  const [confirmNewVolume, setConfirmNewVolume] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [branchId, setBranchId] = useState<string | null>(null);
+  const [menuMsgId, setMenuMsgId] = useState<string | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editValue, setEditValue] = useState("");
+  const [hiddenIds, setHiddenIds] = useState<string[]>([]);
+  const [undo, setUndo] = useState<{ id: string; title: string } | null>(null);
+  const [thinkingOpen, setThinkingOpen] = useState<string[]>([]);
+  const [thinkingSeconds, setThinkingSeconds] = useState<Record<string, number>>({});
+  const thinkStartRef = useRef<Record<string, number>>({});
+  const undoRef = useRef<{ id: string; timer: number } | null>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const longPressRef = useRef<{ timer: number; id: string } | null>(null);
+
+  const isBlank = (activeSession?.kind ?? "adventure") === "blank";
+  const hasFormat = !isBlank;
+  const fontSize = (FONT_SIZE_MAP[messageFontSize] || 15) - (isBlank ? 2 : 0);
+  const volumeNo = activeSession?.chainIndex && activeSession.chainIndex > 0 ? activeSession.chainIndex : 1;
+  const readOnly = !!activeSession?.locked;
+
+  const group = useMemo(() => {
+    if (!activeSession) return null;
+    const groups = groupSessions(sessions, favorites);
+    return groups.find((g) => g.key === (activeSession.chainId ?? activeSession.id)) ?? null;
+  }, [activeSession, sessions, favorites]);
+
+  const volumes = useMemo(
+    () => (group ? group.volumes.map((v) => ({ session: v, volumeNo: v.chainIndex ?? 1 })) : []),
+    [group],
+  );
+
+  const openingActive = !!messages.find((m) => m.opening);
+  const visible = messages.filter((m) => !m.opening && !hiddenIds.includes(m.id));
+  const chapter = useMemo(() => deriveChapterInfo(visible, hasFormat), [visible, hasFormat]);
+  const lastAssistantId = useMemo(() => {
+    for (let i = visible.length - 1; i >= 0; i--) if (visible[i].role === "assistant") return visible[i].id;
+    return null;
+  }, [visible]);
+
+  const latestScene = useMemo<SceneAnalysis | null>(() => {
+    for (let i = visible.length - 1; i >= 0; i--) {
+      const m = visible[i];
+      if (m.role === "assistant" && m.sceneAnalysis) {
+        const a = parseSceneAnalysis(m.sceneAnalysis);
+        if (a) return a;
+      }
+    }
+    return null;
+  }, [visible]);
+
+  const suggestions = isBlank ? [] : latestScene?.suggestions ?? [];
+  const provider = providers.find((p) => p.id === activeProviderId);
+  const supportsImages = modelSupportsImages(provider, activeModel);
+  const toolsUnsupported = !!provider?.toolsUnsupportedModels?.includes(activeModel);
+  const webSearchOn = activeSession
+    ? activeSession.webSearchOn === undefined || activeSession.webSearchOn === null
+      ? isBlank
+      : !!activeSession.webSearchOn
+    : ui.webSearchOn;
+
+  // 思考计时：流式开始时记起点，结束时结算秒数（只存内存）
+  useEffect(() => {
+    if (!streaming || !lastAssistantId) return;
+    const msg = messages.find((m) => m.id === lastAssistantId);
+    if (!msg?.thinking) return;
+    if (!thinkStartRef.current[lastAssistantId]) thinkStartRef.current[lastAssistantId] = Date.now();
+  }, [streaming, lastAssistantId, messages]);
+
+  useEffect(() => {
+    if (streaming) return;
+    for (const [id, start] of Object.entries(thinkStartRef.current)) {
+      if (thinkingSeconds[id] === undefined) {
+        setThinkingSeconds((prev) => ({ ...prev, [id]: Math.max(1, Math.round((Date.now() - start) / 1000)) }));
+      }
+    }
+  }, [streaming, thinkingSeconds]);
+
+  // 滚到底部
+  const stickToBottom = useCallback(() => {
+    const el = scrollRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, []);
+
+  useEffect(() => {
+    if (loadingMessages) return;
+    const el = scrollRef.current;
+    if (!el) return;
+    const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+    if (nearBottom || streaming) stickToBottom();
+  }, [messages.length, streaming, loadingMessages, stickToBottom]);
+
+  // 搜索跳转：滚到目标消息并短暂高亮
+  useEffect(() => {
+    if (!targetMessageId) return;
+    const el = scrollRef.current?.querySelector<HTMLElement>(`[data-msg-id="${targetMessageId}"]`);
+    if (el) {
+      el.scrollIntoView({ block: "center" });
+      clearTargetMessage();
+      el.classList.add("nx-msg-jump");
+      window.setTimeout(() => el.classList.remove("nx-msg-jump"), 2000);
+    }
+  }, [targetMessageId, clearTargetMessage]);
+
+  // Android 返回：面板/菜单逐层关闭，最后回书架
+  useEffect(() =>
+    registerBackHandler(() => {
+      if (storyOpen) {
+        setStoryOpen(false);
+        return true;
+      }
+      if (modelOpen) {
+        setModelOpen(false);
+        return true;
+      }
+      if (renameOpen) {
+        setRenameOpen(false);
+        return true;
+      }
+      if (menuMsgId) {
+        setMenuMsgId(null);
+        return true;
+      }
+      setSimpleRoute("home");
+      return true;
+    }),
+  [storyOpen, modelOpen, renameOpen, menuMsgId, setSimpleRoute]);
+
+  const handleSend = () => {
+    if (!activeSession || busy || readOnly) return;
+    const text = input.trim();
+    const images = attachments.filter((a) => a.type === "image").map((a) => a.dataUrl);
+    const files = attachments.filter((a) => a.type === "file").map((a) => ({ name: a.name, content: a.dataUrl }));
+    if (!text && images.length === 0 && files.length === 0) return;
+    // 自由聊天自动标题（规范 UI4-8）：第一条用户消息发出后，把默认标题改成前 16 个字
+    if (isBlank && messages.filter((m) => m.role === "user").length === 0) {
+      const t = activeSession.title.trim();
+      if (!t || t === "新的聊天" || t === "新聊天" || t === "空白会话") {
+        const next = (text || "带附件的一次聊天").slice(0, 16);
+        rename(activeSession.id, next);
+      }
+    }
+    setInput("");
+    setAttachments([]);
+    void sendMessage(text || "（见附件）", images.length ? images : undefined, files.length ? files : undefined);
+  };
+
+  const handleSuggest = (text: string) => {
+    if (busy || readOnly) return;
+    void sendMessage(text);
+  };
+
+  const handleSaveRename = () => {
+    if (!activeSession) return;
+    const v = renameValue.trim();
+    if (!v) return;
+    if (!isBlank && group && group.volumes.length > 1) renameGroup(group.key, v);
+    else rename(activeSession.id, v);
+    setRenameOpen(false);
+  };
+
+  const handleDeleteMessage = (id: string) => {
+    if (undoRef.current) {
+      window.clearTimeout(undoRef.current.timer);
+      void deleteMessage(undoRef.current.id);
+    }
+    setHiddenIds((h) => [...h, id]);
+    setUndo({ id, title: "这条消息" });
+    const timer = window.setTimeout(() => {
+      void deleteMessage(id);
+      setUndo(null);
+      undoRef.current = null;
+    }, 5000);
+    undoRef.current = { id, timer };
+  };
+
+  const handleUndoDelete = () => {
+    if (!undoRef.current) return;
+    const id = undoRef.current.id;
+    window.clearTimeout(undoRef.current.timer);
+    undoRef.current = null;
+    setHiddenIds((h) => h.filter((x) => x !== id));
+    setUndo(null);
+  };
+
+  const handleDeleteStory = () => {
+    if (!activeSession) return;
+    const key = activeSession.chainId ?? activeSession.id;
+    const ids = removeGroup(key);
+    setDeleting(false);
+    if (ids.length === 0) return;
+    setPendingGroupUndo({ ids, key, title: activeSession.title, hadFavorite: !!group?.favorite });
+    setSimpleRoute("home");
+  };
+
+  const handleExport = async () => {
+    if (!group) return;
+    try {
+      const path = await exportStoryToFile(group.title, group.volumes.map((v) => ({ session: v, volumeNo: v.chainIndex ?? 1 })));
+      if (path) notify("已导出");
+    } catch (e) {
+      notify(`导出失败：${String(e)}`);
+    }
+  };
+
+  const startLongPress = (id: string) => {
+    longPressRef.current = {
+      id,
+      timer: window.setTimeout(() => setMenuMsgId(id), 450),
+    };
+  };
+  const endLongPress = () => {
+    if (longPressRef.current) window.clearTimeout(longPressRef.current.timer);
+    longPressRef.current = null;
+  };
+
+  if (!activeSession) {
+    return (
+      <div className="nx-chat">
+        <div className="nx-chat-head">
+          <div className="nx-chat-head-row">
+            <button type="button" className="nx-iconbtn" onClick={() => setSimpleRoute("home")} aria-label="返回书架">
+              <X size={18} />
+            </button>
+            <div className="nx-chat-head-title"><span className="nx-chat-title">没有打开的会话</span></div>
+          </div>
+        </div>
+        <div className="nx-chat-empty">回书架挑一本书，或者开始一个新故事。</div>
+      </div>
+    );
+  }
+
+  const menuItemsFor = (m: Message) => {
+    if (m.role === "user") {
+      return [
+        { label: "编辑并重新发送", onClick: () => { setEditingId(m.id); setEditValue(m.content); } },
+        {
+          label: "复制",
+          onClick: () => {
+            void navigator.clipboard.writeText(m.content);
+            notify("已复制");
+          },
+        },
+        { label: "删除", danger: true, onClick: () => handleDeleteMessage(m.id) },
+      ];
+    }
+    return [
+      {
+        label: "复制",
+        onClick: () => {
+          void navigator.clipboard.writeText(m.content);
+          notify("已复制");
+        },
+      },
+      { label: "编辑这段", onClick: () => { setEditingId(m.id); setEditValue(m.content); } },
+      {
+        label: "从这里分出新故事线",
+        note: "把到这里为止的内容复制成一条新的故事线，原来的故事不受影响。",
+        onClick: () => setBranchId(m.id),
+      },
+      { label: "删除", danger: true, onClick: () => handleDeleteMessage(m.id) },
+    ];
+  };
+
+  return (
+    <div className="nx-chat">
+      <ChatHeader
+        session={activeSession}
+        volumes={volumes}
+        chapterNo={chapter.chapterNo}
+        chapterName={chapter.chapterName}
+        isBlank={isBlank}
+        readOnly={readOnly}
+        onBack={() => setSimpleRoute("home")}
+        onRenameRequest={() => {
+          setRenameValue(activeSession.title);
+          setRenameOpen(true);
+        }}
+        onSwitchVolume={(id) => setActive(id)}
+        onOpenSetup={() => setStoryOpen(true)}
+        onOpenModel={() => setModelOpen(true)}
+        onExport={() => void handleExport()}
+        onSettings={() => {
+          setSimpleRoute("settings");
+          setSettingsOpen(true);
+        }}
+        onDelete={() => setDeleting(true)}
+        onNewVolume={() => setConfirmNewVolume(true)}
+      />
+
+      {compressing && (
+        <div className="nx-chat-progress">
+          <span className="nx-chat-progress-dot" />
+          <span>
+            正在整理成第 {volumeNo + 1} 卷……{compressStage === "extracting" ? "（记录角色中）" : compressStage === "summarizing" ? "（生成摘要中）" : ""}
+          </span>
+          <button type="button" className="nx-link" onClick={stopCompress}>停止</button>
+        </div>
+      )}
+
+      <div className="nx-chat-scroll" ref={scrollRef} data-chat-scroll>
+        <div className="nx-chat-body">
+          {volumeNo > 1 && <div className="nx-vol-divider">第 {volumeNo} 卷</div>}
+
+          {loadingMessages && <p className="nx-muted nx-chat-loading">正在载入……</p>}
+
+          {!loadingMessages && visible.length === 0 && !openingActive && (
+            <div className="nx-chat-empty">
+              {isBlank ? (
+                <>
+                  <h2>{FREE_CHAT_EMPTY_TITLE}</h2>
+                  <p>{FREE_CHAT_EMPTY_SUB}</p>
+                </>
+              ) : (
+                <>
+                  <h2>故事开始了</h2>
+                  <p>写下你接下来要做的事，或者直接点推荐</p>
+                </>
+              )}
+            </div>
+          )}
+
+          {(() => {
+            let lastChapter: string | null = null;
+            let lastChapterNo = 0;
+            return visible.map((m) => {
+              const isLastAssistant = m.id === lastAssistantId;
+              const highlight = targetMessageId === m.id && targetKeyword ? targetKeyword : "";
+
+              let divider: React.ReactNode = null;
+              if (m.role === "assistant" && m.sceneAnalysis && hasFormat) {
+                const title = parseSceneAnalysis(m.sceneAnalysis)?.chapterTitle?.trim() || null;
+                if (title && title !== lastChapter) {
+                  lastChapter = title;
+                  lastChapterNo += 1;
+                  divider = (
+                    <div className="nx-chapter-divider" key={`ch-${m.id}`}>
+                      <span>第 {lastChapterNo} 章 · {title}</span>
+                    </div>
+                  );
+                }
+              }
+
+              if (m.role === "assistant" && m.error) {
+                return (
+                  <div key={m.id}>
+                    {divider}
+                    <ErrorCard error={m.error} allowAutoRetry={!!m.errorAutoRetry} onAction={(action) => {
+                      if (action === "retry") void regenerate(m.id);
+                      else if (action === "reenterKey") {
+                        setSimpleRoute("settings");
+                        setSettingsOpen(true);
+                      } else if (action === "switchModel" || action === "switchVisionModel") {
+                        setModelOpen(true);
+                      } else if (action === "topup") {
+                        const url = topupUrlOf(provider?.type);
+                        if (url) void openExternalUrl(url);
+                      }
+                    }} />
+                  </div>
+                );
+              }
+
+              if (m.role === "assistant" && !m.content && !(m.tools && m.tools.length > 0)) {
+                return null;
+              }
+
+              if (editingId === m.id) {
+                return (
+                  <div key={m.id} className="nx-edit">
+                    <textarea
+                      className="nx-edit-area"
+                      value={editValue}
+                      onChange={(e) => setEditValue(e.target.value)}
+                      autoFocus
+                      rows={Math.max(2, editValue.split("\n").length)}
+                    />
+                    <div className="nx-edit-ops">
+                      <button type="button" className="nx-btn" onClick={() => setEditingId(null)}>取消</button>
+                      {m.role === "user" && (
+                        <button
+                          type="button"
+                          className="nx-btn nx-btn--primary"
+                          onClick={() => {
+                            setEditingId(null);
+                            void editAndSend(m.id, editValue);
+                          }}
+                          disabled={!editValue.trim()}
+                        >
+                          发送
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="nx-btn"
+                        onClick={() => {
+                          setEditingId(null);
+                          void editMessage(m.id, editValue);
+                        }}
+                        disabled={!editValue.trim()}
+                      >
+                        保存
+                      </button>
+                    </div>
+                  </div>
+                );
+              }
+
+              const showActions = menuMsgId === m.id;
+              const thinking = m.thinking;
+              const thinkOpen = thinkingOpen.includes(m.id);
+
+              return (
+                <div
+                  key={m.id}
+                  data-msg-id={m.id}
+                  className={"nx-msg nx-msg--" + m.role + (highlight ? " nx-msg-highlight" : "")}
+                  onMouseEnter={() => { if (!showActions) setMenuMsgId((cur) => (cur === null ? cur : cur)); }}
+                  onTouchStart={() => startLongPress(m.id)}
+                  onTouchEnd={endLongPress}
+                  onTouchMove={endLongPress}
+                >
+                  {divider}
+                  {m.role === "assistant" ? (
+                    <div className="nx-msg-ai">
+                      {(thinking || isLastAssistant) && (
+                        <div className="nx-msg-head">
+                          {thinking ? (
+                            <button
+                              type="button"
+                              className="nx-think-toggle"
+                              onClick={() => setThinkingOpen((o) => (thinkOpen ? o.filter((x) => x !== m.id) : [...o, m.id]))}
+                            >
+                              {thinkingSeconds[m.id]
+                                ? `AI 构思了 ${thinkingSeconds[m.id]} 秒`
+                                : thinking
+                                  ? "AI 的构思过程"
+                                  : "AI 正在构思"}
+                              <span className="nx-think-caret">{thinkOpen ? "▾" : "▸"}</span>
+                            </button>
+                          ) : null}
+                        </div>
+                      )}
+
+                      {thinkOpen && thinking && <div className="nx-think-body">{thinking}</div>}
+
+                      {m.content ? (
+                        isBlank ? (
+                          <div className="nx-msg-text nx-msg-text--sans" style={{ fontSize }}>
+                            {streaming && isLastAssistant ? (
+                              <StreamingText content={m.content} active />
+                            ) : (
+                              <MarkdownRender content={m.content} highlight={highlight} />
+                            )}
+                          </div>
+                        ) : (
+                          <div className="nx-msg-text nx-msg-text--serif" style={{ fontSize }}>
+                            {streaming && isLastAssistant ? (
+                              <StreamingText content={m.content} active />
+                            ) : (
+                              <span style={{ whiteSpace: "pre-wrap" }}>{m.content}</span>
+                            )}
+                          </div>
+                        )
+                      ) : (
+                        <div className="nx-typing">AI 正在构思<span className="nx-dots"><i /><i /><i /></span></div>
+                      )}
+
+                      {m.tools && m.tools.length > 0 && (
+                        <p className="nx-msg-tools">用了工具：{m.tools.join("、")}</p>
+                      )}
+
+                      {m.images && m.images.length > 0 && (
+                        <div className="nx-msg-images">
+                          {m.images.map((img, i) => <img key={i} src={img} alt={`附件 ${i + 1}`} />)}
+                        </div>
+                      )}
+
+                      <div className="nx-msg-bar">
+                        {isLastAssistant && !streaming && m.content && (
+                          <button type="button" className="nx-rewrite" onClick={() => void regenerate(m.id)}>
+                            <RotateCcw size={13} /> 重写
+                          </button>
+                        )}
+                        {!streaming && (
+                          <MessageActions items={menuItemsFor(m)} open={menuMsgId === m.id} onOpenChange={(v) => setMenuMsgId(v ? m.id : null)} />
+                        )}
+                      </div>
+
+                      {isLastAssistant && suggestions.length > 0 && !streaming && (
+                        <div className="nx-suggest">
+                          <span className="nx-suggest-title"><Sparkles size={13} /> 你可以：</span>
+                          <div className="nx-suggest-list">
+                            {suggestions.map((s, i) => (
+                              <button key={i} type="button" className="nx-suggest-btn" onClick={() => handleSuggest(s)}>
+                                {s}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="nx-msg-user-wrap">
+                      <div className="nx-msg-user" style={{ fontSize: fontSize }}>
+                        {m.images && m.images.length > 0 && (
+                          <div className="nx-msg-images">
+                            {m.images.map((img, i) => <img key={i} src={img} alt={`附件 ${i + 1}`} />)}
+                          </div>
+                        )}
+                        {highlight ? <span>{m.content}</span> : <span style={{ whiteSpace: "pre-wrap" }}>{m.content}</span>}
+                      </div>
+                      {!streaming && (
+                        <MessageActions items={menuItemsFor(m)} open={menuMsgId === m.id} onOpenChange={(v) => setMenuMsgId(v ? m.id : null)} />
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            });
+          })()}
+
+          {openingActive && !visible.some((m) => m.role === "assistant" && m.content) && (
+            <div className="nx-opening">
+              <span className="nx-opening-spinner" />
+              规则书生成中...
+            </div>
+          )}
+        </div>
+      </div>
+
+      {longStoryHint && longStoryHint.sessionId === activeSession.id && !isBlank && !compressing && (
+        <div className="nx-longtip">
+          <span>故事很长了，要不要把前面的剧情整理成新的一卷？（整理时会记住剧情，原会话只读）</span>
+          <div className="nx-longtip-ops">
+            <button
+              type="button"
+              className="nx-btn nx-btn--primary"
+              onClick={() => {
+                useUIStore.getState().setLongStoryHint(null);
+                void runCompression(activeSession.id);
+              }}
+            >
+              整理成新卷
+            </button>
+            <button
+              type="button"
+              className="nx-btn"
+              onClick={() => {
+                useUIStore.getState().setLongStoryHint(null);
+                useUIStore.getState().markCompressDeclined();
+              }}
+            >
+              以后再说
+            </button>
+          </div>
+        </div>
+      )}
+
+      <Composer
+        isBlank={isBlank}
+        value={input}
+        onChange={setInput}
+        onSend={handleSend}
+        onStop={stopStreaming}
+        busy={busy}
+        disabled={readOnly || compressing}
+        attachments={attachments}
+        onAttachmentsChange={setAttachments}
+        webSearchOn={webSearchOn}
+        onToggleWebSearch={(on) => setSessionWebSearch(activeSession.id, on)}
+        supportsImages={supportsImages}
+        toolsUnsupported={toolsUnsupported}
+        readOnly={readOnly}
+        readOnlyVolume={volumeNo}
+        onGoLatest={() => {
+          const latest = group?.latest;
+          if (latest) setActive(latest.id);
+        }}
+      />
+
+      {undo && (
+        <div className="nx-toast" role="status">
+          <span>已删除「{undo.title}」</span>
+          <button type="button" className="nx-toast-undo" onClick={handleUndoDelete}>撤销</button>
+        </div>
+      )}
+
+      {renameOpen && (
+        <div className="nx-panel-mask" onClick={() => setRenameOpen(false)}>
+          <div className="nx-sheet" onClick={(e) => e.stopPropagation()}>
+            <div className="nx-panel-head">
+              <span className="nx-panel-title">重命名</span>
+              <button type="button" className="nx-iconbtn" aria-label="关闭" onClick={() => setRenameOpen(false)}><X size={18} /></button>
+            </div>
+            <input
+              className="nx-input nx-rename-input"
+              value={renameValue}
+              autoFocus
+              onChange={(e) => setRenameValue(e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Enter") handleSaveRename(); }}
+            />
+            <button type="button" className="nx-btn nx-btn--primary" onClick={handleSaveRename} disabled={!renameValue.trim()}>
+              保存
+            </button>
+          </div>
+        </div>
+      )}
+
+      {deleting && (
+        <ConfirmDialog
+          title="删除这个故事"
+          message="删除后会回到书架，5 秒内可以撤销。"
+          confirmLabel="删除"
+          cancelLabel="取消"
+          onConfirm={handleDeleteStory}
+          onCancel={() => setDeleting(false)}
+        />
+      )}
+
+      {confirmNewVolume && (
+        <ConfirmDialog
+          title="整理成新卷"
+          message="会把前面的剧情整理成新的一卷，原会话变成只读。整理期间无法发送消息。"
+          confirmLabel="开始整理"
+          cancelLabel="取消"
+          onConfirm={() => {
+            setConfirmNewVolume(false);
+            void runCompression(activeSession.id);
+          }}
+          onCancel={() => setConfirmNewVolume(false)}
+        />
+      )}
+
+      {branchId && (
+        <ConfirmDialog
+          title="从这里分出新故事线"
+          message="把到这里为止的内容复制成一条新的故事线，原来的故事不受影响。"
+          confirmLabel="创建分支"
+          cancelLabel="取消"
+          onConfirm={() => {
+            const id = branchId;
+            setBranchId(null);
+            void branchFromMessage(activeSession.id, id);
+          }}
+          onCancel={() => setBranchId(null)}
+        />
+      )}
+
+      {compressPrompt && compressPromptCallbacks && (
+        <ConfirmDialog
+          title="对话较长，建议保存记忆"
+          message={`当前会话已有 ${compressPrompt.count} 条消息，预计消耗约 ${compressPrompt.estimatedTokens} token。整理期间无法操作，是否整理？`}
+          confirmLabel="整理"
+          cancelLabel="暂不"
+          onConfirm={compressPromptCallbacks.onConfirm}
+          onCancel={compressPromptCallbacks.onCancel}
+        />
+      )}
+
+      {storyOpen && (
+        <StoryPanel session={activeSession} messages={messages} onClose={() => setStoryOpen(false)} />
+      )}
+      {modelOpen && <ModelSheet session={activeSession} onClose={() => setModelOpen(false)} />}
+    </div>
+  );
+}
