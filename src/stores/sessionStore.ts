@@ -36,7 +36,11 @@ function hydrateSessionHeavyFields(
     if (s?.parentId) {
       await hydrateSessionHeavyFields(s.parentId, get, set);
     }
-  })().catch((e) => console.error("[db] loadSessionHeavyFields failed:", e));
+  })().catch((e) => {
+    // 失败不缓存：否则该会话永远不会再重试加载
+    hydrateTasks.delete(id);
+    console.error("[db] loadSessionHeavyFields failed:", e);
+  });
   hydrateTasks.set(id, task);
   return task;
 }
@@ -251,7 +255,15 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     try {
       const sessions = await loadSessions();
       const favorites = await loadFavorites();
+      // 会话列表被整体替换（含导入备份后重新水合）：旧的大字段加载缓存全部失效，
+      // 否则 ensureSessionHydrated 会误以为已加载，导致 archive/摘要/临时条目为空
+      hydrateTasks.clear();
+      const activeId = get().activeId;
       set({ sessions, favorites, loaded: true });
+      // 列表只含轻量字段：当前会话需立即补加载大字段
+      if (activeId && sessions.some((s) => s.id === activeId)) {
+        void hydrateSessionHeavyFields(activeId, get, set);
+      }
     } catch (e) {
       console.error("[db] loadSessions failed:", e);
       set({ loaded: true });
