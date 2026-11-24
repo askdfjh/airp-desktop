@@ -773,8 +773,16 @@ export function useChat() {
             resolve({ content: finalContent, thinking: finalThinking, messageId: placeholderMsg.id });
           } catch (err: unknown) {
             if (err instanceof Error && err.name === "AbortError") {
-              // 中止也要结算 Promise：先把 pending 增量刷进 state，再落库
               flush(true);
+              // 停止时还没有任何输出：删掉占位消息，避免空 assistant 消息留在历史里干扰后续请求
+              if (!finalContent.trim() && !finalThinking.trim()) {
+                setMessages((prev) => prev.filter((m) => m.id !== placeholderMsg.id));
+                messagesRef.current = messagesRef.current.filter((m) => m.id !== placeholderMsg.id);
+                bg(deleteMessageDb(placeholderMsg.id), "useChat:deleteEmptyAborted");
+                resolve({ content: "", thinking: "", messageId: placeholderMsg.id });
+                return;
+              }
+              // 中止也要结算 Promise：先把 pending 增量刷进 state，再落库
               bg(updateMessageContent(placeholderMsg.id, finalContent), "useChat:saveContent");
               if (finalThinking) bg(updateMessageThinking(placeholderMsg.id, finalThinking), "useChat:saveThinking");
               resolve({ content: finalContent, thinking: finalThinking, messageId: placeholderMsg.id });
