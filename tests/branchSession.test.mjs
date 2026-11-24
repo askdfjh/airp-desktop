@@ -61,4 +61,23 @@ test("脏数据修复：同一本书里重复卷号，保留最早的一条", ()
   assert.equal(fixes[0].id, "dup");
   assert.equal(fixes[0].chainId, "dup");
   assert.match(fixes[0].title, /另一条故事线/);
+  assert.deepEqual(fixes[0].ids, ["dup"]);
+});
+
+test("脏数据修复：分支后续卷沿 parentId 一起迁到新书，不留在原书", () => {
+  const v1 = session({ id: "v1", chainIndex: 1, createdAt: 1000 });
+  const v2 = session({ id: "v2", chainIndex: 2, parentId: "v1", createdAt: 2000 });
+  const v3 = session({ id: "v3", chainIndex: 3, parentId: "v2", createdAt: 3000, updatedAt: 4000 });
+  const dup = session({ id: "dup", chainIndex: 3, parentId: "v2", createdAt: 8000, updatedAt: 9000 });
+  const dupNext = session({ id: "dup-next", chainIndex: 4, parentId: "dup", createdAt: 10000, updatedAt: 10000 });
+  const fixes = findDuplicateVolumeFixes([v1, v2, v3, dup, dupNext]);
+  assert.equal(fixes.length, 1);
+  assert.deepEqual(fixes[0].ids.sort(), ["dup", "dup-next"]);
+
+  const fixed = [v1, v2, v3, ...fixes[0].ids.map((id) => ({ ...([dup, dupNext].find((s) => s.id === id)), chainId: "dup" }))];
+  const groups = groupSessions(fixed, []);
+  const original = groups.find((g) => g.key === "book-a");
+  const branch = groups.find((g) => g.key === "dup");
+  assert.equal(original.latest.id, "v3", "原书最新卷仍是第 3 卷，不被分支后续卷顶掉");
+  assert.equal(branch.latest.id, "dup-next", "分支后续卷归到分支书");
 });

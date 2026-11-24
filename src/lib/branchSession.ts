@@ -38,33 +38,66 @@ export function branchSessionFields(source: Session, newId: string, now: number)
 }
 
 export interface DuplicateVolumeFix {
+  /** 分支根会话，标题加“另一条故事线” */
   id: string;
+  /** 分支根的新 chainId（用自己的 id） */
   chainId: string;
   title: string;
+  /** 需要一起迁移的会话：分支根 + 沿 parentId 找到的同 chain 后代续卷 */
+  ids: string[];
 }
 
 /**
  * 修复 UR1 之前留下的脏数据：同一 chainId 下 chainIndex 重复的会话。
  * 保留最早创建的一条，其余改成各自一本书，并给标题加后缀。
+ * 分支之后续写的卷（parentId 指向分支根）如果还挂在原 chainId 下，也一起迁移，
+ * 否则会把原书的新一卷顶掉，且打开分支后续卷时仍串回原书。
  */
 export function findDuplicateVolumeFixes(sessions: Session[]): DuplicateVolumeFix[] {
   const seen = new Map<string, Set<number>>();
   const ordered = [...sessions].sort((a, b) => (a.createdAt ?? 0) - (b.createdAt ?? 0));
+  const byId = new Map(ordered.map((s) => [s.id, s]));
+  const claimed = new Set<string>();
   const fixes: DuplicateVolumeFix[] = [];
+
+  const collectDescendants = (root: Session, chainId: string): Session[] => {
+    const out = [root];
+    for (const s of ordered) {
+      if (s.id === root.id) continue;
+      if ((s.chainId ?? s.id) !== chainId) continue;
+      let cur: Session | undefined = s;
+      let guard = 0;
+      while (cur?.parentId && guard < 200) {
+        if (cur.parentId === root.id) {
+          out.push(s);
+          break;
+        }
+        cur = byId.get(cur.parentId);
+        guard += 1;
+      }
+    }
+    return out;
+  };
+
   for (const s of ordered) {
     const key = s.chainId ?? s.id;
     const idx = s.chainIndex ?? 1;
     const set = seen.get(key) ?? new Set<number>();
-    if (set.has(idx)) {
-      fixes.push({
-        id: s.id,
-        chainId: s.id,
-        title: s.title.includes("另一条故事线") ? s.title : `${s.title} · 另一条故事线`,
-      });
-    } else {
+    if (!set.has(idx)) {
       set.add(idx);
       seen.set(key, set);
+      continue;
     }
+    if (claimed.has(s.id)) continue;
+
+    const moved = collectDescendants(s, key);
+    moved.forEach((x) => claimed.add(x.id));
+    fixes.push({
+      id: s.id,
+      chainId: s.id,
+      title: s.title.includes("另一条故事线") ? s.title : `${s.title} · 另一条故事线`,
+      ids: moved.map((x) => x.id),
+    });
   }
   return fixes;
 }
