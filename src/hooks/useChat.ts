@@ -28,6 +28,7 @@ import { buildCharacterContext, type LoadedExtractedCard } from "@/lib/character
 let lastSceneFailNotifyAt = 0;
 import { maybePromptCompress, isPostCompress, runCompression, consumePendingAutoCompress } from "@/lib/contextCompress";
 import { classifyChatError } from "@/lib/friendlyError";
+import { maxTokensOfReplyLength } from "@/lib/simpleSettingsMap";
 
 /** 回复长度指令（追加到第一条 system 消息末尾，并注明"以本条为准"）；medium 不追加 */
 function replyLengthInstruction(len: "short" | "medium" | "long"): string {
@@ -741,8 +742,8 @@ export function useChat() {
               if (p.presencePenalty !== 0) genParams.presence_penalty = p.presencePenalty;
               if (p.frequencyPenalty !== 0) genParams.frequency_penalty = p.frequencyPenalty;
               if (p.maxTokens > 0) genParams.max_tokens = p.maxTokens;
-              // 回复长度=短：预设未写上限时给一个硬上限，配合正文里的"约 300 字"指令
-              else if (useUIStore.getState().replyLength === "short") genParams.max_tokens = 1024;
+              // 回复长度（简洁设置）：短/适中/长 = 800/1600/3200，配合正文里的字数指令（规划 6.5）
+              else genParams.max_tokens = maxTokensOfReplyLength(useUIStore.getState().replyLength);
             }
             for await (const chunk of chatStream(
               apiMessages,
