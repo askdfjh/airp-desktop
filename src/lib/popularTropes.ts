@@ -1,4 +1,5 @@
-import type { WorldAudience } from "@/lib/worldAudience";
+import type { WorldAudience } from "./worldAudience.ts";
+import { pickRandom, type Rng } from "./openingRandomizer.ts";
 
 export type WorldviewId =
   | "modern"
@@ -425,6 +426,18 @@ export function pickDeterministicTrope(params: {
   return pool[signature % pool.length];
 }
 
+/** AI 即兴：从完整兼容池随机抽一个叙事引擎，不再固定前三项 */
+export function pickRandomCompatibleTrope(
+  params: {
+    worldviewId?: string | null;
+    audience?: WorldAudience | null;
+    worldText?: string;
+  },
+  rng?: Rng,
+) {
+  return pickRandom(getCompatibleTropes(params), rng) ?? null;
+}
+
 export function buildTropeSystemPrompt(params: {
   tropeId: HotTropeId | string | null | undefined;
   worldviewId?: string | null;
@@ -459,16 +472,21 @@ export function buildHotTropeHint(params: {
   worldName: string;
   worldviewId?: string | null;
   tropeId?: HotTropeId | string | null;
+  rng?: Rng;
 }) {
   const selected = getTropeById(params.tropeId);
   if (selected) {
     return buildTropeSystemPrompt({ tropeId: selected.id, worldviewId: params.worldviewId });
   }
 
-  const picks = getCompatibleTropes({ worldviewId: params.worldviewId, audience: params.audience })
-    .slice(0, 3);
-  return (
-    `【题材方向】可从这些热门题材中抽象借用其叙事引擎：${picks.map((t) => t.label).join("、")}。\n` +
-    `只借用“开局钩子/节奏/冲突结构”，不要出现任何具体作品名称、人物、组织或专有设定。`
+  // 没有显式题材时，从完整兼容池随机选一个叙事引擎并直接采用；
+  // 之前这里取前 3 个让模型“自己选”，实际导致每次开局都落回同样三条。
+  const picked = pickRandomCompatibleTrope(
+    { worldviewId: params.worldviewId, audience: params.audience },
+    params.rng,
   );
+  if (picked) {
+    return buildTropeSystemPrompt({ tropeId: picked.id, worldviewId: params.worldviewId });
+  }
+  return "【题材方向】本次不绑定固定热门题材，请从世界规则与主角处境中自然生长出第一处冲突，避免套用任何具体作品桥段。";
 }

@@ -8,6 +8,7 @@ import { useGenerationStore } from "@/stores/generationStore";
 import { useSessionStore, ensureSessionHydrated } from "@/stores/sessionStore";
 import { useUIStore } from "@/stores/uiStore";
 import { registerBackHandler } from "@/lib/androidBack";
+import { resolveAutoStyleForSession } from "@/lib/styleMatcher";
 
 type Tab = "scene" | "cast" | "world" | "style";
 
@@ -112,6 +113,9 @@ export function StoryPanel({
   })();
 
   const currentStyle = session.stylePresetId ?? null;
+  const autoStyleId = resolveAutoStyleForSession(session);
+  const autoStyleName =
+    presets.find((p) => p.id === autoStyleId)?.name ?? "平衡叙事";
 
   return (
     <div className="nx-panel-mask" onClick={onClose}>
@@ -222,8 +226,8 @@ export function StoryPanel({
                 className={"nx-style" + (currentStyle === null ? " on" : "")}
                 onClick={() => setStylePreset(session.id, null)}
               >
-                <span className="nx-style-n">自动匹配</span>
-                <span className="nx-style-d">跟随设置里的全局文风</span>
+                <span className="nx-style-n">自动匹配 · {autoStyleName}</span>
+                <span className="nx-style-d">按当前题材与视角匹配文风；点此恢复自动</span>
                 {currentStyle === null && <Check size={14} />}
               </button>
               {presets.filter((p) => !!p.outputStyle?.trim() && p.id !== "player-control").map((p) => (

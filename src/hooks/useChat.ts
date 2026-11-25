@@ -8,6 +8,7 @@ import { buildNarrativeGuard, buildProgressionGuard } from "@/lib/narrativeGuard
 import { estimateTokens } from "@/lib/characterExtract";
 import { logError } from "@/lib/appLog";
 import { enqueueSerialWrite } from "@/lib/writeQueue";
+import { resolveAutoStyleForSession } from "@/lib/styleMatcher";
 import { SessionRequestLifecycle } from "@/lib/sessionRequestLifecycle";
 import { bg } from "@/lib/bg";
 import { useProviderStore } from "@/stores/providerStore";
@@ -334,11 +335,17 @@ export function useChat() {
       if (!sessionIsBlank && activeInjections.length > 0) {
         result.push({ role: "system", content: activeInjections.join("\n\n") });
       }
-        // 文风预设按会话（UI4-1）：会话显式选了就用它，null 走全局（自动匹配）
+        // 文风预设按会话（UI4-1）：显式绑定优先；冒险故事未绑定时按题材自动匹配；
+        // 空白排版会话才回落到全局预设，避免“自动匹配”再次变成跟随全局。
         const genState = useGenerationStore.getState();
+        const autoStyleId = !sessionIsBlank && session
+          ? resolveAutoStyleForSession({ genre: session.genre, systemPrompt: session.systemPrompt })
+          : null;
         const sessionPreset = session?.stylePresetId
           ? genState.presets.find((p) => p.id === session.stylePresetId)
-          : activeGenPreset;
+          : sessionIsBlank
+            ? activeGenPreset
+            : genState.presets.find((p) => p.id === autoStyleId) ?? activeGenPreset;
         const styleInstr = !sessionIsBlank && sessionPreset?.outputStyle?.trim()
           ? `\n\n【输出风格】${sessionPreset.outputStyle.trim()}`
           : "";
@@ -795,11 +802,18 @@ export function useChat() {
             const genParams: Record<string, unknown> = {};
             const uiState = useUIStore.getState();
             const genState = useGenerationStore.getState();
-            // 文风/视角：故事已绑定预设时优先用故事预设，未绑定才回落到全局。
+            // 文风/视角：故事已绑定预设时优先用故事预设；未绑定则按题材自动匹配。
             // 经典与简洁界面必须同源，否则正文提示词按故事、温度按全局会互相打架。
-            const storyPreset = sessionForGen?.stylePresetId
+            let storyPreset = sessionForGen?.stylePresetId
               ? genState.presets.find((x) => x.id === sessionForGen.stylePresetId)
               : undefined;
+            if (!storyPreset && sessionForGen && !sessionIsBlank) {
+              const autoStyleId = resolveAutoStyleForSession({
+                genre: sessionForGen.genre,
+                systemPrompt: sessionForGen.systemPrompt,
+              });
+              storyPreset = genState.presets.find((x) => x.id === autoStyleId);
+            }
             const p = presetForStory(storyPreset, activeGenPreset);
             Object.assign(
               genParams,

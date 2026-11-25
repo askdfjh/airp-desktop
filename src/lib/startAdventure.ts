@@ -8,7 +8,7 @@ import { useGenerationStore } from "@/stores/generationStore";
 import type { WorldBook } from "@/types";
 import { PRESET_WORLDS, WORLD_BOOK_MAP } from "@/components/Onboarding/WorldSelect";
 import { getWorldOpeningScenario, getCustomBookOpeningScenario, getCustomBookOpeningScenarios } from "@/lib/worldOpeningScenarios";
-import { buildHotTropeHint, buildTropeOpeningDirective, buildTropeSystemPrompt } from "@/lib/popularTropes";
+import { buildHotTropeHint, buildTropeOpeningDirective, buildTropeSystemPrompt, pickRandomCompatibleTrope } from "@/lib/popularTropes";
 import { getTopicOpeningScenario, getTopicOpeningScenarios } from "@/lib/topicOpenings";
 import { getTopicScheme, getTopicSchemesByAudience } from "@/lib/topicSchemes";
 import { getWorldFoundation } from "@/lib/worldFoundations";
@@ -18,8 +18,11 @@ import {
   buildProtagonistPrompt,
   defaultPlayerNameForAudience,
   inferWorldBookAudience,
+  resolveEffectiveAudience,
   type WorldAudience,
 } from "@/lib/worldAudience";
+import { buildOpeningBrief, formatOpeningBrief, openingBriefDirective, pickRandom, randomAudience } from "@/lib/openingRandomizer";
+import { resolveAutoStylePresetId } from "@/lib/styleMatcher";
 
 /** 开局参数（规范 UI3-2）：原来由 uiStore 的 selected* 字段读取，改为显式传入 */
 export interface StartAdventureOptions {
@@ -33,6 +36,8 @@ export interface StartAdventureOptions {
   mode?: "player" | "novel" | "custom" | null;
   characterId?: string | null;
   playerName?: string;
+  /** 名字是系统骰子生成的：只做称呼，不能反过来决定主角性别 */
+  playerNameIsGenerated?: boolean;
   /** 开局场景；"random" = 从当前题材的开局池随机，"ai" = AI 即兴 */
   scenarioId?: string | "random" | "ai";
 }
@@ -47,7 +52,7 @@ export async function startAdventure(opts: StartAdventureOptions): Promise<strin
   const ui = useUIStore.getState();
   const isSimple = ui.uiMode === "simple";
 
-  // ===== “随便来一个”：复用原随机开局逻辑（世界、主角、场景随机；视角固定玩家视角） =====
+  // ===== “随便来一个”：频道、题材、世界、基础规则块随机；第一幕交给 AI 即兴 =====
   let worldId = opts.worldId;
   let topicSchemeId = opts.topicSchemeId ?? null;
   let mainEntryId = opts.mainEntryId ?? null;
@@ -55,6 +60,7 @@ export async function startAdventure(opts: StartAdventureOptions): Promise<strin
   let characterId = opts.characterId ?? null;
   let mode: "player" | "novel" | "custom" | null = opts.mode === undefined ? "player" : opts.mode;
   let scenarioId = opts.scenarioId;
+  let audienceFilter = ui.onboardingAudience;
 
   if (worldId === "random") {
     const resolved = resolveRandomSetup(ui.onboardingAudience);
@@ -66,6 +72,8 @@ export async function startAdventure(opts: StartAdventureOptions): Promise<strin
     characterId = resolved.characterId;
     scenarioId = resolved.scenarioId;
     mode = "player";
+    // 随机开局会改写频道；重新读 store，避免继续用上面的旧快照
+    audienceFilter = useUIStore.getState().onboardingAudience;
     // 经典界面沿用原行为；简洁界面的视角随故事走，不在这里改全局文风
     if (!isSimple) useGenerationStore.getState().setActivePreset("player-control");
   }
@@ -75,19 +83,7 @@ export async function startAdventure(opts: StartAdventureOptions): Promise<strin
     useGenerationStore.getState().setActivePreset("player-control");
   }
 
-  // V2：简洁界面的文风/视角跟着故事走
-  let storyStylePresetId: string | null = null;
-  if (isSimple) {
-    if (mode === "player") {
-      storyStylePresetId = "player-control";
-    } else {
-      const autoPool = useGenerationStore.getState().presets.filter((p) =>
-        ["balanced", "creative", "roleplay", "longform", "stable"].includes(p.id),
-      );
-      storyStylePresetId = stylePresetId || autoPool[Math.floor(Math.random() * autoPool.length)]?.id || null;
-    }
-    stylePresetId = storyStylePresetId;
-  }
+  // V2：简洁界面的文风/视角跟着故事走；文风解析在频道确定后进行（自动匹配需要题材/频道）
 
   const worldState = useWorldStore.getState();
   // 规则书激活推迟到这里（最后一步点“开始”才执行）：中途退出开局流程不改变任何世界状态。
@@ -112,21 +108,40 @@ export async function startAdventure(opts: StartAdventureOptions): Promise<strin
     worldviewIdForBase(worldId) ||
     worldId ||
     "custom";
-  const selectedAudience: WorldAudience | null =
-    ui.onboardingAudience === "male" || ui.onboardingAudience === "female"
-      ? ui.onboardingAudience
-      : selectedPresetWorld?.gender ?? (selectedBook ? inferWorldBookAudience(selectedBook) : null);
+  const selectedAudience: WorldAudience | null = resolveEffectiveAudience({
+    uiAudience: audienceFilter,
+    topicAudience: topic?.audience,
+    worldAudience: selectedPresetWorld?.gender ?? (selectedBook ? inferWorldBookAudience(selectedBook) : null),
+  });
+
+  const selectedTropeId = useUIStore.getState().selectedTropeId;
+
+  // 文风：玩家视角固定 player-control；其余“自动匹配”按题材精确映射，不再随机抽预设。
+  // 用户显式选的文风优先，两套界面都写入故事，正文提示词与采样参数同源。
+  const storyStylePresetId: string | null =
+    mode === "player"
+      ? "player-control"
+      : stylePresetId ||
+        resolveAutoStylePresetId({
+          topicSchemeId,
+          tropeId: selectedTropeId,
+          genre: topic?.label ?? selectedPresetWorld?.name ?? selectedBook?.name,
+          worldId,
+          mode,
+        });
+  stylePresetId = storyStylePresetId;
 
   // 开局场景：默认 / 从列表选（显式 id）/ 随机 / AI 即兴
-  const scenarioPool = resolvedScenarioPool(topicSchemeId, worldId, ui.onboardingAudience, selectedBook);
+  const scenarioAudience = selectedAudience ?? audienceFilter;
+  const scenarioPool = resolvedScenarioPool(topicSchemeId, worldId, scenarioAudience, selectedBook);
   if (scenarioId === "random") {
-    const picked = scenarioPool[Math.floor(Math.random() * scenarioPool.length)];
+    const picked = pickRandom(scenarioPool);
     scenarioId = picked?.id ?? "ai-random";
   } else if (scenarioId === "ai") {
     scenarioId = "ai-random";
   }
   const selectedScenario = scenarioId
-    ? getTopicOpeningScenario(topicSchemeId, scenarioId, worldId, ui.onboardingAudience) ||
+    ? getTopicOpeningScenario(topicSchemeId, scenarioId, worldId, scenarioAudience) ||
       useOnboardingStore.getState().getScenarioById(scenarioId) ||
       getWorldOpeningScenario(selectedBook, scenarioId) ||
       getCustomBookOpeningScenario(selectedBook, scenarioId)
@@ -146,9 +161,9 @@ export async function startAdventure(opts: StartAdventureOptions): Promise<strin
   const selectedWorldName = selectedPresetWorld?.name ?? selectedBook?.name ?? null;
   // 热梗/题材提示：经典模式用 uiStore 里记下的题材名与热梗 id；
   // 快速开始页在调用前写入同样的字段，两条入口共用同一份提示词
-  const selectedTropeId = ui.selectedTropeId;
 
-  // 主角名：输入框 > 所选角色名 > 兜底
+  // 主角名：输入框 > 所选角色名 > 兜底。
+  // 名字只做称呼；频道与性别已写在提示词里，不能因为名字气质反向改性别。
   const typedPlayerName = (opts.playerName || "").trim();
   const playerName = typedPlayerName || characterName || defaultPlayerNameForAudience(selectedAudience);
   // 允许无角色/无场景/无模式直接开始：未选时用空 systemPrompt
@@ -158,12 +173,28 @@ export async function startAdventure(opts: StartAdventureOptions): Promise<strin
   const modePrompt = useOnboardingStore.getState().buildModePrompt(mode || "novel");
   const protagonistPrompt = buildProtagonistPrompt({
     playerName,
-    typedName: !!typedPlayerName || !!characterName,
+    typedName: !!typedPlayerName && !opts.playerNameIsGenerated,
     audience: selectedAudience,
+    characterBound: !!characterId && !!characterName,
+    generatedName: !!opts.playerNameIsGenerated && !characterName,
   });
-  const tropePrompt = selectedTropeId
+  // AI 开局只选一次题材引擎：系统提示与开局消息必须引用同一个，不能各自随机
+  const effectiveTropeId =
+    selectedTropeId ??
+    (isAIOpening
+      ? pickRandomCompatibleTrope({ worldviewId, audience: selectedAudience })?.id ?? null
+      : null);
+  // 每次 AI 开局附加一份全新的具体简报，避免同一提示词反复生成相似的“醒来/穿越”第一幕
+  const openingBrief = isAIOpening
+    ? buildOpeningBrief({
+        worldBaseId: foundation.id,
+        audience: selectedAudience ?? randomAudience(),
+      })
+    : null;
+  const openingBriefPrompt = openingBrief ? formatOpeningBrief(openingBrief) : "";
+  const tropePrompt = effectiveTropeId
     ? buildTropeSystemPrompt({
-        tropeId: selectedTropeId,
+        tropeId: effectiveTropeId,
         worldviewId,
       })
     : isAIOpening
@@ -182,7 +213,7 @@ export async function startAdventure(opts: StartAdventureOptions): Promise<strin
     ? `【风格修饰】整体气质参考「${selectedStylePresetName}」，但不得覆盖世界规则、基础规则块和题材引擎。`
     : "";
   const systemPrompt = isAIOpening
-    ? [mainEntryPrompt, modePrompt, protagonistPrompt, tropePrompt, stylePrompt].filter(Boolean).join("\n\n")
+    ? [mainEntryPrompt, modePrompt, protagonistPrompt, tropePrompt, openingBriefPrompt, stylePrompt].filter(Boolean).join("\n\n")
     : selectedScenario && mode
       ? selectedScenario.systemPromptTemplate.replace("{characterName}", playerName) +
         (mainEntryPrompt ? "\n\n" + mainEntryPrompt : "") +
@@ -200,9 +231,10 @@ export async function startAdventure(opts: StartAdventureOptions): Promise<strin
   const styleOpeningDirective = selectedStylePresetName
     ? `\n\n【风格】以「${selectedStylePresetName}」作为气质修饰。`
     : "";
-  const tropeOpeningDirective = buildTropeOpeningDirective({ tropeId: selectedTropeId, worldviewId });
+  const tropeOpeningDirective = buildTropeOpeningDirective({ tropeId: effectiveTropeId, worldviewId });
   const openingMessage = isAIOpening
-    ? useOnboardingStore.getState().buildAIOpeningMessage(selectedWorldName || "未知世界", playerName, mode || "novel", selectedAudience, selectedTropeId, worldviewId)
+    ? useOnboardingStore.getState().buildAIOpeningMessage(selectedWorldName || "未知世界", playerName, mode || "novel", selectedAudience, effectiveTropeId, worldviewId)
+      + (openingBrief ? openingBriefDirective(openingBrief) : "")
       + mainEntryOpeningDirective + styleOpeningDirective
     : selectedScenario
       ? selectedScenario.openingMessage.replace("{characterName}", playerName) + mainEntryOpeningDirective + tropeOpeningDirective + styleOpeningDirective
@@ -219,8 +251,8 @@ export async function startAdventure(opts: StartAdventureOptions): Promise<strin
     model: useProviderStore.getState().activeModel || "",
     thinkingEnabled: true,
     kind: "adventure" as const,
-    // V2：简洁界面的视角/文风随故事保存；经典界面保持 null（跟随全局）
-    stylePresetId: isSimple ? storyStylePresetId : null,
+    // 文风/视角随故事保存（简洁与经典一致）；自动匹配已解析为具体预设
+    stylePresetId: storyStylePresetId,
     // 规范 UR5：写入本次实际题材名（"随便来一个"时就是抽中的那个）
     genre: topic?.label ?? selectedPresetWorld?.name ?? null,
     createdAt: now,
@@ -259,16 +291,21 @@ function resolvedScenarioPool(
   return getTopicOpeningScenarios(topicSchemeId, worldId, audience);
 }
 
-/** “随便来一个”：世界、题材、主角、场景全部随机（原 OnboardingFlow.handleRandomStart 的选法） */
+/** “随便来一个”：频道、题材、世界、基础规则块全部随机，开局交给 AI 即兴（不再抽预设场景冒充随机） */
 function resolveRandomSetup(filter: "all" | "male" | "female") {
   const worldStore = useWorldStore.getState();
   const books = worldStore.books;
   const topicPool = getTopicSchemesByAudience(filter);
-  const topic = topicPool[Math.floor(Math.random() * topicPool.length)];
+  const topic = pickRandom(topicPool);
   if (!topic) return null;
 
+  // 通用题材在“全部”下随机定频道；专属题材强制使用自己的频道，避免女频题材生成男主
+  let audience: "male" | "female" =
+    filter === "male" || filter === "female" ? filter : randomAudience();
+  if (topic.audience === "male" || topic.audience === "female") audience = topic.audience;
+
   const basePool = [topic.worldBaseId, ...topic.expandableWorldBaseIds];
-  const worldBaseId = basePool[Math.floor(Math.random() * basePool.length)];
+  const worldBaseId = pickRandom(basePool) ?? topic.worldBaseId;
   const foundation = getWorldFoundation(worldBaseId);
   const baseBookId = foundation.builtinBookId;
   const bookId =
@@ -279,43 +316,27 @@ function resolveRandomSetup(filter: "all" | "male" | "female") {
   ui.setSelectedTopicScheme(topic.id, topic.label);
   ui.setSelectedWorld(worldBaseId, foundation.label);
   ui.setSelectedTrope(topic.tropeId, topic.label);
-  ui.setOnboardingAudience(filter);
+  ui.setOnboardingAudience(audience);
 
-  const chars = useCharacterStore.getState().characters.filter((c) => !c.isBuiltin);
-  let characterId: string | null = null;
-  if (chars.length > 0) {
-    const ch = chars[Math.floor(Math.random() * chars.length)];
-    characterId = ch.id;
-    ui.setSelectedCharacter(ch.id, ch.name);
-  } else {
-    ui.setSelectedCharacter(null, null);
-  }
+  // 随机开局不偷偷绑定角色卡：避免用户已填名字却被塞进另一张卡的性别/背景
+  ui.setSelectedCharacter(null, null);
 
   const selectedWorldBook = bookId ? books.find((b) => b.id === bookId) || null : null;
   const mainEntries = pickMainEntries(selectedWorldBook);
-  const pickedMainEntry = mainEntries.length > 0
-    ? mainEntries[Math.floor(Math.random() * mainEntries.length)]
-    : null;
+  const pickedMainEntry = pickRandom(mainEntries);
   ui.setSelectedMainEntry(pickedMainEntry?.id ?? null, pickedMainEntry?.title ?? null);
 
-  const stylePool = useGenerationStore.getState().presets.filter((p) => ["balanced", "creative", "roleplay", "longform", "stable"].includes(p.id));
-  const pickedStyle = stylePool[Math.floor(Math.random() * stylePool.length)];
-  if (pickedStyle) {
-    // 简洁界面的文风随故事保存，不改全局预设；经典界面保持原行为
-    if (ui.uiMode !== "simple") useGenerationStore.getState().setActivePreset(pickedStyle.id);
-    ui.setSelectedStylePreset(pickedStyle.id, pickedStyle.name);
-  }
-
-  const scenarios = getTopicOpeningScenarios(topic.id, worldBaseId, filter);
-  const sc = scenarios[Math.floor(Math.random() * scenarios.length)];
-  ui.setSelectedScenario(sc?.id ?? "ai-random", sc?.name ?? "AI 随机开局");
+  // 文风留空 → startAdventure 按题材做真正的自动匹配；不再 Math.random 抽一个
+  ui.setSelectedStylePreset(null, null);
+  // “随便来一个”就是 AI 即兴第一幕；预设“随机场景”只属于“开局场景”里的单独选项
+  ui.setSelectedScenario("ai-random", "AI 随机开局");
 
   return {
     worldId: worldBaseId,
     topicSchemeId: topic.id,
     mainEntryId: pickedMainEntry?.id ?? null,
-    stylePresetId: pickedStyle?.id ?? null,
-    characterId,
-    scenarioId: sc?.id ?? "ai-random",
+    stylePresetId: null,
+    characterId: null,
+    scenarioId: "ai-random" as const,
   };
 }

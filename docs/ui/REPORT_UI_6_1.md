@@ -129,6 +129,15 @@ tag：`ui-batch-6.1`、`v0.3.1`
 
 本轮限制：安卓系统返回只验证 `keyevent 4`，未在全面屏手势导航下逐项滑动；双指缩放无多指注入手段；安卓备份导出在 OPPO 文件选择器的 `content://` 写入仍会卡住（见 R2-3）。
 
+## 开局随机性与自动匹配修复（2026-11-25）
+
+- AI 即兴：删除 `getCompatibleTropes(...).slice(0, 3)`，改为完整兼容池随机选一个叙事引擎；每次 AI 开局再生成独立的场景/处境/异动/关系简报，带近期去重，避免连续开局落回同一模板。
+- “随便来一个”：频道、题材、世界底座、基础规则块全部随机；第一幕固定走 AI 随机简报，不再从预设场景池抽一个冒充随机；不再暗中随机绑定用户角色卡。
+- 自动文风：新增题材→预设映射，不再 `Math.random()` 抽；玩家视角固定 `player-control`。故事设置显示“自动匹配 · 实际文风”，正文提示词与采样参数共用同一解析。
+- 主角性别：频道优先级改为“用户明确选择 > 题材专属频道 > 世界推断”；男频固定男主、女频固定女主，随机名字只作称呼，不再让 AI 按名字反推性别。名字池按男女拆分，切换频道自动重抽，手动改名不覆盖。
+- 验证：typecheck ✅；lint 0 error（15 个既有 warning）；`node --test tests/*.test.mjs` 57 项 ✅（新增 8 项覆盖完整题材池、简报去重、文风映射、频道优先级、性别锁定、名字池）；`pnpm build` ✅；Android `.so` 重编 + Gradle `clean assembleArm64Release` ✅。
+- 真机验证：OPPO PLJ110 覆盖安装后，“随便来一个”生成《长丰夜雨》（雨夜宗祠、权谋烂摊子），女频娱乐圈生成《浮华暗战》（化妆间被临时换角、主角“如意”），男频重生小说视角生成《重返高考前夜》（第三人称“顾南川”），三个开局场景、人物与叙事结构均不同；小说视角故事设置显示“自动匹配 · 长篇叙事”。截图见 `docs/ui/screens/batch6.2/r3-*`。
+
 ## 0.3.2 安装包（含 R2）
 
 | 格式 | 文件 | 大小 | SHA-256 |
@@ -140,11 +149,11 @@ tag：`ui-batch-6.1`、`v0.3.1`
 
 - 产物：`src-tauri/gen/android/app/build/outputs/apk/arm64/release/app-arm64-release.apk`
 - 包名 `com.airp.app`，`versionName 0.3.2`，`versionCode 3003`，仅 `arm64-v8a`
-- 大小 26,209,596 B（25.00 MB）
-- SHA-256 `A250914E7CCA2092AEDA2A76CFDDBDE86E8959A5C405EE00C57911317E26447E`
-- 已重新编译 `.so` 并确认 APK 内含 `lib/arm64-v8a/libairp_desktop_lib.so`，前端 `assets/assets/index-DNoRJ454.js`
+- 大小 26,218,488 B（25.00 MB）
+- SHA-256 `DD075C3D8FDDB82AE4792334F151424998E45C7DC9C6E0E33C4C691ADDBBA933`
+- 已重新编译 `.so` 并确认 APK 内含 `lib/arm64-v8a/libairp_desktop_lib.so`，前端 `assets/assets/index-B8LuaT4h.js`
 - 正式 keystore 签名校验通过，证书 SHA-256 `62afc9ffd54501102d985544ddc77900e187ba52d6ddf9d6acb8f45a605de7ba`
-- 真机已覆盖安装：测试机 `3B15B501YP200000`（OPPO PLJ110），旧会话与故事保留；返回、字体、换模型、备份项列表、更多菜单、输入提示已复测，备份写入限制见 R2-3
+- 真机已覆盖安装：测试机 `3B15B501YP200000`（OPPO PLJ110），旧会话与故事保留；本轮另验证开局随机、文风自动匹配与主角性别，备份写入限制见 R2-3
 
 ## 未覆盖
 

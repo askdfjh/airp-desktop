@@ -1,0 +1,197 @@
+/**
+ * 开局随机核心：统一使用不可预测的随机源，并把每次 AI 开局落成一份可执行的“随机简报”。
+ * 这里不依赖 React / store，便于单测覆盖；算法本身不是安全随机，只用于避免固定模板。
+ */
+
+export type Rng = (max: number) => number;
+export type OpeningAudience = "male" | "female";
+
+/** 默认随机源：浏览器/Node 有 crypto 时用 crypto，避免 Math.random 在连续点击下过于规整 */
+export const secureRng: Rng = (max: number) => {
+  if (max <= 1) return 0;
+  if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
+    const buf = new Uint32Array(1);
+    crypto.getRandomValues(buf);
+    return buf[0] % max;
+  }
+  return Math.floor(Math.random() * max);
+};
+
+export function pickRandom<T>(pool: readonly T[], rng: Rng = secureRng): T | undefined {
+  if (pool.length === 0) return undefined;
+  return pool[rng(pool.length) % pool.length];
+}
+
+/** 随机取一个不等于 current 的项；池子只有一个时原样返回 */
+export function pickRandomDifferent<T>(
+  pool: readonly T[],
+  current: T | undefined,
+  rng: Rng = secureRng,
+): T | undefined {
+  const candidates = current === undefined ? pool : pool.filter((item) => item !== current);
+  return pickRandom(candidates.length > 0 ? candidates : pool, rng);
+}
+
+export function shuffle<T>(pool: readonly T[], rng: Rng = secureRng): T[] {
+  const out = [...pool];
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = rng(i + 1) % (i + 1);
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
+}
+
+export function randomAudience(rng: Rng = secureRng): OpeningAudience {
+  return rng(2) === 0 ? "male" : "female";
+}
+
+const SEED_CHARS = "abcdefghjkmnpqrstuvwxyz23456789";
+
+/** 仅用于区分本次开局，不向玩家展示 */
+export function randomSeed(length = 6, rng: Rng = secureRng): string {
+  let out = "";
+  for (let i = 0; i < length; i++) out += SEED_CHARS[rng(SEED_CHARS.length) % SEED_CHARS.length];
+  return out;
+}
+
+export interface OpeningBrief {
+  seed: string;
+  /** 时间与具体场所 */
+  scene: string;
+  /** 主角此刻的处境 */
+  situation: string;
+  /** 一开篇就发生的异动 */
+  incident: string;
+  /** 这次异动牵涉的关系 */
+  relation: string;
+}
+
+interface BriefPool {
+  scene: readonly string[];
+  situation: readonly string[];
+  relation: readonly string[];
+}
+
+const COMMON_INCIDENTS = [
+  "一个不该出现在这里的人，准确叫出了你的名字。",
+  "你随身带着的一件旧物突然给出了回应，而周围人似乎都看见了。",
+  "一封落款是你自己的信被递到手里，字迹却不像你写的。",
+  "有人当众认错了人，却说出一件只有你知道的私事。",
+  "本该锁着的门从里面被推开，里面的人比你更惊讶。",
+  "一件没人愿意接的差事被当众点名，落到了你头上。",
+  "你听见有人在背后讨论一件尚未发生的事，细节准确得反常。",
+  "一个陌生人拦住你，只说了一句：时间不多了。",
+  "所有人都停下手里的事看向你，等着你先表态。",
+  "你发现了一份本不该存在的第二份名单，上面有你的名字。",
+  "有人送来一件你从未订过、却恰好合用的东西。",
+  "一场原本与你无关的争执突然把你卷了进去，对方笃定你会站在某一边。",
+] as const;
+
+const WORLD_BRIEF_POOLS: Record<string, BriefPool> = {
+  modern: {
+    scene: ["早高峰刚过的地铁口", "加班到深夜的写字楼", "城中村巷口的旧便利店", "医院走廊尽头的长椅", "雨刚停的老小区楼下"],
+    situation: ["刚接手一份没人愿意接的工作", "被临时叫去顶班，连交接都没做完", "正在等一个已经迟到很久的人", "刚搬进新住处，行李还没拆", "准备结束今天的最后一件事"],
+    relation: ["多年没联系的旧同学", "刚换到同一个项目组的同事", "住对门却从没说过几句话的邻居", "一个自称认识你家里人的陌生人", "曾经闹翻、如今不得不合作的前搭档"],
+  },
+  ancient: {
+    scene: ["宫宴散场后的偏殿回廊", "城门将闭前的渡口", "世家祠堂外的雨檐下", "客栈二楼最靠里的雅间", "清晨尚未开市的东市"],
+    situation: ["刚被家里推到一个不该你坐的位置", "正在等一场避不开的会面", "被临时叫去替长辈传话", "刚接下长辈丢来的一桩差事", "准备出门赴一场并不情愿的约"],
+    relation: ["多年未见的旧相识", "与你家有旧怨的同僚", "突然登门的长辈门客", "一个不该知道内情的仆从", "曾在同一场宴上见过你的人"],
+  },
+  cultivation: {
+    scene: ["外门晨钟刚响的杂役院", "坊市灯会将散的旧巷", "后山禁地边缘的石阶", "宗门演武场散场后的看台", "洞府里一次打坐刚被打断"],
+    situation: ["刚从外门杂役房醒来", "正在等宗门点名，却发现自己不在名册上", "刚被分到最偏、最没人要的差事", "准备去坊市换掉一件旧物", "刚结束一次失败的尝试"],
+    relation: ["同批入门却一直看你不顺眼的师兄", "负责分派杂役的管事", "一个自称欠你人情的散修", "许久未见的旧同门", "在坊市里盯了你很久的陌生人"],
+  },
+  future: {
+    scene: ["空间站换班后的过渡舱", "义体维修间最里侧的工位", "飞船泊位旁的候检区", "地下数据中心的冷却通道", "霓虹街区停电后的安全通道"],
+    situation: ["刚结束一班没人愿意换的夜班", "正在等一份迟迟不来的检修许可", "被临时编入一支陌生小组", "刚接手一台来路不明的旧设备", "准备交出今天最后一份报告"],
+    relation: ["只通过声音合作过的远程同事", "突然出现的旧项目负责人", "一个权限比你高的陌生审计员", "曾经替你说过话的维修师", "在系统里查不到身份的人"],
+  },
+  otherworld: {
+    scene: ["王城集市收摊前的旧钟楼下", "法师塔底层的借阅室", "边境驿站风雪最大的那一夜", "公会大厅角落的空桌", "贵族晚宴开始前的偏厅"],
+    situation: ["刚被安排到一支没人看好的队伍", "正在等公会公布一份名单", "被临时叫去顶替一个缺席的人", "刚接手一份看不懂的委托", "准备离开这座并不欢迎你的城"],
+    relation: ["曾在旅途中救过你的旧同伴", "对你身份存疑的公会执事", "一个开口就叫出你旧名的陌生人", "与你争夺同一份委托的对手", "突然来访的贵族使者"],
+  },
+  infinite: {
+    scene: ["副本加载后的白色广场", "安全区结算台旁的等候区", "倒计时走廊尽头的临时营地", "规则公告墙下的人群边缘", "一间还没确认归属的空房间"],
+    situation: ["刚进入副本，还没确认这里的规则", "正在安全区等一次迟迟不来的结算", "被临时编入一支彼此不认识的队伍", "刚拿到一张看不懂的身份牌", "准备用最后的积分换一件必需品"],
+    relation: ["上一轮和你做过队友的人", "一个自称见过你上一轮表现的新人", "掌握关键信息却不肯共享的老手", "在结算台前和你争同一件奖励的人", "系统名单上本该已经死亡的人"],
+  },
+  custom: {
+    scene: ["一处你刚抵达的陌生地方", "一条平时很少有人经过的旧路", "一间临时落脚的屋子", "一场你并不想参加的会面", "一个刚刚恢复秩序的小地方"],
+    situation: ["刚接手一件没人愿意接的事", "正在等一个迟迟不来的消息", "被临时叫去顶替缺席的人", "刚抵达这里，还没弄清规矩", "准备结束眼前这件麻烦事"],
+    relation: ["一个多年没见的旧相识", "一个突然找上门的陌生人", "与你共事却互不信任的人", "一个知道你来历的人", "一个不该出现在这里的人"],
+  },
+};
+
+const recentSignatures: string[] = [];
+const RECENT_LIMIT = 8;
+
+export function openingSignature(brief: OpeningBrief) {
+  return `${brief.scene}|${brief.situation}|${brief.incident}|${brief.relation}`;
+}
+
+export function rememberOpeningBrief(brief: OpeningBrief) {
+  const sig = openingSignature(brief);
+  const idx = recentSignatures.indexOf(sig);
+  if (idx >= 0) recentSignatures.splice(idx, 1);
+  recentSignatures.push(sig);
+  while (recentSignatures.length > RECENT_LIMIT) recentSignatures.shift();
+}
+
+export function resetRecentOpeningsForTests() {
+  recentSignatures.length = 0;
+}
+
+/**
+ * 生成一份不重复的随机开局简报。
+ * 同一份简报会连续重试若干次，避免用户连续点“开始”时看到完全相同的约束。
+ */
+export function buildOpeningBrief(params: {
+  worldBaseId?: string | null;
+  audience?: OpeningAudience | null;
+  rng?: Rng;
+}): OpeningBrief {
+  const rng = params.rng ?? secureRng;
+  const pool = WORLD_BRIEF_POOLS[params.worldBaseId ?? "custom"] ?? WORLD_BRIEF_POOLS.custom;
+  for (let attempt = 0; attempt < 10; attempt++) {
+    const brief: OpeningBrief = {
+      seed: randomSeed(6, rng),
+      scene: pickRandom(pool.scene, rng) ?? "一处陌生地方",
+      situation: pickRandom(pool.situation, rng) ?? "刚抵达这里",
+      incident: pickRandom(COMMON_INCIDENTS, rng) ?? COMMON_INCIDENTS[0],
+      relation: pickRandom(pool.relation, rng) ?? "一个陌生人",
+    };
+    if (!recentSignatures.includes(openingSignature(brief))) return brief;
+  }
+  return {
+    seed: randomSeed(6, rng),
+    scene: pickRandom(pool.scene, rng) ?? "一处陌生地方",
+    situation: pickRandom(pool.situation, rng) ?? "刚抵达这里",
+    incident: pickRandom(COMMON_INCIDENTS, rng) ?? COMMON_INCIDENTS[0],
+    relation: pickRandom(pool.relation, rng) ?? "一个陌生人",
+  };
+}
+
+/** 写进系统提示的开局约束；不展示 seed，避免玩家看到技术字段 */
+export function formatOpeningBrief(brief: OpeningBrief) {
+  return (
+    "【本次随机开局简报·必须执行】\n" +
+    `- 时间与场所：${brief.scene}\n` +
+    `- 主角此刻：${brief.situation}\n` +
+    `- 第一处异动：${brief.incident}\n` +
+    `- 牵涉关系：${brief.relation}\n` +
+    "要求：第一幕必须从这个具体场景、处境和异动开篇，让事件自然发生；" +
+    "不得改写成常见的“醒来/穿越/系统提示/被退婚”等模板开局，也不得把这份简报当成选项列表。" +
+    "如果题材或世界规则与简报细节冲突，以世界规则为准微调场景，但保留本次异动和关系。"
+  );
+}
+
+/** 给开局用户消息用的短指令，避免重复整份简报 */
+export function openingBriefDirective(brief: OpeningBrief) {
+  return (
+    `\n\n【执行本次随机开局】已生成专属开局简报（见系统提示）。` +
+    `直接以${brief.scene}为第一幕场景开篇，围绕“${brief.incident}”制造第一处张力；不要提问，不要列选项。`
+  );
+}

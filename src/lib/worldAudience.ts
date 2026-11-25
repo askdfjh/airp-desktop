@@ -23,19 +23,66 @@ export function defaultPlayerNameForAudience(audience: WorldAudience | null | un
   return "主角";
 }
 
+/**
+ * 开局有效频道：用户明确选择 > 题材专属频道 > 世界/规则书推断。
+ * 快速开始“全部”不参与；随机开局会先把抽中的频道写进 uiAudience。
+ */
+export function resolveEffectiveAudience(params: {
+  uiAudience?: "all" | WorldAudience | null;
+  topicAudience?: "all" | WorldAudience | null;
+  worldAudience?: WorldAudience | null;
+}): WorldAudience | null {
+  if (params.uiAudience === "male" || params.uiAudience === "female") return params.uiAudience;
+  if (params.topicAudience === "male" || params.topicAudience === "female") return params.topicAudience;
+  return params.worldAudience ?? null;
+}
+
 export function buildProtagonistPrompt(params: {
   playerName: string;
   typedName: boolean;
   audience: WorldAudience | null | undefined;
+  /** 用户主动选了自定义角色卡：角色卡设定优先，频道只做默认 */
+  characterBound?: boolean;
+  /** 名字是系统随机生成，不是用户起的：不能反过来让 AI 按名字猜性别 */
+  generatedName?: boolean;
 }) {
+  const gender =
+    params.audience === "female"
+      ? "女性（女主）"
+      : params.audience === "male"
+        ? "男性（男主）"
+        : null;
+
+  if (params.characterBound) {
+    return (
+      `【主角设定】主角名为「${params.playerName}」，以用户所选角色卡为准。` +
+      "性别、身份、外貌与背景遵循角色卡；不要因为频道标签或名字气质改写角色卡的设定。"
+    );
+  }
+  if (gender) {
+    if (params.generatedName) {
+      return (
+        `【主角设定】主角名为「${params.playerName}」（由系统随机生成，只作为称呼）。` +
+        `本次为${params.audience === "female" ? "女频" : "男频"}开局，主角性别固定为${gender}，` +
+        "禁止因为名字中性或偏另一性别而改写性别、称谓和身体描写。身份与处境围绕这个性别自然展开。"
+      );
+    }
+    if (params.typedName) {
+      return (
+        `【主角设定】主角名为「${params.playerName}」。` +
+        `本次为${params.audience === "female" ? "女频" : "男频"}开局，主角性别固定为${gender}；` +
+        "名字只作为称呼，不得根据名字气质猜测或反转性别。" +
+        "请据此自然生成身份、称谓、处境与关系。"
+      );
+    }
+    return (
+      `【主角设定】用户没有起名。本次为${params.audience === "female" ? "女频" : "男频"}开局，` +
+      `主角性别固定为${gender}，可用「${params.audience === "female" ? "女主" : "男主"}」代称；` +
+      "请围绕这个性别展开身份、处境与关系，不要把主角性别写反。"
+    );
+  }
   if (params.typedName) {
-    return `【主角设定】主角名为「${params.playerName}」。请根据这个名字的性别气质、时代语境与世界设定，自然生成相对应的主角身份与称谓；不要把主角性别写反。`;
-  }
-  if (params.audience === "female") {
-    return "【主角设定】用户没有起名。本次为女频开局，主角默认为女性，可用「女主」代称，并围绕女性主角展开身份、处境与关系。";
-  }
-  if (params.audience === "male") {
-    return "【主角设定】用户没有起名。本次为男频开局，主角默认为男性，可用「男主」代称，并围绕男性主角展开身份、处境与成长线。";
+    return `【主角设定】主角名为「${params.playerName}」。请根据名字气质、时代语境与世界设定，自然生成相对应的身份与称谓，不要把主角性别写反。`;
   }
   return "【主角设定】用户没有起名，主角可用「主角」代称，并根据当前世界自然设定身份。";
 }

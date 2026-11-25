@@ -13,6 +13,7 @@ import { getTopicOpeningScenarios } from "@/lib/topicOpenings";
 import { getCustomBookOpeningScenarios } from "@/lib/worldOpeningScenarios";
 import { pickMainEntries } from "@/components/Onboarding/onboardingHelpers";
 import { pickRandomName } from "@/lib/randomNames";
+import { inferWorldBookAudience, type WorldAudience } from "@/lib/worldAudience";
 import { registerBackHandler } from "@/lib/androidBack";
 
 /** 文风预设（自动匹配之外的可选项，与经典模式风格页同一份数据） */
@@ -37,7 +38,8 @@ export function QuickStart() {
 
   const [cat, setCat] = useState<"all" | "male" | "female">("all");
   const [pick, setPick] = useState<Pick>({ type: "random" });
-  const [name, setName] = useState(() => pickRandomName());
+  const [name, setName] = useState(() => pickRandomName(undefined, "all"));
+  const [nameAuto, setNameAuto] = useState(true);
   const [moreOpen, setMoreOpen] = useState(false);
   const [view, setView] = useState<"player" | "novel">("player");
   const [styleId, setStyleId] = useState<string | null>(null);
@@ -54,6 +56,16 @@ export function QuickStart() {
 
   const topic = pick.type === "topic" ? getTopicScheme(pick.id) : undefined;
   const book = pick.type === "book" ? books.find((b) => b.id === pick.id) ?? null : null;
+
+  // 名字跟随当前选择的有效频道；用户手动改过名字后不再自动重抽
+  const autoAudience: "all" | WorldAudience =
+    pick.type === "topic"
+      ? topic?.audience !== "all"
+        ? (topic?.audience ?? cat)
+        : cat
+      : pick.type === "book" && book
+        ? inferWorldBookAudience(book) ?? cat
+        : cat;
 
   // 题材/世界的规则书：与经典模式同一套解析（题材书优先 → 底座书兜底）
   const resolvedBook = useMemo(() => {
@@ -78,6 +90,11 @@ export function QuickStart() {
   useEffect(() => {
     if (pick.type === "topic" && !topics.some((t) => t.id === pick.id)) setPick({ type: "random" });
   }, [pick, topics]);
+
+  useEffect(() => {
+    if (!nameAuto) return;
+    setName((current) => pickRandomName(current, autoAudience));
+  }, [autoAudience, nameAuto]);
 
   useEffect(() => {
     const unregister = registerBackHandler(() => {
@@ -144,7 +161,12 @@ export function QuickStart() {
       ui.setSelectedScenario(scene?.id ?? "ai-random", scene?.name ?? "AI 随机开局");
 
       if (pick.type === "random") {
-        await startAdventure({ worldId: "random", playerName: name.trim(), mode: "player" });
+        await startAdventure({
+          worldId: "random",
+          playerName: name.trim(),
+          playerNameIsGenerated: nameAuto,
+          mode: "player",
+        });
       } else {
         const mainEntryId = resolvedBook ? pickMainEntries(resolvedBook)[0]?.id ?? null : null;
         await startAdventure({
@@ -155,6 +177,7 @@ export function QuickStart() {
           mode: view,
           characterId,
           playerName: name.trim(),
+          playerNameIsGenerated: nameAuto,
           scenarioId:
             sceneMode === "random" ? "random" : sceneMode === "ai" ? "ai" : sceneId ?? "random",
         });
@@ -223,9 +246,19 @@ export function QuickStart() {
               value={name}
               maxLength={12}
               placeholder="给你的主角起个名字"
-              onChange={(e) => setName(e.target.value)}
+              onChange={(e) => {
+                setName(e.target.value);
+                setNameAuto(false);
+              }}
             />
-            <button className="nx-btn nx-btn--ghost" onClick={() => setName((n) => pickRandomName(n))} aria-label="随机一个名字">
+            <button
+              className="nx-btn nx-btn--ghost"
+              onClick={() => {
+                setName((n) => pickRandomName(n, autoAudience));
+                setNameAuto(true);
+              }}
+              aria-label="随机一个名字"
+            >
               <Dice5 size={16} />
             </button>
           </div>
@@ -284,12 +317,16 @@ export function QuickStart() {
               <div className="nx-more-row">
                 <span className="nx-label">主角</span>
                 <div className="nx-seg">
-                  <button className={characterId === null ? "on" : ""} onClick={() => setCharacterId(null)}>直接起名</button>
+                  <button className={characterId === null ? "on" : ""} onClick={() => { setCharacterId(null); setName(pickRandomName(undefined, autoAudience)); setNameAuto(true); }}>直接起名</button>
                   {myCharacters.slice(0, 4).map((c) => (
                     <button
                       key={c.id}
                       className={characterId === c.id ? "on" : ""}
-                      onClick={() => setCharacterId(c.id)}
+                      onClick={() => {
+                        setCharacterId(c.id);
+                        setName(c.name);
+                        setNameAuto(false);
+                      }}
                     >
                       {c.name}
                     </button>
