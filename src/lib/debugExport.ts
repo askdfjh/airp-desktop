@@ -218,6 +218,7 @@ export async function buildRequestPreview(): Promise<{
     model: ps.activeModel || "",
     provider: provider?.name || "",
     baseUrl: provider?.baseUrl || "",
+    fastModel: provider?.fastModel || "",
     thinkingEnabled: session?.thinkingEnabled ?? true,
     temperature: preset?.temperature ?? undefined,
     top_p: preset?.topP ?? undefined,

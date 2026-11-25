@@ -640,16 +640,33 @@ export function useChat() {
       if (!isCurrentSession(sid)) return;
       const sessionTitle = store.sessions.find((s) => s.id === sid)?.title ?? "";
       const isDefaultTitle = !sessionTitle || sessionTitle === "新冒险" || /^.+的冒险$/.test(sessionTitle);
-      const { analysis: result, error: analyzeError } = await analyzeScene({
+      const analysisParams = {
         baseUrl: provider.baseUrl,
         apiKey: provider.apiKey,
-        model,
         body,
         currentChapterTitle: prevChapter,
         includeHiddenProgress: includeHidden,
         withTitle: isDefaultTitle,
+      };
+      // auto 模式下快速模型是连接时自动选的；用户换掉正文模型后它可能已失效。
+      // 快速模型失败时回落到当前正文模型，避免「换了模型，场景就不出」。
+      const hasScene = (r: typeof result) =>
+        !!r && (r.suggestions.length > 0 || Boolean(r.chapterTitle || r.location || r.characters));
+      let { analysis: result, error: analyzeError } = await analyzeScene({
+        ...analysisParams,
+        model,
         retry: dedicated,
       });
+      if (!hasScene(result) && fm?.mode === "auto" && model !== ps.activeModel) {
+        const fallback = await analyzeScene({ ...analysisParams, model: ps.activeModel, retry: false });
+        if (hasScene(fallback.analysis)) {
+          console.warn(`[sceneAnalyze] 快速模型 ${model} 失败，已回落正文模型 ${ps.activeModel}`);
+          result = fallback.analysis;
+          analyzeError = undefined;
+        } else if (fallback.error) {
+          analyzeError = fallback.error;
+        }
+      }
       if (!isCurrentSession(sessionId) || busySessionRef.current !== sessionId) return;
       if (result?.storyTitle && sid) {
         // 只在标题仍是默认值时写入（用户手动改过名就不覆盖）
