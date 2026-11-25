@@ -76,8 +76,10 @@ export async function analyzeScene(params: {
     if (result.analysis || !result.error || signal?.aborted) return result;
     lastError = result.error;
     if (attempt < maxAttempts) {
-      console.warn(`[sceneAnalyze] 第 ${attempt} 次失败（${result.error}），重试 1 次`);
-      await new Promise((r) => setTimeout(r, 300));
+      // 限流（429）时立即重试只会继续撞墙，等过窗口再试
+      const rateLimited = /429|rate.?limit|too many|限流/i.test(result.error ?? "");
+      console.warn(`[sceneAnalyze] 第 ${attempt} 次失败（${result.error}），${rateLimited ? "等待限流窗口后重试" : "重试 1 次"}`);
+      await new Promise((r) => setTimeout(r, rateLimited ? 6000 : 300));
     }
   }
   return { analysis: null, error: lastError };
@@ -116,7 +118,9 @@ async function analyzeSceneOnce(params: {
       false,
       undefined,
       controller.signal,
-      { temperature: 0.3, max_tokens: 3000 },
+      { temperature: 0.3, max_tokens: 6000 },
+      // 显式关闭思考：部分 Gemini 中转默认开思考，会把 3000 token 预算全用在 reasoning 上
+      { thinkingParam: "send" },
     )) {
       if (controller.signal.aborted) break;
       if (chunk.done) break;

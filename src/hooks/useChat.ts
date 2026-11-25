@@ -667,7 +667,10 @@ export function useChat() {
           analyzeError = fallback.error;
         }
       }
-      if (!isCurrentSession(sessionId) || busySessionRef.current !== sessionId) return;
+      // 注意：正文请求结束后 runTurn 会立刻 releaseTurn 清空 busySessionRef，
+      // 而场景分析是独立异步请求，此时通常还没返回；若在这里校验 busy，结果会被全部丢弃。
+      // 只需要确认会话没被切走，结果按 msgId 回填即可。
+      if (!isCurrentSession(sessionId)) return;
       if (result?.storyTitle && sid) {
         // 只在标题仍是默认值时写入（用户手动改过名就不覆盖）
         const current = useSessionStore.getState().sessions.find((s) => s.id === sid)?.title ?? "";
