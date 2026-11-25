@@ -93,7 +93,9 @@ tag：`ui-batch-6.1`、`v0.3.1`
 - 已重新编译 `.so` 以嵌入最新前端，APK 内确认包含 `lib/arm64-v8a/libairp_desktop_lib.so`
 - 本版补丁：顶栏避让状态栏；同域请求至少间隔 2 秒；连接时优先用 flash/mini 探测模型
 - 正式 keystore 签名已通过 `apksigner` 校验：`CN=AIRP, OU=Mobile, O=AIRP`，SHA-256 `62afc9ffd54501102d985544ddc77900e187ba52d6ddf9d6acb8f45a605de7ba`
-- 本机没有连接 Android 设备，也没有可用模拟器，因此未安装、未做真机启动与版本页核验
+- 真机验证（2026-11-25）：OPPO PLJ110 已安装 `versionCode 3002`，实际打开书架、对话页与故事设定面板，顶栏均在状态栏下方，不再被时间/信号栏压住；应用无本进程崩溃。
+- 截图：[书架](screens/batch6.2/01-android-safe-area.png)、[对话页](screens/batch6.2/02-android-chat-safe.png)、[故事设定](screens/batch6.2/03-android-panel-safe.png)
+- 真机未验证真实中转站的 flash 探测与 2 秒间隔：需要用户自己的密钥与实际服务，未在手机上发起计费请求。
 
 ## 未覆盖
 
