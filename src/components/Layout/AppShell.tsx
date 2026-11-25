@@ -8,6 +8,7 @@ import { useProviderStore } from "@/stores/providerStore";
 import { initDb } from "@/lib/db";
 import { migrateStyleScopeOnce } from "@/lib/styleScopeMigration";
 import { flushPendingWrites } from "@/lib/pendingWrites";
+import { readerFontStack } from "@/lib/simpleSettingsMap";
 import { bg } from "@/lib/bg";
 import { logError, flushLogsAsync } from "@/lib/appLog";
 import { DialogueNovel } from "@/components/Chat/DialogueNovel";
@@ -44,6 +45,7 @@ export function AppShell() {
     setAppPhase,
     createMode,
     showModeIntro,
+    readerFont,
   } = useUIStore();
   const uiToast = useUIStore((s) => s.toast);
   const loadFromDb = useSessionStore((s) => s.loadFromDb);
@@ -253,6 +255,11 @@ export function AppShell() {
     };
   }, [theme, effectiveTheme]);
 
+  // 正文默认跟随本机系统字体；仅当用户主动选宋体/楷体时换栈
+  useEffect(() => {
+    document.documentElement.style.setProperty("--reader-font", readerFontStack(readerFont));
+  }, [readerFont]);
+
   // 同步原生窗口标题栏主题
   useEffect(() => {
     getCurrentWindow().setTheme(eff).catch(() => {});
@@ -270,6 +277,14 @@ export function AppShell() {
       if (s.createMode) {
         useCreateStore.getState().close();
         s.setCreateMode(null);
+        return true;
+      }
+      if (s.showModeIntro) {
+        s.setShowModeIntro(false);
+        return true;
+      }
+      if (welcomeView === "setup") {
+        setWelcomeView("home");
         return true;
       }
       if (showExitConfirm) {
@@ -320,7 +335,7 @@ export function AppShell() {
       return false;
     });
     return unregister;
-  }, [showExitConfirm, deleteTarget, showRemoveAllConfirm]);
+  }, [showExitConfirm, deleteTarget, showRemoveAllConfirm, welcomeView]);
 
   useEffect(() => {
     if (!isAndroid) return;

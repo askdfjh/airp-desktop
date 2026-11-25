@@ -1,5 +1,5 @@
 import type { GenerationPreset } from "@/types";
-import type { MessageFontSize, ReplyLength } from "@/stores/uiStore";
+import type { MessageFontSize, ReaderFont, ReplyLength } from "@/stores/uiStore";
 
 /**
  * 简洁设置与底层参数的映射（规范 UI5-2 / 规划 6.5）。
@@ -65,6 +65,27 @@ export function fontStateOf(size: MessageFontSize): FontState {
 
 export function fontSizeOf(choice: FontChoice): MessageFontSize {
   return FONT_OPTIONS.find((o) => o.id === choice)?.size ?? "md";
+}
+
+/**
+ * 正文字体：默认使用本机系统字体，不强制装任何字体。
+ * 只有用户明确选了宋体/楷体才切换到对应字体栈，机器没装时由系统回退。
+ */
+export const READER_FONT_OPTIONS: Array<{ id: ReaderFont; label: string; hint: string }> = [
+  { id: "system", label: "系统默认", hint: "跟随本机字体" },
+  { id: "serif", label: "宋体", hint: "更像纸书" },
+  { id: "kai", label: "楷体", hint: "偏手写感" },
+];
+
+export function readerFontStack(font: ReaderFont): string {
+  if (font === "serif") {
+    return '"Songti SC","Noto Serif CJK SC","Source Han Serif SC","SimSun",serif';
+  }
+  if (font === "kai") {
+    return '"Kaiti SC","KaiTi","STKaiti","楷体",serif';
+  }
+  // 与全局 --font 一致：系统 UI 字体，安卓上落到 Roboto / Noto Sans CJK
+  return "var(--font)";
 }
 
 /** 回复长度三档（UI5-1 的说明文案：每段大约 300 / 沿用文风 / 1500 字） */

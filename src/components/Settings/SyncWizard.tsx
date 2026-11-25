@@ -1,9 +1,10 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, Check, Cloud, Loader2, RefreshCw } from "lucide-react";
 import { useUIStore } from "@/stores/uiStore";
 import { saveSyncConfig, loadSyncConfig, type SyncConfig } from "@/lib/webdavSync";
 import { testConnection, runSync, type ConflictChoice, type SyncOutcome } from "@/lib/webdavClient";
 import { openExternalUrl } from "@/lib/friendlyError";
+import { registerBackHandler } from "@/lib/androidBack";
 
 const JIANGUOYUN_URL = "https://dav.jianguoyun.com/dav/";
 /** 坚果云「账户信息 → 安全选项」页面（应用密码在这里创建） */
@@ -29,6 +30,19 @@ export function SyncWizard({ onBack, onDone }: Props) {
   const [outcomes, setOutcomes] = useState<SyncOutcome[] | null>(null);
   const [conflictOpen, setConflictOpen] = useState(false);
   const conflictResolve = useRef<((c: ConflictChoice) => void) | null>(null);
+
+  // Android 返回手势与左上角返回一致：先退步骤，第 1 步再退回设置主页
+  useEffect(() => {
+    if (step === 1 && !verified) return;
+    return registerBackHandler(() => {
+      if (step === 3 || verified) {
+        onBack();
+        return true;
+      }
+      setStep((s) => (s === 3 ? 2 : 1));
+      return true;
+    });
+  }, [step, verified, onBack]);
 
   const pickProvider = async (p: Provider) => {
     setProvider(p);

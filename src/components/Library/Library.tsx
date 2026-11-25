@@ -1,6 +1,8 @@
+import { useEffect } from "react";
 import { ArrowLeft, Sparkles, Upload } from "lucide-react";
 import { useUIStore } from "@/stores/uiStore";
 import { useCreateStore } from "@/stores/createStore";
+import { registerBackHandler } from "@/lib/androidBack";
 import { CharacterPanel } from "@/components/Settings/CharacterPanel";
 import { WorldPanel } from "@/components/Settings/WorldPanel";
 
@@ -20,6 +22,14 @@ export function Library() {
     useCreateStore.getState().open(tab === "character" ? "character" : "world");
     setCreateMode(tab === "character" ? "character" : "world");
   };
+
+  // Android 返回手势：素材库回到书架（创建模式等上层弹层先由各自 handler 消费）
+  useEffect(() => registerBackHandler(() => {
+    const ui = useUIStore.getState();
+    if (ui.createMode || ui.needConnectOpen) return false;
+    ui.setSimpleRoute("home");
+    return true;
+  }), []);
 
   return (
     <div className="nx-page nx-lib">

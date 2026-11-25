@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { createPortal } from "react-dom";
 import { ArrowLeft, ChevronDown, MoreHorizontal, SlidersHorizontal, Check } from "lucide-react";
 import type { Session } from "@/types";
 import { registerBackHandler } from "@/lib/androidBack";
@@ -130,7 +131,10 @@ export function ChatHeader({
           </button>
           {menuOpen && (
             <>
-              <div className="nx-menu-backdrop" onClick={() => setMenuOpen(false)} />
+              {createPortal(
+                <div className="nx-menu-backdrop nx-menu-backdrop--head" onClick={() => setMenuOpen(false)} />,
+                document.body,
+              )}
               <div className="nx-chat-menu">
                 <button
                   type="button"

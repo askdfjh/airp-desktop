@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from "react";
 import { Plus, ArrowUp, Square, Image as ImageIcon, FileText, Globe, Check, X } from "lucide-react";
 import { AttachmentPicker, type Attachment } from "./AttachmentPicker";
 import { fitTextarea } from "@/lib/autoGrow";
-import { FREE_CHAT_PLACEHOLDER } from "./freeChatCopy";
 import { registerBackHandler } from "@/lib/androidBack";
 
 /**
@@ -45,7 +44,6 @@ export function Composer({
   onGoLatest: () => void;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
-  const [narrow, setNarrow] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const pickerRef = useRef<HTMLDivElement>(null);
   const composingRef = useRef(false);
@@ -69,15 +67,6 @@ export function Composer({
     const dy = start == null ? 0 : (e.changedTouches[0]?.clientY ?? start) - start;
     if (dy > 56) setMenuOpen(false);
   };
-
-  // 窄屏（≤640）输入框宽度不足，占位文字换短句，避免被裁掉
-  useEffect(() => {
-    const mq = window.matchMedia("(max-width: 640px)");
-    const sync = () => setNarrow(mq.matches);
-    sync();
-    mq.addEventListener("change", sync);
-    return () => mq.removeEventListener("change", sync);
-  }, []);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -248,11 +237,9 @@ export function Composer({
           rows={1}
           value={value}
           placeholder={
-            isBlank
-              ? FREE_CHAT_PLACEHOLDER
-              : narrow
-                ? "写下来要做什么，或点上面的推荐……"
-                : "写下你接下来要做的事，或者直接点上面的推荐……"
+            busy
+              ? "AI 正在回复..."
+              : "可以描述行为，也可以直接对话…"
           }
           onChange={(e) => onChange(e.target.value)}
           onInput={(e) => fitTextarea(e.currentTarget, 144)}

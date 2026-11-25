@@ -1,10 +1,22 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ArrowLeft, ChevronRight, Search } from "lucide-react";
 import { useUIStore } from "@/stores/uiStore";
+import { READER_FONT_OPTIONS } from "@/lib/simpleSettingsMap";
+import { registerBackHandler } from "@/lib/androidBack";
 import { ProviderConfigPanel } from "./ProviderConfig";
 
 /** 高级设置里的标签页键（与 ProviderConfig 的 NavKey 一致） */
 type AdvTab = "models" | "character" | "world" | "generation" | "tools" | "plugins" | "data" | "about";
+
+/** 简洁模式下隐藏了角色 / 规则书，顶部标签只留真实可调的入口 */
+const ADV_TABS: Array<{ key: AdvTab; label: string; hint: string }> = [
+  { key: "models", label: "AI 服务", hint: "密钥、模型、提示词" },
+  { key: "generation", label: "文风与输出", hint: "预设、温度、长度" },
+  { key: "tools", label: "联网与工具", hint: "搜索、MCP" },
+  { key: "plugins", label: "增强功能", hint: "剧情防护、长故事" },
+  { key: "data", label: "数据与备份", hint: "导出、导入、云同步" },
+  { key: "about", label: "关于", hint: "版本与合规" },
+];
 
 /** 搜索索引：只做「标签页名称 + 设置项名称」的简单匹配（规范 UI5-6） */
 const SEARCH_INDEX: Array<{ label: string; tab: AdvTab; keywords: string }> = [
@@ -35,8 +47,16 @@ export function AdvancedSettings({ onBack }: { onBack: () => void }) {
   const setUiMode = useUIStore((s) => s.setUiMode);
   const closeSettings = useUIStore((s) => s.closeSettings);
   const setSimpleRoute = useUIStore((s) => s.setSimpleRoute);
+  const readerFont = useUIStore((s) => s.readerFont);
+  const setReaderFont = useUIStore((s) => s.setReaderFont);
   const [tab, setTab] = useState<AdvTab>("models");
   const [query, setQuery] = useState("");
+
+  // Android 返回手势：高级设置退回设置主页
+  useEffect(() => registerBackHandler(() => {
+    onBack();
+    return true;
+  }), [onBack]);
 
   const matches = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -87,9 +107,38 @@ export function AdvancedSettings({ onBack }: { onBack: () => void }) {
         )}
       </div>
 
+      <div className="nx-adv-toolbar">
+        <div className="nx-adv-fontrow">
+          <span className="nx-adv-fontlabel">正文字体</span>
+          <div className="nx-set-seg">
+            {READER_FONT_OPTIONS.map((o) => (
+              <button key={o.id} className={readerFont === o.id ? "on" : ""} onClick={() => setReaderFont(o.id)} title={o.hint}>
+                {o.label}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="nx-adv-tabs" role="tablist" aria-label="高级设置分区">
+          {ADV_TABS.map((t) => (
+            <button
+              key={t.key}
+              type="button"
+              role="tab"
+              aria-selected={tab === t.key}
+              className={"nx-adv-tab" + (tab === t.key ? " on" : "")}
+              onClick={() => setTab(t.key)}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+        <div className="nx-adv-tabhint">{ADV_TABS.find((t) => t.key === tab)?.hint}</div>
+      </div>
+
       <div className="nx-adv-panel">
         <ProviderConfigPanel
           embedded
+          chromeless
           phase="in"
           initialTab={tab}
           onTabChange={(t) => setTab(t as AdvTab)}

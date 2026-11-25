@@ -3,6 +3,7 @@ import { ArrowLeft, ChevronDown, ChevronRight, Download, Loader2 } from "lucide-
 import { getVersion } from "@tauri-apps/api/app";
 import { useUIStore } from "@/stores/uiStore";
 import { exportDiagnosticFile } from "@/lib/diagnosticExport";
+import { registerBackHandler } from "@/lib/androidBack";
 
 /** 使用指南（规范 UI5-5）：应用内 6 个问答 + 一键反馈问题 */
 const QA: Array<{ q: string; a: string }> = [
@@ -24,7 +25,7 @@ const QA: Array<{ q: string; a: string }> = [
   },
   {
     q: "提示密钥不对或余额不足怎么办？",
-    a: "密钥不对：去设置 → AI 服务 → 那一行的「更换」，重新粘贴一次。余额不足：打开你所用的服务官网充值，充值后不用重新设置。",
+    a: "密钥不对：去设置 → AI 服务 → 当前服务那一行的「更换」下面点「重新填写密钥」，重新粘贴一次。余额不足：打开你所用的服务官网充值，充值后不用重新设置。",
   },
   {
     q: "我的数据存在哪里？",
@@ -41,6 +42,12 @@ export function HelpPage({ onBack }: { onBack: () => void }) {
   useEffect(() => {
     getVersion().then(setVersion).catch(() => setVersion(""));
   }, []);
+
+  // Android 返回手势：使用指南退回设置主页
+  useEffect(() => registerBackHandler(() => {
+    onBack();
+    return true;
+  }), [onBack]);
 
   const exportDiagnostic = async () => {
     if (busy) return;

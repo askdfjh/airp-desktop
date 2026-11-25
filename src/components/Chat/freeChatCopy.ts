@@ -8,4 +8,4 @@
  */
 export const FREE_CHAT_EMPTY_TITLE = "有什么想聊的？";
 export const FREE_CHAT_EMPTY_SUB = "问问题、改文章、头脑风暴都可以";
-export const FREE_CHAT_PLACEHOLDER = "输入消息……";
+export const FREE_CHAT_PLACEHOLDER = "可以描述行为，也可以直接对话…";

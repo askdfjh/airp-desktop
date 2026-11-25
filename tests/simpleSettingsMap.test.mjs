@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {
   styleStateOf, creativityCustomized, fontStateOf, fontSizeOf,
   CREATIVITY_PARAMS, generationParamsOf, maxTokensOfReplyLength, storyAssistStateOf,
-  presetForStory, shouldMigrateStyleScope,
+  presetForStory, shouldMigrateStyleScope, readerFontStack,
 } from "../src/lib/simpleSettingsMap.ts";
 
 function preset(id, over = {}) {
@@ -120,4 +120,10 @@ test("剧情助手：全开=开，全关=关，单独关掉一个=部分开启",
   assert.equal(storyAssistStateOf({ storyAssistOn: true, narrativeGuardOn: true, progressionGuardOn: true, hiddenProgressOn: true }), "on");
   assert.equal(storyAssistStateOf({ storyAssistOn: false, narrativeGuardOn: false, progressionGuardOn: false, hiddenProgressOn: false }), "off");
   assert.equal(storyAssistStateOf({ storyAssistOn: true, narrativeGuardOn: true, progressionGuardOn: true, hiddenProgressOn: false }), "partial");
+});
+
+test("正文字体：默认跟随系统，宋体/楷体才换字体栈", () => {
+  assert.equal(readerFontStack("system"), "var(--font)");
+  assert.match(readerFontStack("serif"), /Songti|Serif|SimSun/);
+  assert.match(readerFontStack("kai"), /Kaiti|KaiTi|楷体/);
 });

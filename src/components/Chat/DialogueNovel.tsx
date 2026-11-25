@@ -912,7 +912,7 @@ function ClassicDialogue() {
             <textarea
               ref={inputRef}
               className="seed-text-input"
-              placeholder={busy ? "AI 正在回复..." : isBlank ? "输入消息..." : "继续书写故事..."}
+              placeholder={busy ? "AI 正在回复..." : "可以描述行为，也可以直接对话…"}
               value={inputValue}
               onChange={(e) => setInputValue(e.target.value)}
               onKeyDown={handleKeyDown}

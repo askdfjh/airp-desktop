@@ -5,6 +5,8 @@ import type { ProviderType } from "@/types";
 
 export type ThemeMode = "dark" | "light" | "system";
 export type MessageFontSize = "xs" | "sm" | "md" | "lg" | "xl";
+/** 正文字体：默认跟随本机系统字体；衬线/楷体仅在系统装有对应字体时生效 */
+export type ReaderFont = "system" | "serif" | "kai";
 export type OnboardingStep = 1 | 2 | 3 | 4 | 5 | 6 | 7;
 
 /** 界面模式（规范 UI2-1）：simple=新外壳 / classic=原界面。新装 simple，老用户 simple + 一次提示 */
@@ -48,6 +50,7 @@ interface UIState {
   settingsOpen: boolean;
   theme: ThemeMode;
   messageFontSize: MessageFontSize;
+  readerFont: ReaderFont;
   webSearchOn: boolean;
   mcpActive: boolean;
   // 格式分析执行模型（章节/场景/对话推荐独立请求所用模型）
@@ -114,6 +117,7 @@ interface UIState {
   setSettingsOpen: (v: boolean) => void;
   setTheme: (t: ThemeMode) => void;
   setMessageFontSize: (s: MessageFontSize) => void;
+  setReaderFont: (f: ReaderFont) => void;
   setWebSearchOn: (v: boolean) => void;
   setMcpActive: (v: boolean) => void;
   effectiveTheme: () => "dark" | "light";
@@ -206,6 +210,7 @@ export const useUIStore = create<UIState>()(
       settingsOpen: false,
       theme: "system",
       messageFontSize: "sm",
+      readerFont: "system",
       webSearchOn: false,
       mcpActive: false,
       formatModel: { mode: "auto" },
@@ -272,6 +277,7 @@ export const useUIStore = create<UIState>()(
       setSettingsOpen: (v) => set({ settingsOpen: v }),
       setTheme: (t) => set({ theme: t }),
       setMessageFontSize: (s) => set({ messageFontSize: s }),
+      setReaderFont: (f) => set({ readerFont: f }),
       setWebSearchOn: (v: boolean) => set({ webSearchOn: v }),
       setMcpActive: (v: boolean) => set({ mcpActive: v }),
       effectiveTheme: () => {
@@ -384,6 +390,7 @@ export const useUIStore = create<UIState>()(
         sidebarOpen: s.sidebarOpen,
         theme: s.theme,
         messageFontSize: s.messageFontSize,
+        readerFont: s.readerFont,
         webSearchOn: s.webSearchOn,
         mcpActive: s.mcpActive,
         formatModel: s.formatModel,

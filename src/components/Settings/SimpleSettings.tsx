@@ -11,13 +11,16 @@ import { useProviderStore } from "@/stores/providerStore";
 import { useGenerationStore, BUILTIN_PRESETS } from "@/stores/generationStore";
 import {
   exportAllData, importAllData, encryptBackup, decryptBackup, isEncryptedBackup, validateSettingsBackup,
-  getBackupGroups, ALL_BACKUP_GROUPS, type SettingsBackup, type EncryptedBackupEnvelope,
+  getBackupGroups, ALL_BACKUP_GROUPS, BACKUP_GROUP_LABELS, type SettingsBackup, type EncryptedBackupEnvelope,
 } from "@/lib/settingsBackup";
 import { loadSyncConfig, loadSyncState, type SyncConfig } from "@/lib/webdavSync";
 import { runSync } from "@/lib/webdavClient";
 import { applyProviderSmartDefaults } from "@/lib/smartDefaults";
+import { isNonChatModel } from "@/lib/smartDefaults";
+import { registerBackHandler } from "@/lib/androidBack";
 import {
   STYLE_OPTIONS, FONT_OPTIONS, REPLY_OPTIONS, STORY_ASSIST_HINT,
+  READER_FONT_OPTIONS,
   styleStateOf, fontStateOf, fontSizeOf, storyAssistStateOf, creativityCustomized,
 } from "@/lib/simpleSettingsMap";
 import { loadAskBackupPassword, saveAskBackupPassword } from "@/lib/simpleBackupPref";
@@ -61,6 +64,8 @@ export function SimpleSettings({ phase = "in" }: Props) {
   const setTheme = useUIStore((s) => s.setTheme);
   const messageFontSize = useUIStore((s) => s.messageFontSize);
   const setMessageFontSize = useUIStore((s) => s.setMessageFontSize);
+  const readerFont = useUIStore((s) => s.readerFont);
+  const setReaderFont = useUIStore((s) => s.setReaderFont);
   const replyLength = useUIStore((s) => s.replyLength);
   const setReplyLength = useUIStore((s) => s.setReplyLength);
   const creativity = useUIStore((s) => s.creativity);
@@ -115,6 +120,7 @@ export function SimpleSettings({ phase = "in" }: Props) {
 
   /* ---------- 备份 / 恢复 ---------- */
   const [backupBusy, setBackupBusy] = useState(false);
+  const [backupSheetOpen, setBackupSheetOpen] = useState(false);
   const [backupAskOpen, setBackupAskOpen] = useState(false);
   const [backupPwdStep, setBackupPwdStep] = useState(false);
   const [backupPassword, setBackupPassword] = useState("");
@@ -123,6 +129,46 @@ export function SimpleSettings({ phase = "in" }: Props) {
   const [decryptPassword, setDecryptPassword] = useState("");
   const [restoreBusy, setRestoreBusy] = useState(false);
   const [restorePicking, setRestorePicking] = useState(false);
+  /** “更换”打开当前服务的模型列表，不再走重新填密钥 */
+  const [modelProviderId, setModelProviderId] = useState<string | null>(null);
+
+  // Android 返回手势：弹层逐层关闭，不把整个设置页一起带走
+  useEffect(() => {
+    if (!modelProviderId && !backupSheetOpen && !backupAskOpen && !decryptFile && !restoreData && !styleConfirm) return;
+    return registerBackHandler(() => {
+      if (modelProviderId) {
+        setModelProviderId(null);
+        return true;
+      }
+      if (backupAskOpen) {
+        if (backupPwdStep) {
+          setBackupPwdStep(false);
+          setBackupPassword("");
+        } else if (!backupBusy) {
+          setBackupAskOpen(false);
+        }
+        return true;
+      }
+      if (backupSheetOpen) {
+        if (!backupBusy) setBackupSheetOpen(false);
+        return true;
+      }
+      if (decryptFile) {
+        setDecryptFile(null);
+        setDecryptPassword("");
+        return true;
+      }
+      if (restoreData && !restoreBusy) {
+        setRestoreData(null);
+        return true;
+      }
+      if (styleConfirm) {
+        setStyleConfirm(null);
+        return true;
+      }
+      return false;
+    });
+  }, [modelProviderId, backupSheetOpen, backupAskOpen, backupPwdStep, backupBusy, decryptFile, restoreData, restoreBusy, styleConfirm]);
 
   const doExport = async (password: string) => {
     if (backupBusy) return;
@@ -151,12 +197,21 @@ export function SimpleSettings({ phase = "in" }: Props) {
       setBackupAskOpen(false);
       setBackupPwdStep(false);
       setBackupPassword("");
+      setBackupSheetOpen(false);
     }
   };
 
   const handleBackup = () => {
     if (backupBusy) return;
+    setBackupPwdStep(false);
+    setBackupPassword("");
+    setBackupSheetOpen(true);
+  };
+
+  const startBackup = () => {
+    if (backupBusy) return;
     if (loadAskBackupPassword()) {
+      setBackupSheetOpen(false);
       setBackupPwdStep(false);
       setBackupPassword("");
       setBackupAskOpen(true);
@@ -332,10 +387,13 @@ export function SimpleSettings({ phase = "in" }: Props) {
     if (b.id === activeProviderId) return 1;
     return 0;
   });
+  const modelProvider = providers.find((p) => p.id === modelProviderId) ?? null;
+  const modelList = (modelProvider?.models ?? []).filter((m) => !isNonChatModel(m));
+  const backupItems = ALL_BACKUP_GROUPS.filter((k) => k !== "worldRules");
 
   const modalLayer = (children: React.ReactNode) =>
     createPortal(
-      <div className="nx-setmodal-mask" onClick={() => { if (!restoreBusy && !backupBusy) { setBackupAskOpen(false); setRestoreData(null); setDecryptFile(null); } }}>
+      <div className="nx-setmodal-mask" onClick={() => { if (!restoreBusy && !backupBusy) { setBackupSheetOpen(false); setBackupAskOpen(false); setRestoreData(null); setDecryptFile(null); setModelProviderId(null); setStyleConfirm(null); } }}>
         <div className="nx-setmodal" onClick={(e) => e.stopPropagation()}>{children}</div>
       </div>,
       document.body,
@@ -379,7 +437,7 @@ export function SimpleSettings({ phase = "in" }: Props) {
                       className="nx-btn nx-btn--ghost nx-set-ope"
                       onClick={(e) => {
                         e.stopPropagation();
-                        openConnect({ from: "settings", presetType: p.type, rekey: true });
+                        setModelProviderId(p.id);
                       }}
                     >
                       更换
@@ -417,9 +475,23 @@ export function SimpleSettings({ phase = "in" }: Props) {
             </div>
 
             <div className="nx-set-row nx-set-row--wrap">
-              <span className="nx-set-label">
-                字号
-                {fontState === "custom" && <span className="nx-set-custom">已自定义</span>}
+              <span className="nx-set-label">正文字体</span>
+              <div className="nx-set-seg">
+                {READER_FONT_OPTIONS.map((o) => (
+                  <button key={o.id} className={readerFont === o.id ? "on" : ""} onClick={() => setReaderFont(o.id)} title={o.hint}>
+                    {o.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="nx-set-row nx-set-row--wrap">
+              <span className="nx-set-row-b">
+                <span className="nx-set-t">
+                  字号
+                  {fontState === "custom" && <span className="nx-set-custom">已自定义</span>}
+                </span>
+                <span className="nx-set-d">三档只是字号，字体仍按上面的选择</span>
               </span>
               <div className="nx-set-seg">
                 {FONT_OPTIONS.map((o) => (
@@ -556,6 +628,71 @@ export function SimpleSettings({ phase = "in" }: Props) {
         </>,
       )}
 
+      {/* 更换模型：只换当前服务的模型，不重新填密钥 */}
+      {modelProvider && modalLayer(
+        <>
+          <div className="nx-setmodal-h">更换模型</div>
+          <p className="nx-setmodal-p">
+            当前服务：{modelProvider.name || "AI 服务"}。这里只换正在用的模型，密钥不用再填。
+          </p>
+          {modelList.length === 0 ? (
+            <p className="nx-setmodal-p nx-setmodal-note">这个服务还没有模型列表，可以重新填写密钥后让灵叙自动获取。</p>
+          ) : (
+            <div className="nx-setmodel-list">
+              {modelList.map((m) => (
+                <button
+                  key={m}
+                  className={"nx-setmodel-item" + (m === activeModel ? " on" : "")}
+                  onClick={() => {
+                    setActiveModel(m);
+                    setModelProviderId(null);
+                    notify(`已切换到 ${m}`);
+                  }}
+                >
+                  <span className="nx-setmodel-name">{m}</span>
+                  {m === activeModel && <Check size={15} />}
+                </button>
+              ))}
+            </div>
+          )}
+          <div className="nx-setmodal-ops">
+            <button className="nx-btn nx-btn--ghost" onClick={() => setModelProviderId(null)}>取消</button>
+            <button
+              className="nx-btn nx-btn--ghost"
+              onClick={() => {
+                setModelProviderId(null);
+                openConnect({ from: "settings", presetType: modelProvider.type, rekey: true });
+              }}
+            >
+              重新填写密钥
+            </button>
+          </div>
+        </>,
+      )}
+
+      {/* 备份：先展示会打包哪些项目，再选保存位置 */}
+      {backupSheetOpen && modalLayer(
+        <>
+          <div className="nx-setmodal-h">备份到文件</div>
+          <p className="nx-setmodal-p">会把下面这些一起打包成一个 JSON 文件，换电脑或重装后可以完整恢复。</p>
+          <div className="nx-setbackup-list">
+            {backupItems.map((k) => (
+              <div key={k} className="nx-setbackup-item">
+                <Check size={14} />
+                <span>{BACKUP_GROUP_LABELS[k]}</span>
+              </div>
+            ))}
+          </div>
+          <p className="nx-setmodal-p nx-setmodal-note">包含 API 密钥等敏感信息，请妥善保存；下一步可以给文件设置密码。</p>
+          <div className="nx-setmodal-ops">
+            <button className="nx-btn nx-btn--ghost" onClick={() => setBackupSheetOpen(false)}>取消</button>
+            <button className="nx-btn nx-btn--primary" disabled={backupBusy} onClick={startBackup}>
+              {backupBusy ? <Loader2 size={15} className="seed-spin" /> : <Download size={15} />} 开始备份
+            </button>
+          </div>
+        </>,
+      )}
+
       {/* 创作风格覆盖确认 */}
       {styleConfirm && modalLayer(
         <>
@@ -631,6 +768,14 @@ export function SimpleSettings({ phase = "in" }: Props) {
           <p className="nx-setmodal-p">
             将恢复：{restoreCounts.stories} 个故事、{restoreCounts.characters} 个角色、{restoreCounts.worlds} 个世界、设置。
           </p>
+          <div className="nx-setbackup-list">
+            {getBackupGroups(restoreData).filter((k) => k !== "worldRules").map((k) => (
+              <div key={k} className="nx-setbackup-item">
+                <Check size={14} />
+                <span>{BACKUP_GROUP_LABELS[k]}</span>
+              </div>
+            ))}
+          </div>
           <p className="nx-setmodal-p nx-setmodal-note">恢复前会自动保留一份当前数据。</p>
           <div className="nx-setmodal-ops">
             <button className="nx-btn nx-btn--ghost" disabled={restoreBusy} onClick={() => setRestoreData(null)}>取消</button>

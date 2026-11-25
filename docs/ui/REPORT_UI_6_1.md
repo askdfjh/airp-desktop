@@ -111,6 +111,39 @@ tag：`ui-batch-6.1`、`v0.3.1`
 - 本轮集中验证：`pnpm typecheck` ✅；`pnpm lint` 0 error / 17 个既存 warning；33 个单测 ✅；`pnpm build` ✅；`pnpm tauri:build` ✅；Android cargo + gradle `assembleArm64Release` ✅。
 - 桌面 NSIS/MSI 已用同一代码重新打包，替换上方安装包表中的旧文件。
 
+## R2 界面与交互修复（2026-11-25，0.3.2）
+
+| 编号 | 结果 | 改动与验证 |
+|---|---|---|
+| R2-1 安卓返回 | ✅ 代码 | `SimpleChat` 无弹层时不再无条件回书架、返回 `false`，交给 `AppShell` 处理设置/连接等覆盖层；设置页按「模型弹层 → 备份密码/说明 → 加密/恢复确认 → 风格确认」逐层关闭；同步向导逐级后退；创建模式先关模型菜单、引导、历史、预览；素材库回书架；欢迎配置退回欢迎首页；高级设置/使用指南回设置主页。静态检查通过，真机未复测。 |
+| R2-2 更换模型 | ✅ | 「更换」列出当前服务 `models`（过滤非对话模型），点击即 `setActiveModel` 并提示「已切换到 xxx」；空列表提示模型缺失；「重新填写密钥」保留为弹层底部次要入口。 |
+| R2-3 备份项可见 | ✅ 界面 | 点「备份到文件」先弹「备份到文件」说明，列出 `ALL_BACKUP_GROUPS`（已去掉废弃 `worldRules`）与中文标签，并注明包含 API 密钥、下一步可设密码；「开始备份」后才进入密码/导出。恢复确认弹层同样列出将恢复的项目。Android 文件保存对话框仍未真机验证。 |
+| R2-4 高级设置与字体 | ✅ | `ProviderConfigPanel` 新增 `chromeless`，只渲染分区内容；简洁 `AdvancedSettings` 使用新顶部返回、搜索、正文字体与分区标签；经典设置也改用同一套顶部标签/字体工具条，去掉旧底部图标导航。新增 `readerFont: system/serif/kai`，默认 `system`，用 `--reader-font` 驱动正文、旁白、助手气泡与输入框；「系统默认」落到本机 `--font`。单测覆盖字体栈。 |
+| R2-5 双指缩放 | ✅ | viewport 改 `maximum-scale=1.0, user-scalable=no`；`main.tsx` 拦截双指 `touchmove` 与 `gesturestart/gesturechange`；`html` 设 `touch-action: pan-x pan-y`，保留单指滚动。 |
+| R2-6 更多菜单点空白 | ✅ | `.nx-chat-head` 的 `backdrop-filter` 会为 fixed 后代创建包含块，原遮罩只覆盖头部；现用 `createPortal` 把遮罩挂到 `body`，`.nx-menu-backdrop--head` 置于顶栏之下，点正文空白即可关闭。 |
+| R2-7 输入提示 | ✅ | `FREE_CHAT_PLACEHOLDER`、`Composer`、`DialogueNovel` 统一为「可以描述行为，也可以直接对话…」；忙碌时显示「AI 正在回复...」。 |
+
+集中验证：`pnpm typecheck` ✅；`pnpm lint` 0 error；`node --test tests/*.test.mjs` 49 项 ✅；`pnpm build` ✅；Android `cargo build --release --target aarch64-linux-android` ✅；Gradle `clean assembleArm64Release` ✅；`pnpm tauri:build` ✅。
+
+本轮限制：Android 测试机未连接 adb，7 项均未做真机手势/文件对话框复测；桌面包已构建，但因本机同名旧版实例与截图会话不在同一桌面，未完成逐项视觉截图。
+
+## 0.3.2 安装包（含 R2）
+
+| 格式 | 文件 | 大小 | SHA-256 |
+|---|---|---|---|
+| NSIS | `灵叙 Narra_0.3.2_x64-setup.exe` | 7,263,855 B（6.93 MB） | `EABB070DE624F8792C7B1EA7B5B05EB55DFE66F3F09411656493CBEF35839718` |
+| MSI | `灵叙 Narra_0.3.2_x64_zh-CN.msi` | 9,191,424 B（8.76 MB） | `D4478F7D144CD82CA2F6A98B45F9B5565212BDC2076ADB3032E552CFDDC51B85` |
+
+## Android 0.3.2（含 R2）
+
+- 产物：`src-tauri/gen/android/app/build/outputs/apk/arm64/release/app-arm64-release.apk`
+- 包名 `com.airp.app`，`versionName 0.3.2`，`versionCode 3003`，仅 `arm64-v8a`
+- 大小 26,209,416 B（25.00 MB）
+- SHA-256 `F47C2EBDB2716FAECD7A5CB6405374BA06773E95F8C48BEAFE019E3905C6E0D0`
+- 已重新编译 `.so` 并确认 APK 内含 `lib/arm64-v8a/libairp_desktop_lib.so`，前端 `assets/assets/index-zT7gRnBD.js` 含「正文字体」
+- 正式 keystore 签名校验通过，证书 SHA-256 `62afc9ffd54501102d985544ddc77900e187ba52d6ddf9d6acb8f45a605de7ba`
+- 真机未安装：测试机 `3B15B501YP200000` 本轮未连接 adb，无法复测返回手势与保存对话框
+
 ## 未覆盖
 
 1. 5 位小白可用性测试与 Android 真机仍按用户指示跳过，不因 0.3.1 补做。

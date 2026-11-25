@@ -274,8 +274,8 @@ export function SimpleChat() {
         setMenuMsgId(null);
         return true;
       }
-      setSimpleRoute("home");
-      return true;
+      // 路由级返回交给 AppShell：否则设置/连接等覆盖层打开时，会被这里抢先退回书架
+      return false;
     }),
   [storyOpen, modelOpen, renameOpen, menuMsgId, setSimpleRoute]);
 

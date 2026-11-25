@@ -7,6 +7,19 @@ import { initRuntimeLog } from "@/lib/appLog";
 // 尽早挂载全局错误/未捕获 Promise 捕获，抓取未 try-catch 的静默失败（StrictMode 防重）
 initRuntimeLog();
 
+// 这是应用界面，不是网页：禁用双指缩放与双击缩放，保留单指滚动
+if (typeof document !== "undefined") {
+  document.addEventListener(
+    "touchmove",
+    (e) => {
+      if (e.touches.length > 1) e.preventDefault();
+    },
+    { passive: false },
+  );
+  document.addEventListener("gesturestart", (e) => e.preventDefault());
+  document.addEventListener("gesturechange", (e) => e.preventDefault());
+}
+
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
     <App />

@@ -6,7 +6,7 @@ import {
   Plus, Trash2, Eye, EyeOff, Sparkles, Download, Check, ChevronDown,
   Server, Brain, Globe, Search, Bot, Settings2, Zap, Wrench, Shield, Cpu,
   Wifi, Loader2, Code2, Filter, Image, Cog, ChevronRight, Pencil, X,
-  Info, Layers,
+  Info, Layers, ArrowLeft,
 } from "lucide-react";
 import { NarraModel, NarraCharacter, NarraWorld, NarraAppearance, NarraTools, NarraMcp, NarraData } from "@/components/icons/NarraIcon";
 import type { ProviderType, ProviderConfig } from "@/types";
@@ -23,6 +23,7 @@ import { GenerationPanel } from "./GenerationPanel";
 import { PromptInjectionSection } from "./PromptInjectionSection";
 import { ComplianceNotice } from "./ComplianceNotice";
 import { AboutPanel } from "./AboutPanel";
+import { READER_FONT_OPTIONS } from "@/lib/simpleSettingsMap";
 
 export type NavKey = "models" | "character" | "world" | "plugins" | "tools" | "generation" | "data" | "about";type ConnectionStatus = "unknown" | "checking" | "online" | "offline" | "invalid_key";
 
@@ -36,10 +37,6 @@ const NAV_ITEMS: { key: NavKey; icon: React.ComponentType<{ size?: number }>; la
   { key: "data", icon: NarraData, label: "数据" },
   { key: "about", icon: Info, label: "关于" },
 ];
-
-const NAV_LABELS: Record<NavKey, string> = {
-  models: "模型服务", character: "角色", world: "规则书", plugins: "插件", tools: "外部工具", generation: "输出预设", data: "数据管理", about: "关于",
-};
 
 const NAV_SUBTITLES: Record<NavKey, string> = {
   models: "管理 AI 模型接入与 API 密钥",
@@ -1316,6 +1313,8 @@ interface ProviderConfigPanelProps {
   phase?: AnimPhase;
   /** 嵌进高级设置外壳（规范 UI5-6）：去掉自带全屏外框与背景 */
   embedded?: boolean;
+  /** 只渲染当前分区内容：标题、标签栏由高级设置外壳统一负责 */
+  chromeless?: boolean;
   /** 简洁模式下隐藏的标签（角色 / 规则书已搬到素材库） */
   hiddenTabs?: NavKey[];
   /** 初始标签（高级设置的搜索跳转用） */
@@ -1328,6 +1327,7 @@ interface ProviderConfigPanelProps {
 export function ProviderConfigPanel({
   phase = "in",
   embedded = false,
+  chromeless = false,
   hiddenTabs = [],
   initialTab,
   onTabChange,
@@ -1335,7 +1335,7 @@ export function ProviderConfigPanel({
  }: ProviderConfigPanelProps) {
   // Android 无自绘标题栏（TitleBar 不渲染），设置面板需从顶部 0 开始
   const isAndroid = typeof navigator !== "undefined" && /Android/i.test(navigator.userAgent);
-  const { setSettingsOpen } = useUIStore();
+  const { setSettingsOpen, readerFont, setReaderFont } = useUIStore();
   const { activeProviderId } = useProviderStore();
   const visibleItems = NAV_ITEMS.filter((item) => !hiddenTabs.includes(item.key));
   const [activeTab, setActiveTab] = useState<NavKey>(
@@ -1377,16 +1377,54 @@ export function ProviderConfigPanel({
       style={rootStyle}>
       {/* 主内容区 */}
       <div style={{ flex: 1, display: "flex", flexDirection: "column", minHeight: 0 }}>
-        <div className="seed-page-header">
-          <div className="seed-page-title">{NAV_LABELS[activeTab]}</div>
-          <div className="seed-page-subtitle">{NAV_SUBTITLES[activeTab]}</div>
-        </div>
+        {!chromeless && (
+          <>
+            <div className="nx-topbar">
+              <button
+                className="nx-iconbtn"
+                onClick={() => (onClose ? onClose() : setSettingsOpen(false))}
+                aria-label="关闭设置"
+              >
+                <ArrowLeft size={20} />
+              </button>
+              <div className="nx-topbar-title">高级设置</div>
+            </div>
+            <div className="nx-adv-toolbar">
+              <div className="nx-adv-fontrow">
+                <span className="nx-adv-fontlabel">正文字体</span>
+                <div className="nx-set-seg">
+                  {READER_FONT_OPTIONS.map((o) => (
+                    <button key={o.id} className={readerFont === o.id ? "on" : ""} onClick={() => setReaderFont(o.id)} title={o.hint}>
+                      {o.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="nx-adv-tabs" role="tablist" aria-label="高级设置分区">
+                {visibleItems.map((item) => (
+                  <button
+                    key={item.key}
+                    type="button"
+                    role="tab"
+                    aria-selected={activeTab === item.key}
+                    className={"nx-adv-tab" + (activeTab === item.key ? " on" : "")}
+                    onClick={() => pickTab(item.key)}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+              <div className="nx-adv-tabhint">{NAV_SUBTITLES[activeTab]}</div>
+            </div>
+          </>
+        )}
 
         <div
           ref={rightContentRef}
-          style={{ padding: "16px 24px 24px", flex: 1, minHeight: 0, overflowY: "auto", overflowX: "hidden" }}
+          className={chromeless ? "nx-adv-content" : undefined}
+          style={{ padding: chromeless ? "4px 20px 24px" : "16px 24px 24px", flex: 1, minHeight: 0, overflowY: "auto", overflowX: "hidden" }}
         >
-          <div key={activeTab} className="anim-content-in" style={{ width: "100%", maxWidth: activeTab === "models" ? 1040 : 760, margin: "0 auto", display: "flex", flexDirection: "column", gap: 12 }}>
+          <div key={activeTab} className="anim-content-in" style={{ width: "100%", maxWidth: chromeless ? 760 : activeTab === "models" ? 1040 : 760, margin: "0 auto", display: "flex", flexDirection: "column", gap: 12 }}>
             <SectionContent activeTab={activeTab} />
             <ComplianceNotice>
               请仅在符合中国法律法规、平台规则且你有权使用的内容与数据上启用外联功能（第三方模型、网页搜索、MCP、云同步和文件导入）。
@@ -1396,39 +1434,6 @@ export function ProviderConfigPanel({
         </div>
       </div>
 
-      {/* 底部导航栏 - 与 FunctionBar 高度完全一致 */}
-      <div style={{
-        background: "var(--seed-glass)",
-        backdropFilter: "blur(20px)",
-        WebkitBackdropFilter: "blur(20px)",
-        flexShrink: 0,
-      }}>
-        <div style={{ maxWidth: 720, margin: "0 auto", padding: "0 24px 12px" }}>
-          <nav className="seed-func-bar">
-            {visibleItems.map((item) => {
-              const isActive = activeTab === item.key;
-              const Icon = item.icon;
-              return (
-                <button
-                  key={item.key}
-                  className={"seed-func-btn" + (isActive ? " seed-func-btn--active" : "")}
-                  data-tooltip={item.label}
-                  onClick={() => pickTab(item.key)}
-                >
-                  <Icon size={16} />
-                </button>
-              );
-            })}
-            <button
-              className="seed-func-btn"
-              data-tooltip="关闭"
-              onClick={() => (onClose ? onClose() : setSettingsOpen(false))}
-            >
-              <X size={16} />
-            </button>
-          </nav>
-        </div>
-      </div>
     </div>
   );
 }

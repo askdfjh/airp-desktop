@@ -13,6 +13,7 @@ import { chatStream } from "@/providers/openai";
 import { getSendBlocker } from "@/hooks/useChat";
 import { surfaceAiBlocker } from "@/stores/uiStore";
 import { fitTextarea } from "@/lib/autoGrow";
+import { registerBackHandler } from "@/lib/androidBack";
 import { StreamingText } from "@/components/Chat/StreamingText";
 import { MarkdownRender } from "@/components/Chat/MarkdownRender";
 import { DraftPreview } from "./DraftPreview";
@@ -111,6 +112,17 @@ export function CreateModeView({ phase = "in" }: { phase?: AnimPhase }) {
       .map((i) => i.text.trim())
       .filter(Boolean);
   }, [injectionItems, activeModel]);
+
+  // Android 返回：弹层 → 历史 → 草稿预览 → 关闭创建模式（由 AppShell 兜底）
+  useEffect(() =>
+    registerBackHandler(() => {
+      if (modelMenuOpen) { setModelMenuOpen(false); return true; }
+      if (guideMenuOpen) { setGuideMenuOpen(false); return true; }
+      if (historyOpen) { setHistoryOpen(false); return true; }
+      if (preview) { useCreateStore.getState().setPreview(null); return true; }
+      return false;
+    }),
+  [modelMenuOpen, guideMenuOpen, historyOpen, preview]);
 
   // Esc：先关模型菜单/引导菜单/历史抽屉，再关创建模式
   useEffect(() => {
