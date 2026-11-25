@@ -334,10 +334,16 @@ export function AppShell() {
         const now = Date.now();
         if (now - lastBackRef.current < 2000) {
           const { invoke } = await import("@tauri-apps/api/core");
-          // V3：退出前把撤销期内的待删项落库，最多等 2 秒
+          // V3：退出前把撤销期内的待删项落库，保存未完成时取消退出
+          const flushed = await flushPendingWrites();
+          if (!flushed) {
+            lastBackRef.current = 0;
+            useUIStore.getState().notify("数据仍在保存，已取消退出，请稍后重试");
+            return;
+          }
           await Promise.race([
-            Promise.all([flushPendingWrites(), flushLogsAsync().catch(() => {})]),
-            new Promise<void>((resolve) => setTimeout(resolve, 2000)),
+            flushLogsAsync().catch(() => {}),
+            new Promise<void>((resolve) => setTimeout(resolve, 1000)),
           ]);
           invoke("exit_app").catch(() => {});
         } else {
@@ -385,13 +391,18 @@ export function AppShell() {
     exitConfirmRef.current = false;
     setShowExitConfirm(false);
     try {
-      // V3：待删消息/角色 + 日志一起等，但整体最多 2 秒，超时也必须退出
+      const flushed = await flushPendingWrites();
+      if (!flushed) {
+        useUIStore.getState().notify("数据仍在保存，已取消退出，请稍后重试");
+        return;
+      }
       await Promise.race([
-        Promise.all([flushPendingWrites(), flushLogsAsync().catch(() => {})]),
-        new Promise<void>((resolve) => setTimeout(resolve, 2000)),
+        flushLogsAsync().catch(() => {}),
+        new Promise<void>((resolve) => setTimeout(resolve, 1000)),
       ]);
     } catch {
-      // 落盘失败也要退出
+      useUIStore.getState().notify("退出前保存失败，已取消退出，请检查运行日志");
+      return;
     }
     getCurrentWindow().destroy();
   };

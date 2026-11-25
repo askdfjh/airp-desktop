@@ -1,3 +1,4 @@
+import { invoke } from "@tauri-apps/api/core";
 import Database from "@tauri-apps/plugin-sql";
 import type { Session, Message, PromptTemplate, CharacterCard, Character, CharacterArc, SessionCharacter, McpServer, WorldRule, WorldBook, WorldBookEntry, SessionEntry } from "@/types";
 import { PRESET_WORLD_BOOKS } from "./preset_worldbooks";
@@ -2168,18 +2169,6 @@ export async function pruneSyncTombstones(maxAgeMs = TOMBSTONE_RETENTION_MS): Pr
   return r.rowsAffected;
 }
 
-/** 各设置表的列白名单（兼容导入用） */
-const SETTINGS_TABLE_COLUMNS: Record<string, { columns: string[]; defaults: Record<string, unknown> }> = {
-  app_settings: { columns: ["key", "value"], defaults: {} },
-  mcp_servers: { columns: ["id", "name", "url", "transportType", "config", "status", "createdAt", "updatedAt"], defaults: { name: "", url: "", transportType: "http", config: "{}", status: "unknown", createdAt: 0, updatedAt: 0 } },
-  prompt_templates: { columns: ["id", "title", "content", "category", "isBuiltin", "createdAt", "updatedAt"], defaults: { title: "", content: "", category: "", isBuiltin: 0, createdAt: 0, updatedAt: 0 } },
-  character_cards: { columns: ["id", "name", "description", "systemPrompt", "emoji", "tags", "isBuiltin", "createdAt", "updatedAt", "personality", "scenario", "firstMes", "mesExample", "worldBookId", "characterBookEntries", "isExtracted", "triggerWords", "deleted", "deletedAt"], defaults: { name: "", description: "", systemPrompt: "", emoji: "🎭", tags: "[]", isBuiltin: 0, createdAt: 0, updatedAt: 0, personality: "", scenario: "", firstMes: "", mesExample: "", worldBookId: null, characterBookEntries: "[]", isExtracted: 0, triggerWords: "[]", deleted: 0, deletedAt: null } },
-  characters: { columns: ["id", "name", "appearance", "personality", "background", "tags", "avatar", "isBuiltin", "createdAt", "updatedAt"], defaults: { name: "", appearance: "", personality: "", background: "", tags: "[]", avatar: "", isBuiltin: 0, createdAt: 0, updatedAt: 0 } },
-  world_rules: { columns: ["id", "name", "description", "rules", "isActive", "isBuiltin", "createdAt", "updatedAt"], defaults: { name: "", description: "", rules: "", isActive: 0, isBuiltin: 0, createdAt: 0, updatedAt: 0 } },
-  world_books: { columns: ["id", "name", "theme", "description", "tags", "isActive", "isBuiltin", "violationWords", "worldBaseId", "customOpenings", "createdAt", "updatedAt"], defaults: { name: "", theme: "", description: "", tags: "[]", isActive: 0, isBuiltin: 0, violationWords: "[]", worldBaseId: "", customOpenings: "[]", createdAt: 0, updatedAt: 0 } },
-  world_book_entries: { columns: ["id", "bookId", "uid", "category", "title", "key", "keysecondary", "content", "constant", "selective", "order", "position", "insertion_depth", "disable", "linkedCharacterIds", "createdAt", "updatedAt"], defaults: { bookId: "", uid: 0, category: "", title: "", key: "[]", keysecondary: "[]", content: "", constant: 0, selective: 0, order: 100, position: "system", insertion_depth: 50, disable: 0, linkedCharacterIds: "[]", createdAt: 0, updatedAt: 0 } },
-};
-
 /** 导出所选设置表（原始行，含 isBuiltin 等标记，保证导入后可完整还原；不传则导出全部设置表） */
 export async function snapshotSettingsTables(
   tables: (keyof SettingsDbSnapshot)[] = SETTINGS_SNAPSHOT_TABLES
@@ -2192,63 +2181,14 @@ export async function snapshotSettingsTables(
   return out;
 }
 
-/** 用备份数据替换「备份中包含」的设置表；未包含的表保持原样（先清空子表再清空父表，再按 FK 顺序写回） */
-export async function restoreSettingsTables(snap: Partial<SettingsDbSnapshot>): Promise<void> {
-  const db = getDb();
+export interface BackupRestorePayload {
+  database: Partial<SettingsDbSnapshot>;
+  conversations?: ConversationsSnapshot;
+}
 
-  const tableOf: Record<keyof SettingsDbSnapshot, string> = {
-    appSettings: "app_settings",
-    mcpServers: "mcp_servers",
-    promptTemplates: "prompt_templates",
-    characterCards: "character_cards",
-    characters: "characters",
-    worldRules: "world_rules",
-    worldBooks: "world_books",
-    worldBookEntries: "world_book_entries",
-  };
-
-  // 预校验：全部行必须是对象且带主键（app_settings 用 key），避免清库后写不回去
-  for (const key of SETTINGS_SNAPSHOT_TABLES) {
-    const rows = snap[key];
-    if (rows === undefined) continue;
-    if (!Array.isArray(rows)) {
-      throw new Error(`备份数据格式错误：${tableOf[key]} 不是数组`);
-    }
-    const idCol = key === "appSettings" ? "key" : "id";
-    rows.forEach((row, i) => {
-      if (!row || typeof row !== "object" || !(idCol in row)) {
-        throw new Error(`备份数据已损坏：${tableOf[key]} 第 ${i + 1} 行缺少 ${idCol}`);
-      }
-    });
-  }
-
-  if (snap.worldBookEntries !== undefined) await db.execute("DELETE FROM world_book_entries;");
-  if (snap.worldBooks !== undefined) await db.execute("DELETE FROM world_books;");
-  if (snap.worldRules !== undefined) await db.execute("DELETE FROM world_rules;");
-  if (snap.characterCards !== undefined) await db.execute("DELETE FROM character_cards;");
-  if (snap.characters !== undefined) await db.execute("DELETE FROM characters;");
-  if (snap.promptTemplates !== undefined) await db.execute("DELETE FROM prompt_templates;");
-  if (snap.mcpServers !== undefined) await db.execute("DELETE FROM mcp_servers;");
-  if (snap.appSettings !== undefined) {
-    // 本机专属配置（同步口令等）不随备份覆盖
-    await db.execute(
-      `DELETE FROM app_settings WHERE key NOT IN (${LOCAL_ONLY_SETTING_KEYS.map((k) => `'${k}'`).join(", ")});`
-    );
-  }
-
-  for (const key of SETTINGS_SNAPSHOT_TABLES) {
-    const rows = snap[key];
-    if (rows === undefined) continue;
-    const table = tableOf[key];
-    const cfg = SETTINGS_TABLE_COLUMNS[table];
-    if (!cfg) continue;
-    const idCol = key === "appSettings" ? "key" : "id";
-    const valid = rows.filter((row) =>
-      row && typeof row === "object" && idCol in row &&
-      !(key === "appSettings" && (LOCAL_ONLY_SETTING_KEYS as readonly string[]).includes(String(row.key)))
-    );
-    await batchInsertIgnore(db, table, cfg.columns, valid, cfg.defaults);
-  }
+/** 备份恢复只调用专用 Rust 命令：表/列白名单、参数化写入和整库事务均由 Rust 实施。 */
+export async function restoreBackupData(payload: BackupRestorePayload): Promise<void> {
+  await invoke("backup_import_transaction", { payload });
 }
 
 /* ---------- 对话数据快照（全量备份用） ---------- */
@@ -2288,14 +2228,19 @@ function toTombstoneList(rows: unknown): SyncTombstone[] {
 }
 
 /**
- * 合并恢复对话数据：先应用墓碑删除，再按 updatedAt 逐行 upsert（谁新用谁）；
- * 无 updatedAt 的关联表保持「同 ID 跳过」，但会跳过已被墓碑删除且未重建的行。
+ * 同步恢复：默认应用墓碑，再按 updatedAt 逐行 upsert（谁新用谁）。
+ * 文件备份恢复必须传 applyTombstones: false（实际导入已统一走 Rust 事务命令），
+ * 避免旧备份的同步墓碑删除较新的本地数据。
  */
-export async function restoreConversations(snap: ConversationsSnapshot): Promise<void> {
+export async function restoreConversations(
+  snap: ConversationsSnapshot,
+  options: { applyTombstones?: boolean } = {},
+): Promise<void> {
   const db = getDb();
 
-  await applySyncTombstones(toTombstoneList(snap.tombstones));
-  const cutoffs = await loadTombstoneCutoffs();
+  const applyTombstones = options.applyTombstones ?? true;
+  if (applyTombstones) await applySyncTombstones(toTombstoneList(snap.tombstones));
+  const cutoffs = applyTombstones ? await loadTombstoneCutoffs() : new Map<string, number>();
 
   const sessionsCfg = {
     columns: ["id", "title", "systemPrompt", "providerId", "model", "thinkingEnabled", "createdAt", "updatedAt", "deleted", "deletedAt", "kind", "contextSummary", "summaryUpdatedAt", "summaryCount", "lastSummarizedMessageId", "chainId", "chainIndex", "parentId", "locked", "archive", "contextIndex", "formatEnabled", "sessionEntries", "webSearchOn", "stylePresetId", "genre"],

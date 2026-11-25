@@ -1,10 +1,12 @@
+use reqwest::cookie::{CookieStore, Jar};
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue, ACCEPT, ACCEPT_LANGUAGE, CONTENT_TYPE};
-use reqwest::cookie::{Jar, CookieStore};
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use tokio_util::sync::CancellationToken;
 use url::Url;
+
+mod backup_import;
 
 #[derive(Deserialize)]
 struct FetchArgs {
@@ -40,8 +42,16 @@ fn base64_encode(input: &[u8]) -> String {
         let n = (b0 << 16) | (b1 << 8) | b2;
         out.push(TABLE[((n >> 18) & 0x3F) as usize] as char);
         out.push(TABLE[((n >> 12) & 0x3F) as usize] as char);
-        out.push(if chunk.len() > 1 { TABLE[((n >> 6) & 0x3F) as usize] as char } else { '=' });
-        out.push(if chunk.len() > 2 { TABLE[(n & 0x3F) as usize] as char } else { '=' });
+        out.push(if chunk.len() > 1 {
+            TABLE[((n >> 6) & 0x3F) as usize] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            TABLE[(n & 0x3F) as usize] as char
+        } else {
+            '='
+        });
     }
     out
 }
@@ -138,7 +148,11 @@ async fn read_body_limited(resp: reqwest::Response) -> Result<String, String> {
     }
     let mut resp = resp;
     let mut buf: Vec<u8> = Vec::with_capacity(8 * 1024);
-    while let Some(chunk) = resp.chunk().await.map_err(|e| format!("读取响应失败: {}", e))? {
+    while let Some(chunk) = resp
+        .chunk()
+        .await
+        .map_err(|e| format!("读取响应失败: {}", e))?
+    {
         if buf.len() + chunk.len() > MAX_HTTP_BODY {
             return Err("响应体超过 20MB 限制".to_string());
         }
@@ -167,7 +181,10 @@ async fn http_fetch(
     if let Ok(parsed_url) = Url::parse(&url) {
         let domain = parsed_url.domain().unwrap_or("");
         let sent = get_cookie_jar().cookies(&parsed_url);
-        let sent_count = sent.as_ref().map(|v| v.as_bytes().split(|&b| b == b';').count()).unwrap_or(0);
+        let sent_count = sent
+            .as_ref()
+            .map(|v| v.as_bytes().split(|&b| b == b';').count())
+            .unwrap_or(0);
         println!(
             "[http_fetch] -> domain={} path={} | cookies_sent={}",
             domain,
@@ -198,7 +215,10 @@ async fn http_fetch(
     }
 
     if let Some(ref b) = body {
-        if !headers.keys().any(|k| k.eq_ignore_ascii_case("content-type")) {
+        if !headers
+            .keys()
+            .any(|k| k.eq_ignore_ascii_case("content-type"))
+        {
             req = req.header(CONTENT_TYPE, "application/json");
         }
         req = req.body(b.clone());
@@ -209,9 +229,16 @@ async fn http_fetch(
 
     if let Ok(parsed_url) = Url::parse(&url) {
         let after = get_cookie_jar().cookies(&parsed_url);
-        let after_count = after.as_ref().map(|v| v.as_bytes().split(|&b| b == b';').count()).unwrap_or(0);
-        println!("[http_fetch] <- {} | status={} | cookies_now={}",
-                 parsed_url.domain().unwrap_or("?"), status, after_count);
+        let after_count = after
+            .as_ref()
+            .map(|v| v.as_bytes().split(|&b| b == b';').count())
+            .unwrap_or(0);
+        println!(
+            "[http_fetch] <- {} | status={} | cookies_now={}",
+            parsed_url.domain().unwrap_or("?"),
+            status,
+            after_count
+        );
     }
 
     if !status.is_success() {
@@ -257,7 +284,11 @@ async fn webdav_request(args: WebdavArgs) -> Result<(u16, String), String> {
     }
 
     if let Some(ref b) = args.body {
-        if !args.headers.keys().any(|k| k.eq_ignore_ascii_case("content-type")) {
+        if !args
+            .headers
+            .keys()
+            .any(|k| k.eq_ignore_ascii_case("content-type"))
+        {
             req = req.header(CONTENT_TYPE, "application/json");
         }
         req = req.body(b.clone());
@@ -266,14 +297,22 @@ async fn webdav_request(args: WebdavArgs) -> Result<(u16, String), String> {
     let resp = req.send().await.map_err(|e| format!("请求失败: {}", e))?;
     let status = resp.status().as_u16();
     let body = resp.text().await.unwrap_or_default();
-    println!("[webdav] {} {} -> {}", args.method.to_uppercase(), &args.url.chars().take(120).collect::<String>(), status);
+    println!(
+        "[webdav] {} {} -> {}",
+        args.method.to_uppercase(),
+        &args.url.chars().take(120).collect::<String>(),
+        status
+    );
     Ok((status, body))
 }
 
 #[tauri::command]
 fn http_set_cookie(args: SetCookieArgs) -> Result<String, String> {
     let parsed_url = Url::parse(&args.url).map_err(|e| format!("无效 URL: {}", e))?;
-    let domain = args.domain.clone().or_else(|| parsed_url.domain().map(|s| s.to_string()));
+    let domain = args
+        .domain
+        .clone()
+        .or_else(|| parsed_url.domain().map(|s| s.to_string()));
     let set_cookie = build_set_cookie(
         &args.name,
         &args.value,
@@ -283,11 +322,21 @@ fn http_set_cookie(args: SetCookieArgs) -> Result<String, String> {
     let jar = get_cookie_jar();
     jar.add_cookie_str(&set_cookie, &parsed_url);
     let after = jar.cookies(&parsed_url);
-    let count = after.as_ref().map(|v| v.as_bytes().split(|&b| b == b';').count()).unwrap_or(0);
-    println!("[http_set_cookie] Set {} for {} | now={} cookies",
-             args.name,
-             parsed_url.domain().unwrap_or("?"), count);
-    Ok(format!("已为 {} 设置 cookie (当前共 {} 个)", parsed_url.domain().unwrap_or("?"), count))
+    let count = after
+        .as_ref()
+        .map(|v| v.as_bytes().split(|&b| b == b';').count())
+        .unwrap_or(0);
+    println!(
+        "[http_set_cookie] Set {} for {} | now={} cookies",
+        args.name,
+        parsed_url.domain().unwrap_or("?"),
+        count
+    );
+    Ok(format!(
+        "已为 {} 设置 cookie (当前共 {} 个)",
+        parsed_url.domain().unwrap_or("?"),
+        count
+    ))
 }
 
 #[tauri::command]
@@ -303,7 +352,10 @@ fn http_list_cookies(url: String) -> Result<String, String> {
             for part in v.as_bytes().split(|&b| b == b';') {
                 let s = String::from_utf8_lossy(part).trim().to_string();
                 if !s.is_empty() {
-                    out.push_str(&format!("  - {}\n", s.chars().take(120).collect::<String>()));
+                    out.push_str(&format!(
+                        "  - {}\n",
+                        s.chars().take(120).collect::<String>()
+                    ));
                     count += 1;
                 }
             }
@@ -338,7 +390,7 @@ fn http_clear_cookies(args: ClearCookieArgs) -> Result<String, String> {
 /// Android-only: exit the app (plugin:app|exit is blocked by ACL, custom commands are not)
 #[tauri::command]
 fn exit_app(app: tauri::AppHandle) {
-  app.exit(0);
+    app.exit(0);
 }
 // 注意：tauri.localhost 资源（安卓/桌面 debug exe）由 generate_context! 编译期嵌入 dist，
 // 改前端后必须触发 lib 重编译（touch/注释变更），否则增量构建不会重新嵌入
@@ -376,7 +428,9 @@ struct Utf8StreamDecoder {
 
 impl Utf8StreamDecoder {
     fn new() -> Self {
-        Self { pending: Vec::new() }
+        Self {
+            pending: Vec::new(),
+        }
     }
 
     fn push(&mut self, bytes: &[u8]) -> String {
@@ -427,7 +481,8 @@ fn emit_sse_line(ch: &tauri::ipc::Channel<String>, line: &str) -> Result<(), Str
     if let Some(rest) = trimmed.strip_prefix("data:") {
         let payload = rest.trim_start();
         if !payload.is_empty() {
-            ch.send(payload.to_string()).map_err(|e| format!("通道发送失败: {}", e))?;
+            ch.send(payload.to_string())
+                .map_err(|e| format!("通道发送失败: {}", e))?;
         }
     }
     Ok(())
@@ -445,17 +500,28 @@ struct CommandError {
 impl CommandError {
     fn from_message(message: String) -> Self {
         let (code, status) = classify_stream_error(&message);
-        Self { code: code.to_string(), status, message }
+        Self {
+            code: code.to_string(),
+            status,
+            message,
+        }
     }
 }
 
 fn classify_stream_error(msg: &str) -> (&'static str, Option<u16>) {
     if let Some(rest) = msg.strip_prefix("API error ") {
         // "API error 400 Bad Request: ..."：取第一个空白分隔的 token 才是状态码
-        let status = rest.split_whitespace().next().and_then(|s| s.parse::<u16>().ok());
+        let status = rest
+            .split_whitespace()
+            .next()
+            .and_then(|s| s.parse::<u16>().ok());
         return ("ai_service", status);
     }
-    if msg.contains("超时") || msg.contains("请求失败") || msg.contains("读取响应失败") || msg.contains("通道发送失败") {
+    if msg.contains("超时")
+        || msg.contains("请求失败")
+        || msg.contains("读取响应失败")
+        || msg.contains("通道发送失败")
+    {
         return ("network", None);
     }
     ("internal", None)
@@ -561,6 +627,7 @@ pub fn run() {
             chat_completions_stream,
             chat_stream_abort,
             exit_app,
+            backup_import::backup_import_transaction,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

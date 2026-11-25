@@ -1,5 +1,4 @@
 import { useState, useRef, useEffect, useCallback, useMemo } from "react";
-import { flushSync } from "react-dom";
 import type { Message, AttachedFile, ToolDefinition, ToolCall, ProviderConfig } from "@/types";
 import { chatStream } from "@/providers/openai";
 import type { ApiMessage } from "@/providers/openai";
@@ -8,6 +7,8 @@ import { parseSceneReply } from "@/lib/sceneTemplate";
 import { buildNarrativeGuard, buildProgressionGuard } from "@/lib/narrativeGuard";
 import { estimateTokens } from "@/lib/characterExtract";
 import { logError } from "@/lib/appLog";
+import { enqueueSerialWrite } from "@/lib/writeQueue";
+import { SessionRequestLifecycle } from "@/lib/sessionRequestLifecycle";
 import { bg } from "@/lib/bg";
 import { useProviderStore } from "@/stores/providerStore";
 import { useSessionStore, ensureSessionHydrated } from "@/stores/sessionStore";
@@ -49,13 +50,17 @@ const SEARCH_ANSWER_RULE =
   "\n\n【回答要求】以上是最新搜索结果。请直接据此回答用户的问题，引用具体信息与来源，不要凭自身知识编造；若结果不足以回答，请说明缺少什么。不要再调用 web_search 工具。";
 
 /** 关键写入（消息落库）失败：记日志并提示用户，避免静默丢消息。 */
-function persistCritical<T>(p: Promise<T>, tag: string): Promise<T | undefined> {
-  return p.catch((e) => {
+async function persistMessageWrite(key: string, run: () => Promise<void>, tag: string): Promise<boolean> {
+  try {
+    await enqueueSerialWrite(key, run);
+    return true;
+  } catch (e) {
     logError(tag, e instanceof Error ? e.message : String(e), e);
     useUIStore.getState().notify("消息保存失败，请检查运行日志");
-    return undefined;
-  });
+    return false;
+  }
 }
+
 // 检查当前是否配置了可用的模型服务；未配置时返回提示文案，配置正常返回 null
 /**
  * 按会话解析"是否联网查资料"（规范 UI4-1）：
@@ -172,7 +177,8 @@ export function useChat() {
   // 格式分析（章节/场景/对话推荐独立请求）进行中
   const [analysingScene, setAnalysingScene] = useState(false);
   const busyRef = useRef(false);
-  const turnAbortRef = useRef<AbortController | null>(null);
+  const busySessionRef = useRef<string | null>(null);
+  const requestLifecycleRef = useRef(new SessionRequestLifecycle());
   const activeSessionIdRef = useRef<string | null>(null);
   const messagesRef = useRef<Message[]>([]);
   const everLoadedRef = useRef(false);
@@ -182,6 +188,32 @@ export function useChat() {
   const pendingRandomEventRef = useRef<{ sessionId: string; line: string } | null>(null);
   // 限流自动重试记账：key = 本轮最后一条用户消息 id（同一轮只自动重试一次，再失败等用户手动点）
   const rateRetryRef = useRef<Set<string>>(new Set());
+
+  const isCurrentSession = useCallback((sessionId: string) =>
+    useSessionStore.getState().activeId === sessionId, []);
+  const updateMessagesForSession = useCallback((sessionId: string, update: (prev: Message[]) => Message[]) => {
+    if (!isCurrentSession(sessionId)) return;
+    const next = update(messagesRef.current);
+    messagesRef.current = next;
+    setMessages(next);
+  }, [isCurrentSession]);
+  const claimTurn = useCallback((sessionId: string) => {
+    if (busyRef.current) return false;
+    busyRef.current = true;
+    busySessionRef.current = sessionId;
+    setBusy(true);
+    return true;
+  }, []);
+  const releaseClaim = useCallback((sessionId: string) => {
+    if (busySessionRef.current !== sessionId) return;
+    busySessionRef.current = null;
+    busyRef.current = false;
+    setBusy(false);
+  }, []);
+  const releaseTurn = useCallback((controller: AbortController, sessionId: string) => {
+    if (!requestLifecycleRef.current.finish(controller)) return;
+    releaseClaim(sessionId);
+  }, [releaseClaim]);
 
   const { providers, activeProviderId, activeModel } = useProviderStore();
   const activeSession = useSessionStore((s) =>
@@ -204,20 +236,28 @@ export function useChat() {
         .filter(Boolean),
     [allInjections, activeModel],
   );
-  const isBlankSession = (activeSession?.kind ?? "adventure") === "blank";
-
   useEffect(() => { messagesRef.current = messages; }, [messages]);
 
   useEffect(() => {
     const sid = activeSession?.id ?? null;
+    const previousSid = activeSessionIdRef.current;
     activeSessionIdRef.current = sid;
+    if (previousSid !== sid) {
+      requestLifecycleRef.current.abort();
+      if (previousSid) releaseClaim(previousSid);
+      setStreaming(false);
+      setToolRunning(false);
+    }
     if (!sid) {
+      messagesRef.current = [];
       setMessages([]);
       setLoadingMessages(false);
       everLoadedRef.current = false;
       return;
     }
     let cancelled = false;
+    messagesRef.current = [];
+    setMessages([]);
     // 每次切到（另一个）会话都重新等一次加载完成：
     // 否则上一会话留下的 everLoadedRef=true 会让开局消息抢跑，随后 loadMessages 的 setMessages
     // 把刚插入的消息/占位清掉——表现为“快速开始第二个故事时首条 AI 回复丢失”
@@ -225,7 +265,8 @@ export function useChat() {
     setLoadingMessages(true);
     loadMessages(sid)
       .then((msgs) => {
-        if (!cancelled) {
+        if (!cancelled && isCurrentSession(sid)) {
+          messagesRef.current = msgs;
           setMessages(msgs);
           setLoadingMessages(false);
           everLoadedRef.current = true;
@@ -233,7 +274,8 @@ export function useChat() {
       })
       .catch((e) => {
         console.error("[db] loadMessages failed:", e);
-        if (!cancelled) {
+        if (!cancelled && isCurrentSession(sid)) {
+          messagesRef.current = [];
           setMessages([]);
           setLoadingMessages(false);
           everLoadedRef.current = true;
@@ -242,7 +284,7 @@ export function useChat() {
     // 加载当前会话绑定的提取角色卡（供关键词注入）
     loadSessionCharacterCards(sid)
       .then((rows) => {
-        if (!cancelled) {
+        if (!cancelled && isCurrentSession(sid)) {
           setSessionCards(rows.map((r) => ({
             characterCardId: r.characterCardId,
             name: r.name,
@@ -259,13 +301,13 @@ export function useChat() {
     if (pid) {
       bg(
         loadMessages(pid).then((msgs) => {
-          if (!cancelled) parentMessagesRef.current = msgs;
+          if (!cancelled && isCurrentSession(sid)) parentMessagesRef.current = msgs;
         }),
         "useChat:loadParentMessages",
       );
     }
     return () => { cancelled = true; };
-  }, [activeSession?.id]);
+  }, [activeSession?.id, isCurrentSession, releaseClaim]);
 
   const buildApiMessages = useCallback(
     (sessionId: string, history: Message[], lastUserContent: string, images?: string[], toolHint?: boolean, forceCharacterCards?: boolean): ApiMessage[] => {
@@ -550,7 +592,8 @@ export function useChat() {
 
   // 格式分析（独立请求）：按设置解析执行模型 → analyzeScene → 更新消息内存 + 入库。
   // 关闭/未配置/失败时静默（前端隐藏场景与推荐，章节名回落第一章）
-  const runSceneAnalysis = useCallback(async (msgId: string, body: string) => {
+  const runSceneAnalysis = useCallback(async (sessionId: string, msgId: string, body: string) => {
+    if (!isCurrentSession(sessionId)) return;
     const fm = useUIStore.getState().formatModel;
     if (fm?.mode === "off") return;
     const ps = useProviderStore.getState();
@@ -593,7 +636,8 @@ export function useChat() {
       const includeHidden = useUIStore.getState().hiddenProgressOn && dedicated;
       // 规范 UI3-6：会话标题还是默认值时，顺带让 AI 起一个故事书名
       const store = useSessionStore.getState();
-      const sid = store.activeId;
+      const sid = sessionId;
+      if (!isCurrentSession(sid)) return;
       const sessionTitle = store.sessions.find((s) => s.id === sid)?.title ?? "";
       const isDefaultTitle = !sessionTitle || sessionTitle === "新冒险" || /^.+的冒险$/.test(sessionTitle);
       const { analysis: result, error: analyzeError } = await analyzeScene({
@@ -606,6 +650,7 @@ export function useChat() {
         withTitle: isDefaultTitle,
         retry: dedicated,
       });
+      if (!isCurrentSession(sessionId) || busySessionRef.current !== sessionId) return;
       if (result?.storyTitle && sid) {
         // 只在标题仍是默认值时写入（用户手动改过名就不覆盖）
         const current = useSessionStore.getState().sessions.find((s) => s.id === sid)?.title ?? "";
@@ -627,16 +672,9 @@ export function useChat() {
           input: (prevUsage?.input ?? 0) + estimateTokens(buildAnalyzePrompt(body, prevChapter, includeHidden, isDefaultTitle)),
           output: (prevUsage?.output ?? 0) + estimateTokens(json),
         };
-        setMessages((prev) => prev.map((m) => (m.id === msgId ? { ...m, sceneAnalysis: json, tokenUsage: usage } : m)));
-        messagesRef.current = messagesRef.current.map((m) =>
-          m.id === msgId ? { ...m, sceneAnalysis: json, tokenUsage: usage } : m,
-        );
-        updateMessageSceneAnalysis(msgId, json).catch((e) =>
-          console.error("[db] updateMessageSceneAnalysis failed:", e),
-        );
-        updateMessageTokenUsage(msgId, JSON.stringify(usage)).catch((e) =>
-          console.error("[db] updateMessageTokenUsage failed:", e),
-        );
+        updateMessagesForSession(sessionId, (prev) => prev.map((m) => m.id === msgId ? { ...m, sceneAnalysis: json, tokenUsage: usage } : m));
+        await persistMessageWrite(`message:${msgId}`, () => updateMessageSceneAnalysis(msgId, json), "useChat:saveSceneAnalysis");
+        await persistMessageWrite(`message:${msgId}`, () => updateMessageTokenUsage(msgId, JSON.stringify(usage)), "useChat:saveTokenUsage");
       } else if (!result) {
         const now = Date.now();
         logError("useChat.runSceneAnalysis", "场景分析未产出结果", {
@@ -654,14 +692,15 @@ export function useChat() {
         }
       }
     } finally {
-      setAnalysingScene(false);
+      if (isCurrentSession(sessionId)) setAnalysingScene(false);
     }
-  }, []);
+  }, [isCurrentSession, updateMessagesForSession]);
 
   const startStream = useCallback(
     (sessionId: string, apiMessages: ApiMessage[], tools: ToolDefinition[] | undefined, signal: AbortSignal): Promise<{ toolCalls?: ToolCall[]; content: string; thinking: string; messageId: string }> => {
       return new Promise((resolve, reject) => {
         if (!activeProvider || !activeModel) return reject("No active provider");
+        if (!isCurrentSession(sessionId)) return reject(new Error("会话已切换"));
         setStreaming(true);
 
         // 400 降级成功后写回服务商能力，避免下次重复试错
@@ -691,13 +730,15 @@ export function useChat() {
           createdAt: Date.now(),
         };
 
-        setMessages((prev) => [...prev, placeholderMsg]);
+        updateMessagesForSession(sessionId, (prev) => [...prev, placeholderMsg]);
 
         let finalContent = "";
         let finalThinking = "";
         let resolvedToolCalls: ToolCall[] | undefined;
+        const sessionForGen = useSessionStore.getState().sessions.find((s) => s.id === sessionId);
         // 思考模式默认开启：仅当会话明确关闭（DB 存 0）时才关闭
-        const thinkingEnabled = activeSession?.thinkingEnabled ?? true;
+        const thinkingEnabled = sessionForGen?.thinkingEnabled ?? true;
+        const sessionIsBlank = (sessionForGen?.kind ?? "adventure") === "blank";
         let pendingContent = "";
         let pendingThinking = "";
         let flushRafId: number | null = null;
@@ -710,32 +751,30 @@ export function useChat() {
           pendingContent = "";
           pendingThinking = "";
           const currentThinking = finalThinking;
-          setMessages((prev2) => {
+          updateMessagesForSession(sessionId, (prev2) => {
             const last = prev2[prev2.length - 1];
-            if (last?.id === placeholderMsg.id) {
-              const updated = [...prev2];
-              updated[updated.length - 1] = {
-                ...last,
-                content: last.content + c,
-                thinking: currentThinking || undefined,
-              };
-              return updated;
-            }
-            return prev2;
+            if (last?.id !== placeholderMsg.id) return prev2;
+            const updated = [...prev2];
+            updated[updated.length - 1] = {
+              ...last,
+              content: last.content + c,
+              thinking: currentThinking || undefined,
+            };
+            return updated;
           });
         };
 
         (async () => {
           try {
             // 先落库占位消息：长时间生成中崩溃/强退，重载后也不会出现"用户消息有、回复丢失"
-            await insertMessage(placeholderMsg).catch((e) => console.error("[db] insertMessage(placeholder) failed:", e));
+            const inserted = await persistMessageWrite(`message:${placeholderMsg.id}`, () => insertMessage(placeholderMsg), "useChat:insertPlaceholder");
+            if (!inserted) throw new Error("占位消息保存失败");
             let lastSaved = 0;
             // 服务端真实用量（部分服务商最后一个 chunk 给出），优先于本地估算
             let apiUsage: { input: number; output: number } | undefined;
             const genParams: Record<string, unknown> = {};
             const uiState = useUIStore.getState();
             const genState = useGenerationStore.getState();
-            const sessionForGen = useSessionStore.getState().sessions.find((s) => s.id === activeSession?.id);
             // 文风/视角：故事已绑定预设时优先用故事预设，未绑定才回落到全局。
             // 经典与简洁界面必须同源，否则正文提示词按故事、温度按全局会互相打架。
             const storyPreset = sessionForGen?.stylePresetId
@@ -749,7 +788,7 @@ export function useChat() {
                 creativity: uiState.creativity,
                 replyLength: uiState.replyLength,
                 preset: p,
-                isBlank: isBlankSession,
+                isBlank: sessionIsBlank,
               }),
             );
             for await (const chunk of chatStream(
@@ -778,7 +817,7 @@ export function useChat() {
               // 每 2 秒把已生成内容落库一次：中途崩溃/强退最多丢 2 秒
               if (now - lastSaved > 2000) {
                 lastSaved = now;
-                bg(updateMessageContent(placeholderMsg.id, finalContent), "useChat:saveContent");
+                void persistMessageWrite(`message:${placeholderMsg.id}`, () => updateMessageContent(placeholderMsg.id, finalContent), "useChat:saveContent");
               }
               if (now - lastFlush > 20) {
                 flush(false);
@@ -794,14 +833,14 @@ export function useChat() {
 
             if (resolvedToolCalls) {
               // Remove the empty placeholder
-              setMessages((prev) => prev.filter((m) => m.id !== placeholderMsg.id));
-              deleteMessageDb(placeholderMsg.id).catch((e) => logError("useChat:deletePlaceholder", String(e)));
+              updateMessagesForSession(sessionId, (prev) => prev.filter((m) => m.id !== placeholderMsg.id));
+              await persistMessageWrite(`message:${placeholderMsg.id}`, () => deleteMessageDb(placeholderMsg.id), "useChat:deletePlaceholder");
               resolve({ toolCalls: resolvedToolCalls, content: "", thinking: "", messageId: placeholderMsg.id });
               return;
             }
 
-            bg(updateMessageContent(placeholderMsg.id, finalContent), "useChat:saveContent");
-            if (finalThinking) bg(updateMessageThinking(placeholderMsg.id, finalThinking), "useChat:saveThinking");
+            await persistMessageWrite(`message:${placeholderMsg.id}`, () => updateMessageContent(placeholderMsg.id, finalContent), "useChat:saveContent");
+            if (finalThinking) await persistMessageWrite(`message:${placeholderMsg.id}`, () => updateMessageThinking(placeholderMsg.id, finalThinking), "useChat:saveThinking");
             // token 消耗估算（估算制：↑输入=apiMessages 文本，↓输出=正文+思考）
             const inputTokens = apiMessages.reduce(
               (t, m) => t + estimateTokens(typeof m.content === "string" ? m.content : JSON.stringify(m.content ?? "")),
@@ -811,15 +850,14 @@ export function useChat() {
             {
               // 有服务端 usage 时用真实值校准，否则本地估算
               const usage = apiUsage ?? { input: inputTokens, output: outputTokens };
-              bg(updateMessageTokenUsage(placeholderMsg.id, JSON.stringify(usage)), "useChat:saveTokenUsage");
-              setMessages((prev) => prev.map((m) => (m.id === placeholderMsg.id ? { ...m, tokenUsage: usage } : m)));
-              messagesRef.current = messagesRef.current.map((m) =>
+              await persistMessageWrite(`message:${placeholderMsg.id}`, () => updateMessageTokenUsage(placeholderMsg.id, JSON.stringify(usage)), "useChat:saveTokenUsage");
+              updateMessagesForSession(sessionId, (prev) => prev.map((m) =>
                 m.id === placeholderMsg.id ? { ...m, tokenUsage: usage } : m,
-              );
+              ));
             }
             // 格式分析（独立请求）：正文完成后生成章节名/场景信息/对话推荐（冒险会话或空白格式会话、未中断）
-            if ((activeSession?.kind !== "blank" || activeSession?.formatEnabled) && !signal.aborted && finalContent.trim()) {
-              void runSceneAnalysis(placeholderMsg.id, finalContent);
+            if ((sessionForGen?.kind !== "blank" || sessionForGen?.formatEnabled) && !signal.aborted && finalContent.trim()) {
+              void runSceneAnalysis(sessionId, placeholderMsg.id, finalContent);
             }
             resolve({ content: finalContent, thinking: finalThinking, messageId: placeholderMsg.id });
           } catch (err: unknown) {
@@ -827,15 +865,14 @@ export function useChat() {
               flush(true);
               // 停止时还没有任何输出：删掉占位消息，避免空 assistant 消息留在历史里干扰后续请求
               if (!finalContent.trim() && !finalThinking.trim()) {
-                setMessages((prev) => prev.filter((m) => m.id !== placeholderMsg.id));
-                messagesRef.current = messagesRef.current.filter((m) => m.id !== placeholderMsg.id);
-                bg(deleteMessageDb(placeholderMsg.id), "useChat:deleteEmptyAborted");
+                updateMessagesForSession(sessionId, (prev) => prev.filter((m) => m.id !== placeholderMsg.id));
+                await persistMessageWrite(`message:${placeholderMsg.id}`, () => deleteMessageDb(placeholderMsg.id), "useChat:deleteEmptyAborted");
                 resolve({ content: "", thinking: "", messageId: placeholderMsg.id });
                 return;
               }
               // 中止也要结算 Promise：先把 pending 增量刷进 state，再落库
-              bg(updateMessageContent(placeholderMsg.id, finalContent), "useChat:saveContent");
-              if (finalThinking) bg(updateMessageThinking(placeholderMsg.id, finalThinking), "useChat:saveThinking");
+              await persistMessageWrite(`message:${placeholderMsg.id}`, () => updateMessageContent(placeholderMsg.id, finalContent), "useChat:saveContent");
+              if (finalThinking) await persistMessageWrite(`message:${placeholderMsg.id}`, () => updateMessageThinking(placeholderMsg.id, finalThinking), "useChat:saveThinking");
               resolve({ content: finalContent, thinking: finalThinking, messageId: placeholderMsg.id });
               return;
             }
@@ -850,38 +887,35 @@ export function useChat() {
             });
             // 失败不再把错误文本写进故事：删除库里的占位消息，只在内存里保留一条带 error 的消息，
             // 由 UI 显示成错误卡片；重新加载会话后错误消息自然消失（也不参与后续请求）
-            bg(deleteMessageDb(placeholderMsg.id), "useChat:deleteErrorPlaceholder");
+            await persistMessageWrite(`message:${placeholderMsg.id}`, () => deleteMessageDb(placeholderMsg.id), "useChat:deleteErrorPlaceholder");
             // 限流（429）允许自动重试一次：按"本轮最后一条用户消息"记账，避免无限重试
             const lastUserId =
               [...messagesRef.current].reverse().find((m) => m.role === "user")?.id ?? "";
             const allowAutoRetry = errorInfo.kind === "rate" && !!lastUserId && !rateRetryRef.current.has(lastUserId);
             if (allowAutoRetry) rateRetryRef.current.add(lastUserId);
-            setMessages((prev2) => {
+            updateMessagesForSession(sessionId, (prev2) => {
               const last = prev2[prev2.length - 1];
-              if (last?.id === placeholderMsg.id) {
-                const updated = [...prev2];
-                updated[updated.length - 1] = {
-                  ...last,
-                  content: "",
-                  error: errorInfo,
-                  errorAutoRetry: allowAutoRetry,
-                };
-                messagesRef.current = updated;
-                return updated;
-              }
-              return prev2;
+              if (last?.id !== placeholderMsg.id) return prev2;
+              const updated = [...prev2];
+              updated[updated.length - 1] = {
+                ...last,
+                content: "",
+                error: errorInfo,
+                errorAutoRetry: allowAutoRetry,
+              };
+              return updated;
             });
             // 失败返回：toast 只给一句话，细节在错误卡片里
             useUIStore.getState().notify(errorInfo.title);
             // 让 sendMessage 流程正常走完，避免 Promise 挂起
             resolve({ content: "", thinking: "", messageId: placeholderMsg.id });
           } finally {
-            setStreaming(false);
+            if (isCurrentSession(sessionId)) setStreaming(false);
           }
         })();
       });
     },
-    [activeModel, activeProvider, activeSession, activeWorldBook, activeGenPreset, isBlankSession, runSceneAnalysis],
+    [activeModel, activeProvider, activeGenPreset, runSceneAnalysis, isCurrentSession, updateMessagesForSession],
   );
 
   // 工具清单：该模型已被标记为不支持工具时直接跳过（避免每次 400 重试）
@@ -907,13 +941,11 @@ export function useChat() {
         userImages?: string[];
         /** 实时问题空回复重试用：返回重建后的请求体（历史 + 加强指令） */
         buildRetryApiMessages: () => ApiMessage[];
+        busyHeld?: boolean;
       },
     ): Promise<void> => {
-      if (busyRef.current) return;
-      busyRef.current = true;
-      setBusy(true);
-      const ac = new AbortController();
-      turnAbortRef.current = ac;
+      if (!opts.busyHeld && !claimTurn(sessionId)) return;
+      const ac = requestLifecycleRef.current.begin();
       try {
         const tools = await resolveTools(opts.toolsEnabled);
         // 下一轮请求 = 本轮 transcript + 累积的 tool_calls / tool 结果，不能重新 build
@@ -929,9 +961,8 @@ export function useChat() {
         ) {
           const realtimeKeywords = /今天|昨日|最新|最近|实时|新闻|天气|股价|汇率|当前|现在|热点|头条|进展|突发|刚刚/;
           if (realtimeKeywords.test(opts.userText)) {
-            setMessages((prev) => prev.filter((m) => m.id !== result.messageId));
-            messagesRef.current = messagesRef.current.filter((m) => m.id !== result.messageId);
-            bg(deleteMessageDb(result.messageId), "useChat:deleteRealtimeRetry");
+            updateMessagesForSession(sessionId, (prev) => prev.filter((m) => m.id !== result.messageId));
+            await persistMessageWrite(`message:${result.messageId}`, () => deleteMessageDb(result.messageId), "useChat:deleteRealtimeRetry");
             result = await startStream(sessionId, opts.buildRetryApiMessages(), tools, ac.signal);
           }
         }
@@ -946,9 +977,8 @@ export function useChat() {
               content: "（工具调用已达最大轮数，已停止继续调用）",
               createdAt: Date.now(),
             };
-            setMessages((prev) => [...prev, limitMsg]);
-            messagesRef.current = [...messagesRef.current, limitMsg];
-            persistCritical(insertMessage(limitMsg), "useChat:insertLimitMsg");
+            updateMessagesForSession(sessionId, (prev) => [...prev, limitMsg]);
+            await persistMessageWrite(`message:${limitMsg.id}`, () => insertMessage(limitMsg), "useChat:insertLimitMsg");
             break;
           }
 
@@ -963,9 +993,8 @@ export function useChat() {
             tools: result.toolCalls.map((t) => t.function?.name ?? ""),
             toolStatus: "running",
           };
-          flushSync(() => setMessages((prev) => [...prev, asstMsg]));
-          messagesRef.current = [...messagesRef.current, asstMsg];
-          persistCritical(insertMessage(asstMsg), "useChat:insertAssistantMsg");
+          updateMessagesForSession(sessionId, (prev) => [...prev, asstMsg]);
+          await persistMessageWrite(`message:${asstMsg.id}`, () => insertMessage(asstMsg), "useChat:insertAssistantMsg");
 
           const toolResults: { role: "tool"; tool_call_id: string; content: string }[] = [];
           let aborted = false;
@@ -992,26 +1021,19 @@ export function useChat() {
               toolName: tc.function?.name,
               toolStatus: "done",
             };
-            setMessages((prev) => [...prev, toolMsg]);
-            messagesRef.current = [...messagesRef.current, toolMsg];
-            persistCritical(insertMessage(toolMsg), "useChat:insertToolMsg");
+            updateMessagesForSession(sessionId, (prev) => [...prev, toolMsg]);
+            await persistMessageWrite(`message:${toolMsg.id}`, () => insertMessage(toolMsg), "useChat:insertToolMsg");
           }
 
           if (aborted || ac.signal.aborted) {
             // 中止：把仍在运行的工具标记为 aborted（否则 UI 永远转圈），不再发起下一轮
-            setMessages((prev) =>
+            updateMessagesForSession(sessionId, (prev) =>
               prev.map((m) => (m.toolStatus === "running" ? { ...m, toolStatus: "aborted" as const } : m)),
-            );
-            messagesRef.current = messagesRef.current.map((m) =>
-              m.toolStatus === "running" ? { ...m, toolStatus: "aborted" as const } : m,
             );
             break;
           }
-          setMessages((prev) =>
+          updateMessagesForSession(sessionId, (prev) =>
             prev.map((m) => (m.toolStatus === "running" ? { ...m, toolStatus: "done" as const } : m)),
-          );
-          messagesRef.current = messagesRef.current.map((m) =>
-            m.toolStatus === "running" ? { ...m, toolStatus: "done" as const } : m,
           );
           setToolRunning(false);
 
@@ -1048,15 +1070,15 @@ export function useChat() {
         }
       } catch (e) {
         console.error("[chat] runTurn failed:", e);
-        useUIStore.getState().notify(e instanceof Error ? e.message : String(e));
+        if (isCurrentSession(sessionId)) {
+          useUIStore.getState().notify(e instanceof Error ? e.message : String(e));
+        }
       } finally {
-        setToolRunning(false);
-        busyRef.current = false;
-        setBusy(false);
-        turnAbortRef.current = null;
+        if (isCurrentSession(sessionId)) setToolRunning(false);
+        releaseTurn(ac, sessionId);
       }
     },
-    [activeModel, resolveTools, startStream],
+    [activeModel, resolveTools, startStream, claimTurn, releaseTurn, isCurrentSession, updateMessagesForSession],
   );
 
   const sendMessage = useCallback(
@@ -1069,9 +1091,12 @@ export function useChat() {
       }
       if (!activeProvider || !activeModel || !activeSession) return;
       const sessionId = activeSession.id;
-      activeSessionIdRef.current = sessionId;
-      // 切换会话后大字段可能仍在懒加载：发请求前等档案/摘要/临时条目就绪
-      await ensureSessionHydrated(sessionId);
+      if (!claimTurn(sessionId)) return;
+      let handedOff = false;
+      try {
+        // 切换会话后大字段可能仍在懒加载：发请求前等档案/摘要/临时条目就绪
+        await ensureSessionHydrated(sessionId);
+        if (!isCurrentSession(sessionId) || busySessionRef.current !== sessionId) return;
 
       // 视觉校验：带图发送但当前模型不支持视觉时直接拦截（UI 按钮已防呆，此处兜底编辑重发等路径）
       if (images && images.length > 0 && !modelSupportsImages(activeProvider, activeModel)) {
@@ -1079,8 +1104,10 @@ export function useChat() {
         return;
       }
 
-      // 长故事检查（不拦截发送）：85% 起挂提示条，95% 记一笔"本轮结束后自动整理"；只有正在整理时才放弃本次发送
-      if (!isBlankSession && maybePromptCompress(sessionId, messagesRef.current)) return;
+        const session = useSessionStore.getState().sessions.find((s) => s.id === sessionId);
+        const sessionIsBlank = (session?.kind ?? "adventure") === "blank";
+        // 长故事检查（不拦截发送）：85% 起挂提示条，95% 记一笔"本轮结束后自动整理"；只有正在整理时才放弃本次发送
+        if (!sessionIsBlank && maybePromptCompress(sessionId, messagesRef.current)) return;
       if (useUIStore.getState().compressing) return;
 
       // 随机世界事件（插件开关，默认关闭）：每经过 4 条 user 消息尝试一次。
@@ -1088,7 +1115,7 @@ export function useChat() {
       // 每轮只抽一次（存 ref），buildApiMessages 消费注入；重试复用同一条
       pendingRandomEventRef.current = null;
       const uiState = useUIStore.getState();
-      if (uiState.randomWorldEventOn && !isBlankSession && activeWorldBook && activeWorldBook.entries.length > 0) {
+      if (uiState.randomWorldEventOn && !sessionIsBlank && activeWorldBook && activeWorldBook.entries.length > 0) {
         // user 消息计数（含本次正要发送的一条）：4 条 user 消息为一个节奏周期
         const userCount = messagesRef.current.filter((m) => m.role === "user").length + 1;
         const state = randomEventStateRef.current.get(sessionId) || { lastTurn: 0, pickedIds: [] };
@@ -1121,30 +1148,38 @@ export function useChat() {
         opening: opts?.opening ? true : undefined,
         createdAt: Date.now(),
       };
-      const newMessages = [...messagesRef.current, userMsg];
-      setMessages(newMessages);
-      messagesRef.current = newMessages;
-      insertMessage(userMsg).catch((e) => console.error("[db] insertMessage(user) failed:", e));
+      updateMessagesForSession(sessionId, (prev) => [...prev, userMsg]);
+      const saved = await persistMessageWrite(`message:${userMsg.id}`, () => insertMessage(userMsg), "useChat:insertUser");
+      if (!saved) {
+        updateMessagesForSession(sessionId, (prev) => prev.filter((m) => m.id !== userMsg.id));
+        return;
+      }
 
       // 发送前按会话解析联网开关（UI4-1：故事默认关、聊天默认开，可被会话字段覆盖）
       const toolsEnabled = toolsOnForSession(sessionId);
       const apiMessages = buildApiMessages(sessionId, messagesRef.current.slice(0, -1), finalContent, images, toolsEnabled, isPostCompress(sessionId));
-      await runTurn(sessionId, apiMessages, {
-        toolsEnabled,
-        userText: finalContent,
-        userImages: images,
-        buildRetryApiMessages: () =>
-          buildApiMessages(
-            sessionId,
-            messagesRef.current.slice(0, -1),
-            `${finalContent}\n\n(请务必使用 web_search 工具搜索当前真实数据)`,
-            images,
-            true,
-            isPostCompress(sessionId),
-          ),
-      });
+        if (!isCurrentSession(sessionId) || busySessionRef.current !== sessionId) return;
+      handedOff = true;
+        await runTurn(sessionId, apiMessages, {
+          toolsEnabled,
+          userText: finalContent,
+          userImages: images,
+          buildRetryApiMessages: () =>
+            buildApiMessages(
+              sessionId,
+              messagesRef.current.slice(0, -1),
+              `${finalContent}\n\n(请务必使用 web_search 工具搜索当前真实数据)`,
+              images,
+              true,
+              isPostCompress(sessionId),
+            ),
+          busyHeld: true,
+        });
+      } finally {
+        if (!handedOff) releaseClaim(sessionId);
+      }
     },
-    [activeProvider, activeModel, activeSession, buildApiMessages, runTurn],
+    [activeProvider, activeModel, activeSession, activeWorldBook, buildApiMessages, runTurn, claimTurn, releaseClaim, isCurrentSession, updateMessagesForSession],
   );
 
   // 开局自动发送：OnboardingFlow 设置 pendingOpeningMessage 后，等消息加载完成再发
@@ -1174,12 +1209,13 @@ export function useChat() {
   }, [pendingOpeningMessage, activeSession?.id, loadingMessages, sendMessage, connectSucceededAt]);
 
   const stopStreaming = useCallback(() => {
-    turnAbortRef.current?.abort();
-    // 标记正在运行的工具调用为 aborted（红色底）
-    setMessages((prev) => prev.map((m) => m.toolStatus === "running" ? { ...m, toolStatus: "aborted" } : m));
-    messagesRef.current = messagesRef.current.map((m) => m.toolStatus === "running" ? { ...m, toolStatus: "aborted" } : m);
+    requestLifecycleRef.current.current()?.abort();
+    const sessionId = useSessionStore.getState().activeId;
+    if (sessionId) {
+      updateMessagesForSession(sessionId, (prev) => prev.map((m) => m.toolStatus === "running" ? { ...m, toolStatus: "aborted" } : m));
+    }
     setToolRunning(false);
-  }, []);
+  }, [updateMessagesForSession]);
 
   /** 删除一条消息时，按现有成对规则要一起删的 id（含自己） */
   const getDeletePairIds = useCallback((id: string): string[] => {
@@ -1199,26 +1235,26 @@ export function useChat() {
   /** 立即提交一批删除（不依赖 messagesRef 里的会话，切换会话后也能删干净） */
   const commitDeleteMessages = useCallback(async (ids: string[]) => {
     const uniq = Array.from(new Set(ids.filter(Boolean)));
-    await Promise.all(uniq.map((x) => deleteMessageDb(x).catch((e) => logError("useChat:commitDelete", String(e)))));
-    const next = messagesRef.current.filter((m) => !uniq.includes(m.id));
-    setMessages(next);
-    messagesRef.current = next;
-  }, []);
+    await Promise.all(uniq.map((x) =>
+      persistMessageWrite(`message:${x}`, () => deleteMessageDb(x), "useChat:commitDelete"),
+    ));
+    const sessionId = useSessionStore.getState().activeId;
+    if (sessionId) {
+      updateMessagesForSession(sessionId, (prev) => prev.filter((m) => !uniq.includes(m.id)));
+    }
+  }, [updateMessagesForSession]);
 
   const deleteMessage = useCallback(async (id: string) => {
     await commitDeleteMessages(getDeletePairIds(id));
   }, [commitDeleteMessages, getDeletePairIds]);
 
   const editMessage = useCallback(async (id: string, content: string) => {
-    setMessages((prev) => {
-      const next = prev.map((m) => (m.id === id ? { ...m, content } : m));
-      messagesRef.current = next;
-      return next;
-    });
-    updateMessageContent(id, content).catch((e) =>
-      console.error("[db] editMessage failed:", e),
-    );
-  }, []);
+    const sessionId = useSessionStore.getState().activeId;
+    if (sessionId) {
+      updateMessagesForSession(sessionId, (prev) => prev.map((m) => m.id === id ? { ...m, content } : m));
+    }
+    await persistMessageWrite(`message:${id}`, () => updateMessageContent(id, content), "useChat:editMessage");
+  }, [updateMessagesForSession]);
 
   const regenerate = useCallback(async (assistantId: string) => {
     if (busyRef.current) return;
@@ -1233,8 +1269,12 @@ export function useChat() {
 
     const assistantMsg = prev[idx];
     const sessionId = assistantMsg.sessionId;
-    // 会话大字段可能仍在懒加载：请求前等档案/摘要/临时条目就绪
-    await ensureSessionHydrated(sessionId);
+    if (!claimTurn(sessionId)) return;
+    let handedOff = false;
+    try {
+      // 会话大字段可能仍在懒加载：请求前等档案/摘要/临时条目就绪
+      await ensureSessionHydrated(sessionId);
+      if (!isCurrentSession(sessionId) || busySessionRef.current !== sessionId) return;
 
     const userMsg = [...prev].reverse().find((m, i) => {
       const origIdx = prev.length - 1 - i;
@@ -1244,12 +1284,11 @@ export function useChat() {
 
     const cutoffIdx = prev.findIndex((m) => m.id === userMsg.id);
     // 删除 cutoff 之后的所有消息（原来只删了 assistantId，工具消息在重载后会"复活"）
-    for (let i = cutoffIdx + 1; i < prev.length; i++) {
-      bg(deleteMessageDb(prev[i].id), "useChat:deletePrev");
-    }
+    await Promise.all(prev.slice(cutoffIdx + 1).map((m) =>
+      persistMessageWrite(`message:${m.id}`, () => deleteMessageDb(m.id), "useChat:deletePrev"),
+    ));
     const newList = prev.slice(0, cutoffIdx + 1);
-    setMessages(newList);
-    messagesRef.current = newList;
+    updateMessagesForSession(sessionId, () => newList);
 
     const toolsEnabled = toolsOnForSession(sessionId);
     const apiMessages = buildApiMessages(
@@ -1260,21 +1299,27 @@ export function useChat() {
       toolsEnabled,
       isPostCompress(sessionId),
     );
-    await runTurn(sessionId, apiMessages, {
-      toolsEnabled,
-      userText: userMsg.content,
-      userImages: userMsg.images,
-      buildRetryApiMessages: () =>
-        buildApiMessages(
-          sessionId,
-          messagesRef.current.slice(0, -1),
-          `${userMsg.content}\n\n(请务必使用 web_search 工具搜索当前真实数据)`,
-          userMsg.images,
-          true,
-          isPostCompress(sessionId),
-        ),
-    });
-  }, [buildApiMessages, runTurn]);
+      if (!isCurrentSession(sessionId) || busySessionRef.current !== sessionId) return;
+      handedOff = true;
+      await runTurn(sessionId, apiMessages, {
+        toolsEnabled,
+        userText: userMsg.content,
+        userImages: userMsg.images,
+        buildRetryApiMessages: () =>
+          buildApiMessages(
+            sessionId,
+            messagesRef.current.slice(0, -1),
+            `${userMsg.content}\n\n(请务必使用 web_search 工具搜索当前真实数据)`,
+            userMsg.images,
+            true,
+            isPostCompress(sessionId),
+          ),
+        busyHeld: true,
+      });
+    } finally {
+      if (!handedOff) releaseClaim(sessionId);
+    }
+  }, [buildApiMessages, runTurn, claimTurn, releaseClaim, isCurrentSession, updateMessagesForSession]);
 
   const editAndSend = useCallback(async (userId: string, newContent: string) => {
     if (busyRef.current) return;
@@ -1289,21 +1334,24 @@ export function useChat() {
 
     const userMsg = prev[idx];
     const sessionId = userMsg.sessionId;
-    // 会话大字段可能仍在懒加载：请求前等档案/摘要/临时条目就绪
-    await ensureSessionHydrated(sessionId);
+    if (!claimTurn(sessionId)) return;
+    let handedOff = false;
+    try {
+      // 会话大字段可能仍在懒加载：请求前等档案/摘要/临时条目就绪
+      await ensureSessionHydrated(sessionId);
+      if (!isCurrentSession(sessionId) || busySessionRef.current !== sessionId) return;
 
-    persistCritical(updateMessageContent(userId, newContent), "useChat:updateEditedContent");
+      const updated = await persistMessageWrite(`message:${userId}`, () => updateMessageContent(userId, newContent), "useChat:updateEditedContent");
+      if (!updated) return;
 
     // Delete all messages after the edited user message
-    for (let i = idx + 1; i < prev.length; i++) {
-      bg(deleteMessageDb(prev[i].id), "useChat:deletePrev");
-    }
+    await Promise.all(prev.slice(idx + 1).map((m) =>
+      persistMessageWrite(`message:${m.id}`, () => deleteMessageDb(m.id), "useChat:deletePrev"),
+    ));
     const newList = prev.slice(0, idx + 1).map((m) =>
       m.id === userId ? { ...m, content: newContent } : m,
     );
-
-    setMessages(newList);
-    messagesRef.current = newList;
+    updateMessagesForSession(sessionId, () => newList);
 
     const toolsEnabled = toolsOnForSession(sessionId);
     const apiMessages = buildApiMessages(
@@ -1314,21 +1362,27 @@ export function useChat() {
       toolsEnabled,
       isPostCompress(sessionId),
     );
-    await runTurn(sessionId, apiMessages, {
-      toolsEnabled,
-      userText: newContent,
-      userImages: userMsg.images,
-      buildRetryApiMessages: () =>
-        buildApiMessages(
-          sessionId,
-          messagesRef.current.slice(0, -1),
-          `${newContent}\n\n(请务必使用 web_search 工具搜索当前真实数据)`,
-          userMsg.images,
-          true,
-          isPostCompress(sessionId),
-        ),
-    });
-  }, [buildApiMessages, runTurn]);
+      if (!isCurrentSession(sessionId) || busySessionRef.current !== sessionId) return;
+      handedOff = true;
+      await runTurn(sessionId, apiMessages, {
+        toolsEnabled,
+        userText: newContent,
+        userImages: userMsg.images,
+        buildRetryApiMessages: () =>
+          buildApiMessages(
+            sessionId,
+            messagesRef.current.slice(0, -1),
+            `${newContent}\n\n(请务必使用 web_search 工具搜索当前真实数据)`,
+            userMsg.images,
+            true,
+            isPostCompress(sessionId),
+          ),
+        busyHeld: true,
+      });
+    } finally {
+      if (!handedOff) releaseClaim(sessionId);
+    }
+  }, [buildApiMessages, runTurn, claimTurn, releaseClaim, isCurrentSession, updateMessagesForSession]);
 
   const clearMessages = useCallback(() => {
     setMessages([]);

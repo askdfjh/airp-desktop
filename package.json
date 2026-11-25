@@ -1,8 +1,12 @@
 {
     "name": "airp-desktop",
     "private": true,
-    "version": "0.3.1",
+    "version": "0.3.2",
     "type": "module",
+    "packageManager": "pnpm@11.17.0",
+    "engines": {
+        "node": "^20.19.0 || ^22.13.0 || >=24"
+    },
     "scripts": {
         "dev": "vite",
         "build": "tsc && vite build",
@@ -36,13 +40,14 @@
         "@types/hast": "^3.0.5",
         "@types/react": "^19",
         "@types/react-dom": "^19",
-        "@vitejs/plugin-react": "^4",
+        "@vitejs/plugin-react": "^6.3.0",
         "eslint": "^10.15.0",
         "eslint-plugin-react-hooks": "^7.1.1",
         "postcss": "^8",
         "tailwindcss": "^4",
         "typescript": "^5",
-        "typescript-eslint": "^8.73.0"
+        "typescript-eslint": "^8.73.0",
+        "vite": "^8.3.8"
     },
     "license": "MIT"
 }

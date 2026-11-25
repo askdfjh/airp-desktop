@@ -1,8 +1,7 @@
 import {
   snapshotSettingsTables,
-  restoreSettingsTables,
+  restoreBackupData,
   snapshotConversations,
-  restoreConversations,
   type SettingsDbSnapshot,
   type ConversationsSnapshot,
 } from "@/lib/db";
@@ -16,6 +15,7 @@ import { useCharacterStore } from "@/stores/characterStore";
 import { useMcpStore } from "@/stores/mcpStore";
 import { useSessionStore } from "@/stores/sessionStore";
 import { bg } from "./bg";
+import { buildBackupImportPlan, commitBackupImport } from "./backupImportPlan";
 
 /** 备份文件标识与版本 */
 export const SETTINGS_BACKUP_TYPE = "airp-settings-backup";
@@ -353,16 +353,17 @@ export function backupContentEquals(a: SettingsBackup, b: SettingsBackup, groups
   return true;
 }
 
-/** 导入前快照留档：写入 $APPDATA/backups/pre-import-<时间戳>.json，仅保留最近 5 份（失败不阻塞导入） */
+/** 导入前快照留档：写入 $APPDATA/backups/pre-import-<时间戳>.json，仅保留最近 5 份。写文件失败必须阻断导入。 */
 async function writePreImportSnapshot(data: SettingsBackup): Promise<void> {
+  const { appDataDir } = await import("@tauri-apps/api/path");
+  const { mkdir, writeTextFile, readDir, remove } = await import("@tauri-apps/plugin-fs");
+  const base = (await appDataDir()).replace(/[\\/]+$/, "");
+  const dir = `${base}/backups`;
+  await mkdir(dir, { recursive: true });
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+  await writeTextFile(`${dir}/pre-import-${stamp}.json`, JSON.stringify(data, null, 2));
+  // 保留策略清理失败不影响已经成功落盘的安全快照。
   try {
-    const { appDataDir } = await import("@tauri-apps/api/path");
-    const { mkdir, writeTextFile, readDir, remove } = await import("@tauri-apps/plugin-fs");
-    const base = (await appDataDir()).replace(/[\\/]+$/, "");
-    const dir = `${base}/backups`;
-    await mkdir(dir, { recursive: true });
-    const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-    await writeTextFile(`${dir}/pre-import-${stamp}.json`, JSON.stringify(data, null, 2));
     const names = (await readDir(dir))
       .map((e) => e.name ?? "")
       .filter((n) => n.startsWith("pre-import-") && n.endsWith(".json"))
@@ -372,80 +373,76 @@ async function writePreImportSnapshot(data: SettingsBackup): Promise<void> {
       await bg(remove(`${dir}/${old}`), "settingsBackup:removeOldSnapshot");
     }
   } catch (e) {
-    console.warn("[backup] pre-import snapshot file failed:", e);
+    console.warn("[backup] old snapshot cleanup failed:", e);
   }
 }
 
-/** 导入备份：按勾选的组写回（localStorage + SQLite 表 + 会话合并），并重新水合各 store；不传 groups 则导入备份包含的全部组。
- *  导入前先做内存快照 + 文件快照；任一环节失败自动回滚到导入前状态并抛出错误。 */
+async function writeLocalStorage(writes: { key: string; value: string | null }[]): Promise<void> {
+  for (const { key, value } of writes) {
+    if (value === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, value);
+  }
+}
+
+/** 导入备份：完整预校验 → 强制文件快照 → Rust 单事务提交 DB → 写 localStorage → 水合 store。 */
 export async function importAllData(data: SettingsBackup, groups?: BackupGroupKey[]): Promise<void> {
   const selected = groups ?? getBackupGroups(data);
-  let rollback: SettingsBackup | null = null;
+  const selectedSet = new Set(selected);
+  const tables = new Set<keyof SettingsDbSnapshot>();
+  const localStorageKeys = new Set<string>();
+  for (const key of ALL_BACKUP_GROUPS) {
+    if (!selectedSet.has(key)) continue;
+    for (const table of GROUP_DB_TABLES[key]) tables.add(table);
+    for (const lsKey of GROUP_LOCAL_STORAGE_KEYS[key]) localStorageKeys.add(lsKey);
+  }
+
+  // 在任何写入前校验全部选中数据，包括 localStorage JSON、DB 主键和备份结构。
+  const plan = buildBackupImportPlan({
+    database: data.database ?? {},
+    conversations: data.conversations,
+    localStorage: data.localStorage ?? {},
+    selectedTables: [...tables],
+    selectedLocalStorageKeys: [...localStorageKeys],
+    includeConversations: selectedSet.has("conversations"),
+    storage: localStorage,
+  });
+
+  let rollback: SettingsBackup;
   try {
     rollback = await exportAllData(selected);
   } catch (e) {
-    console.warn("[backup] pre-import snapshot failed:", e);
-  }
-  // 没有导入前快照就不继续：失败时无法回滚，可能把现有数据改坏
-  if (!rollback) {
-    const msg = "导入前备份失败，已终止导入以保护现有数据";
+    const msg = `导入前备份失败，已终止导入以保护现有数据：${e instanceof Error ? e.message : String(e)}`;
     useUIStore.getState().notify(msg);
     throw new Error(msg);
   }
-  await writePreImportSnapshot(rollback);
-  try {
-    await importAllDataUnsafe(data, selected);
-  } catch (e) {
-    console.error("[backup] import failed, rolling back:", e);
-    try {
-      await importAllDataUnsafe(rollback, selected);
-    } catch (re) {
-      console.error("[backup] rollback failed:", re);
-    }
-    throw e;
-  }
-}
 
-async function importAllDataUnsafe(data: SettingsBackup, groups: BackupGroupKey[]): Promise<void> {
-  const selected = new Set(groups);
-  const lsData = data.localStorage ?? {};
-  const dbData = data.database ?? {};
-  // 1. localStorage（仅处理选中组的键，未选中的不动；旧备份缺失时跳过）
-  for (const key of ALL_BACKUP_GROUPS) {
-    if (!selected.has(key)) continue;
-    for (const lsKey of GROUP_LOCAL_STORAGE_KEYS[key]) {
-      const v = lsData[lsKey];
-      if (v === null || v === undefined) {
-        localStorage.removeItem(lsKey);
-      } else {
-        localStorage.setItem(lsKey, v);
-      }
-    }
+  await commitBackupImport(plan, {
+    snapshot: rollback,
+    writeSnapshot: (snapshot) => writePreImportSnapshot(snapshot as SettingsBackup),
+    commitDatabase: async (validated) => {
+      await restoreBackupData({
+        database: validated.database as Partial<SettingsDbSnapshot>,
+        conversations: validated.conversations as unknown as ConversationsSnapshot | undefined,
+      });
+    },
+    writeLocalStorage,
+  });
+
+  // DB 和 localStorage 已提交；刷新失败必须明确提示，不能静默显示成功。
+  try {
+    await Promise.all([
+      useProviderStore.persist.rehydrate(),
+      useUIStore.persist.rehydrate(),
+      useGenerationStore.persist.rehydrate(),
+      usePromptInjectionStore.persist.rehydrate(),
+      useWorldStore.getState().loadFromDb(),
+      useTemplateStore.getState().loadFromDb(),
+      useCharacterStore.getState().loadFromDb(),
+      useCharacterStore.getState().loadCharactersFromDb(),
+      useMcpStore.getState().loadFromDb(),
+      useSessionStore.getState().loadFromDb(),
+    ]);
+  } catch (e) {
+    throw new Error(`数据已写入，但界面刷新失败，请重启应用后查看；原因：${e instanceof Error ? e.message : String(e)}`);
   }
-  // 2. SQLite 设置表整体替换（仅选中组对应的表）
-  const tables = new Set<keyof SettingsDbSnapshot>();
-  for (const key of ALL_BACKUP_GROUPS) {
-    if (!selected.has(key)) continue;
-    for (const t of GROUP_DB_TABLES[key]) tables.add(t);
-  }
-  const snap: Partial<SettingsDbSnapshot> = {};
-  for (const t of tables) snap[t] = dbData[t];
-  await restoreSettingsTables(snap);
-  // 3. 会话与消息合并恢复（同 ID 跳过，不覆盖现有）
-  if (selected.has("conversations") && data.conversations) {
-    await restoreConversations(data.conversations);
-  }
-  // 4. 重新水合内存状态（localStorage store + DB store）
-  await Promise.allSettled([
-    useProviderStore.persist.rehydrate(),
-    useUIStore.persist.rehydrate(),
-    useGenerationStore.persist.rehydrate(),
-    usePromptInjectionStore.persist.rehydrate(),
-    useWorldStore.getState().loadFromDb(),
-    useTemplateStore.getState().loadFromDb(),
-    useCharacterStore.getState().loadFromDb(),
-    useCharacterStore.getState().loadCharactersFromDb(),
-    useMcpStore.getState().loadFromDb(),
-    useSessionStore.getState().loadFromDb(),
-  ]);
 }

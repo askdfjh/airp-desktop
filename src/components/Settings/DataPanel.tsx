@@ -178,7 +178,7 @@ export function DataPanel() {
       notify(`已导入 ${summary.length} 项数据`);
     } catch (e) {
       console.error("[settings] import failed:", e);
-      setImportError("导入失败，请重试");
+      setImportError(e instanceof Error ? e.message : "导入失败，请重试");
     } finally {
       setBusy(null);
       setImportTarget(null);
@@ -420,7 +420,7 @@ export function DataPanel() {
         <div style={{ display: "flex", gap: 8, padding: "10px 12px", borderRadius: 12, background: "color-mix(in srgb, #f59e0b 7%, transparent)", border: "1px solid color-mix(in srgb, #f59e0b 28%, transparent)", marginBottom: 16 }}>
           <ShieldAlert size={13} style={{ color: "#f59e0b", flexShrink: 0, marginTop: 1 }} />
           <span style={{ fontSize: "var(--fs-10)", color: "var(--seed-muted)", lineHeight: 1.55 }}>
-             设置类内容（模型服务 / 界面偏好 / 提示词等）将覆盖现有配置；规则书 / 角色卡 / 会话以合并方式导入，已存在的保留不覆盖。会话与消息为合并导入，导入失败时只能回滚设置项。
+             设置类内容（模型服务 / 界面偏好 / 提示词等）将覆盖现有配置；规则书 / 角色卡 / 角色设定 / 会话按主键合并，已存在的保留不覆盖。数据库在同一事务中提交，失败整体回滚；界面设置随后写入，若失败会明确提示。
           </span>
         </div>
 
