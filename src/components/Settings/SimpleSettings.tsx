@@ -4,7 +4,7 @@ import {
   ArrowLeft, Check, ChevronRight, Cloud, Download, FileText, Loader2, Plus, RefreshCw, Settings2, Upload, Wrench,
 } from "lucide-react";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
-import { readTextFile, writeTextFile } from "@tauri-apps/plugin-fs";
+import { open, readTextFile } from "@tauri-apps/plugin-fs";
 import { getVersion } from "@tauri-apps/api/app";
 import { useUIStore } from "@/stores/uiStore";
 import { useProviderStore } from "@/stores/providerStore";
@@ -38,6 +38,7 @@ function humanError(e: unknown, fallback: string): string {
   if (lower.includes("json")) return "这不是灵叙的备份文件";
   if (lower.includes("认证") || lower.includes("401") || lower.includes("403")) return "账号或应用密码不对";
   if (lower.includes("网络") || lower.includes("fetch")) return "连不上云端，检查一下网络";
+  if (lower.includes("write_timeout")) return "这台手机的保存位置不支持写入，请换一个位置，或改用电脑导出";
   return raw;
 }
 
@@ -131,6 +132,8 @@ export function SimpleSettings({ phase = "in" }: Props) {
   const [restorePicking, setRestorePicking] = useState(false);
   /** “更换”打开当前服务的模型列表，不再走重新填密钥 */
   const [modelProviderId, setModelProviderId] = useState<string | null>(null);
+  /** 已废弃的 worldRules 不再写入新备份，避免恢复后重复规则 */
+  const backupItems = ALL_BACKUP_GROUPS.filter((k) => k !== "worldRules");
 
   // Android 返回手势：弹层逐层关闭，不把整个设置页一起带走
   useEffect(() => {
@@ -185,9 +188,19 @@ export function SimpleSettings({ phase = "in" }: Props) {
         filters: [{ name: "JSON", extensions: ["json"] }],
       });
       if (!path) return;
-      const data = await exportAllData(ALL_BACKUP_GROUPS);
+      const data = await exportAllData(backupItems);
       const payload = password ? await encryptBackup(data, password) : data;
-      await writeTextFile(path, JSON.stringify(payload, null, 2));
+      // 安卓文档 URI 不接受截断模式（wt），改用普通写模式打开系统刚创建的空文件
+      const text = JSON.stringify(payload, null, 2);
+      const handle = await open(
+        path,
+        isAndroid ? { write: true, create: true, truncate: false } : { write: true, create: true, truncate: true },
+      );
+      try {
+        await handle.write(new TextEncoder().encode(text));
+      } finally {
+        await handle.close();
+      }
       notify(password ? "已备份并加密（请牢记密码）" : "已备份到文件");
     } catch (e) {
       console.error("[simple-settings] backup failed:", e);
@@ -389,7 +402,6 @@ export function SimpleSettings({ phase = "in" }: Props) {
   });
   const modelProvider = providers.find((p) => p.id === modelProviderId) ?? null;
   const modelList = (modelProvider?.models ?? []).filter((m) => !isNonChatModel(m));
-  const backupItems = ALL_BACKUP_GROUPS.filter((k) => k !== "worldRules");
 
   const modalLayer = (children: React.ReactNode) =>
     createPortal(
