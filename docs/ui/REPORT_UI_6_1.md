@@ -84,22 +84,36 @@ tag：`ui-batch-6.1`、`v0.3.1`
 
 位于 `src-tauri/target/x86_64-pc-windows-msvc/release/bundle/{nsis,msi}/`。0.3.0 旧包保留可回退。
 
-## Android 0.3.1
+## Android 0.3.1（含 W1–W3 复验补丁）
 
 - 产物：`src-tauri/gen/android/app/build/outputs/apk/arm64/release/app-arm64-release.apk`
 - 包名 `com.airp.app`，`versionName 0.3.1`，`versionCode 3002`，`minSdk 24`，`targetSdk 36`，仅 `arm64-v8a`
-- 大小 25,737,666 B（24.55 MB）
-- SHA-256 `352A267CF26CBDB9C4390A9F0AC2D839C1544A619D28ED95630A4DE128B7289D`
+- 大小 25,737,982 B（24.55 MB）
+- SHA-256 `E6701E78591ECBB026213DC2B28DA2D0F17C8407A2A8F22B65D51571CEC4E443`
 - 已重新编译 `.so` 以嵌入最新前端，APK 内确认包含 `lib/arm64-v8a/libairp_desktop_lib.so`
-- 本版补丁：顶栏避让状态栏；同域请求至少间隔 2 秒；连接时优先用 flash/mini 探测模型
+- 本版补丁：顶栏避让状态栏；同域请求至少间隔 2 秒；连接时优先用 flash/mini 探测模型；W1–W3
 - 正式 keystore 签名已通过 `apksigner` 校验：`CN=AIRP, OU=Mobile, O=AIRP`，SHA-256 `62afc9ffd54501102d985544ddc77900e187ba52d6ddf9d6acb8f45a605de7ba`
-- 真机验证（2026-11-25）：OPPO PLJ110 已安装 `versionCode 3002`，实际打开书架、对话页与故事设定面板，顶栏均在状态栏下方，不再被时间/信号栏压住；应用无本进程崩溃。
-- 截图：[书架](screens/batch6.2/01-android-safe-area.png)、[对话页](screens/batch6.2/02-android-chat-safe.png)、[故事设定](screens/batch6.2/03-android-panel-safe.png)
+- 真机验证（2026-11-25）：OPPO PLJ110 已用 `adb install -r` 覆盖安装同一 `versionCode 3002`，保数据升级成功；实际打开书架、对话页、故事设定面板、简洁设置、连接页、经典设置与经典关于页，顶栏均在状态栏下方；应用无本进程崩溃。
+- 截图：[书架](screens/batch6.2/01-android-safe-area.png)、[对话页](screens/batch6.2/02-android-chat-safe.png)、[故事设定](screens/batch6.2/03-android-panel-safe.png)、[简洁设置](screens/batch6.2/04-android-settings-safe.png)、[连接页](screens/batch6.2/05-android-connect-safe.png)、[经典设置](screens/batch6.2/06-android-classic-settings-safe.png)、[经典关于](screens/batch6.2/07-android-classic-about-safe.png)
 - 真机未验证真实中转站的 flash 探测与 2 秒间隔：需要用户自己的密钥与实际服务，未在手机上发起计费请求。
+
+## W1–W3 复验补丁（2026-11-25）
+
+| 编号 | 结果 | 改动与验证 |
+|---|---|---|
+| W1 | ✅ | `useChat` 的生成参数统一改为 `presetForStory(storyPreset, activeGenPreset)`：故事显式绑定的文风优先，未绑定才回落全局；经典/简洁不再分叉。新增单测确认经典模式读取故事温度/Top P |
+| W2 | ✅ | `migrateStyleScopeOnce` 先看 `uiMode`：只有简洁模式执行「固定旧故事 + 全局恢复 balanced」；经典模式直接返回，不迁移、不重置、也不写完成标记。新增单测覆盖两种模式 |
+| W3 | ✅ | 安卓统一 `--android-safe-top = max(28px, env(safe-area-inset-top))`；覆盖书架/设置顶栏、对话头、故事面板、连接页、经典信息条/场景条/开局条/压缩条、经典设置页头、旧返回按钮、创建模式与创建历史/预览、欢迎配置页。真机逐页截图见上 |
+
+补充说明：
+
+- W2 对「已经在旧版完成迁移」的设备不做自动回滚：旧版没有保存迁移前的全局文风，无法可靠还原用户原值；强行改回会覆盖用户后来主动选的设置。本补丁保证后续升级不再改经典用户的全局文风。
+- 本轮集中验证：`pnpm typecheck` ✅；`pnpm lint` 0 error / 17 个既存 warning；33 个单测 ✅；`pnpm build` ✅；Android cargo + gradle `assembleArm64Release` ✅。
+- 桌面端代码已包含 W1/W2，但本轮未重新打 NSIS/MSI；现有桌面 0.3.1 包仍是 `fedc643` 之前的产物。
 
 ## 未覆盖
 
 1. 5 位小白可用性测试与 Android 真机仍按用户指示跳过，不因 0.3.1 补做。
 2. V2 迁移只在本机 9 条旧故事上实跑；未构造包含已删除/锁定会话的极端数据。
 3. V4 只做单测，没有在本机构造真实重复卷数据库跑 `loadFromDb`；修复逻辑在 store 加载路径已接入。
-4. 经典模式与第 1–5 批旧清单未逐页重跑；改动只在简洁分支或保留旧回退。
+4. 经典模式已实机检查设置、关于与空白对话；带世界/角色的故事信息条、场景条、开局条与压缩条未在真实故事上逐条触发，按 CSS 覆盖与代码路径确认。
