@@ -75,12 +75,12 @@ tag：`ui-batch-6.1`、`v0.3.1`
 - 设置「使用指南」显示 `灵叙 Narra 0.3.1`，截图 `docs/ui/screens/batch6.1/01-version-0.3.1.png`。
 - `docs/ui/README.md` 第 5、6 批状态更新为已返工 / 0.3.1。
 
-## 0.3.1 安装包
+## 0.3.1 安装包（含 W1–W3 复验补丁）
 
 | 格式 | 文件 | 大小 | SHA-256 |
 |---|---|---|---|
-| NSIS | `灵叙 Narra_0.3.1_x64-setup.exe` | 7,234,289 B（6.90 MB） | `FFB7B272ADEBFCE4275AEC4DE2DDD46EAA593522B72241A0C4947AE8AD525E9B` |
-| MSI | `灵叙 Narra_0.3.1_x64_zh-CN.msi` | 9,134,080 B（8.71 MB） | `BBDC2257FE7282C0C9C2AA07ABBD9CFDDD2D3BD9647C72FA7ECB57154AABA03D` |
+| NSIS | `灵叙 Narra_0.3.1_x64-setup.exe` | 7,236,931 B（6.90 MB） | `8B7DA7A589B40EB5691A4BC50DB56D850ADD20AAF9E6AEDC393EB4EFF9EC77ED` |
+| MSI | `灵叙 Narra_0.3.1_x64_zh-CN.msi` | 9,134,080 B（8.71 MB） | `4741016A9AC94A463CED5D079AA8C51C14387916641779BCB3AF51179B555E22` |
 
 位于 `src-tauri/target/x86_64-pc-windows-msvc/release/bundle/{nsis,msi}/`。0.3.0 旧包保留可回退。
 
@@ -108,8 +108,8 @@ tag：`ui-batch-6.1`、`v0.3.1`
 补充说明：
 
 - W2 对「已经在旧版完成迁移」的设备不做自动回滚：旧版没有保存迁移前的全局文风，无法可靠还原用户原值；强行改回会覆盖用户后来主动选的设置。本补丁保证后续升级不再改经典用户的全局文风。
-- 本轮集中验证：`pnpm typecheck` ✅；`pnpm lint` 0 error / 17 个既存 warning；33 个单测 ✅；`pnpm build` ✅；Android cargo + gradle `assembleArm64Release` ✅。
-- 桌面端代码已包含 W1/W2，但本轮未重新打 NSIS/MSI；现有桌面 0.3.1 包仍是 `fedc643` 之前的产物。
+- 本轮集中验证：`pnpm typecheck` ✅；`pnpm lint` 0 error / 17 个既存 warning；33 个单测 ✅；`pnpm build` ✅；`pnpm tauri:build` ✅；Android cargo + gradle `assembleArm64Release` ✅。
+- 桌面 NSIS/MSI 已用同一代码重新打包，替换上方安装包表中的旧文件。
 
 ## 未覆盖
 
