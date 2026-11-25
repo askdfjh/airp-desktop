@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   styleStateOf, creativityCustomized, fontStateOf, fontSizeOf,
   CREATIVITY_PARAMS, generationParamsOf, maxTokensOfReplyLength, storyAssistStateOf,
+  presetForStory, shouldMigrateStyleScope,
 } from "../src/lib/simpleSettingsMap.ts";
 
 function preset(id, over = {}) {
@@ -76,6 +77,28 @@ test("发送参数：只有短文设 1024 上限；经典界面不追加回复�
   const classic = generationParamsOf({ uiMode: "classic", creativity: "balanced", replyLength: "short", preset: p, isBlank: false });
   assert.equal(classic.max_tokens, undefined);
   assert.equal(classic.temperature, p.temperature, "经典界面沿用预设温度");
+});
+
+test("发送参数：经典与简洁同源——故事显式文风优先，未绑定才用全局", () => {
+  const story = preset("player-control", { temperature: 0.7, topP: 0.85 });
+  const global = preset("balanced", { temperature: 0.95, topP: 0.98 });
+  assert.equal(presetForStory(story, global)?.id, "player-control");
+  assert.equal(presetForStory(undefined, global)?.id, "balanced");
+
+  const classic = generationParamsOf({
+    uiMode: "classic",
+    creativity: "balanced",
+    replyLength: "medium",
+    preset: presetForStory(story, global),
+    isBlank: false,
+  });
+  assert.equal(classic.temperature, 0.7, "经典界面也应使用故事预设的温度");
+  assert.equal(classic.top_p, 0.85);
+});
+
+test("升级迁移：只在简洁界面执行，经典界面保留用户全局文风", () => {
+  assert.equal(shouldMigrateStyleScope("simple"), true);
+  assert.equal(shouldMigrateStyleScope("classic"), false);
 });
 
 test("字号：小/中/大映射到 sm/md/lg，xs/xl 显示自定义", () => {

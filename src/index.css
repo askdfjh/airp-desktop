@@ -2441,34 +2441,55 @@ details > :not(summary) { margin-top: 6px; }
   transition: transform 0.16s ease;
 }
 /* 顶部信息条避让状态栏（安卓无自绘标题栏，内容从顶部开始；这些条是 relative/flow，用 padding 控制留白） */
+[data-platform="android"] {
+  /* WebView 拿不到 env(safe-area-inset-top) 时也不能退回 0，否则会压住状态栏 */
+  --android-safe-top: max(28px, env(safe-area-inset-top, 0px));
+  --android-safe-bottom: max(12px, env(safe-area-inset-bottom, 0px));
+}
 [data-platform="android"] .nx-topbar {
   height: auto;
   min-height: 52px;
   box-sizing: border-box;
-  padding-top: max(28px, env(safe-area-inset-top, 0px));
+  padding-top: var(--android-safe-top);
 }
 [data-platform="android"] .nx-chat-head {
-  padding-top: max(24px, env(safe-area-inset-top, 0px));
+  /* 行内还有 4px 上间距，合起来与其它顶栏的 28px 安全顶距对齐 */
+  padding-top: max(24px, calc(var(--android-safe-top) - 4px));
 }
 [data-platform="android"] .nx-panel-head {
   height: auto;
   min-height: 52px;
   box-sizing: border-box;
-  padding-top: max(24px, env(safe-area-inset-top, 0px));
+  padding-top: var(--android-safe-top);
+}
+/* 连接页顶栏：返回按钮 44px，状态栏留白 + 6px 底距，标题基线与书架/设置顶栏对齐 */
+[data-platform="android"] .nx-connect-topbar {
+  height: auto;
+  min-height: 0;
+  box-sizing: border-box;
+  padding-top: var(--android-safe-top);
 }
 /* 卷切换弹层锚在顶栏下方，顶栏加了状态栏留白后同步下移 */
 [data-platform="android"] .nx-volpop {
-  top: max(76px, calc(env(safe-area-inset-top, 0px) + 52px));
+  top: calc(var(--android-safe-top) + 52px);
 }
 [data-platform="android"] .seed-info-badge {
-  top: calc(env(safe-area-inset-top, 0px) + 10px);
+  top: calc(var(--android-safe-top) + 8px);
 }
 [data-platform="android"] .seed-scene-bar {
-  padding: calc(env(safe-area-inset-top, 0px) + 8px) 12px 0;
+  padding: calc(var(--android-safe-top) + 8px) 12px 0;
 }
 [data-platform="android"] .seed-opening,
 [data-platform="android"] .seed-compress-bar {
-  padding-top: calc(env(safe-area-inset-top, 0px) + 8px);
+  padding-top: calc(var(--android-safe-top) + 8px);
+}
+/* 经典设置页（全屏 ProviderConfig）：页头自带 28px 留白，再补 8px 与其它顶栏对齐 */
+[data-platform="android"] .seed-page-header {
+  padding-top: calc(var(--android-safe-top) + 8px);
+}
+/* 旧版对话返回按钮：仅部分路径使用，同样避让状态栏 */
+[data-platform="android"] .nx-chatback {
+  top: calc(var(--android-safe-top) + 8px);
 }
 /* 底部手势条安全区：输入区 / 底栏留白，避免被系统导航条遮挡 */
 [data-platform="android"] .seed-input-inner {

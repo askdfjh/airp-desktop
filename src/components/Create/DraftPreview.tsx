@@ -171,7 +171,7 @@ export function DraftPreview() {
     <div style={{ position: "fixed", inset: 0, zIndex: 210, display: "flex", background: "color-mix(in srgb, var(--seed-bg) 55%, transparent)", backdropFilter: "blur(6px)" }}>
       <div style={{ flex: 1, display: "flex", flexDirection: "column", maxWidth: 760, margin: "0 auto", height: isAndroid ? "100%" : "calc(100% - 40px)", marginTop: isAndroid ? 0 : 40, background: "var(--seed-bg)" }}>
         {/* 预览头部 */}
-        <div style={{ padding: "14px 18px", borderBottom: "1px solid var(--seed-border)", display: "flex", alignItems: "center", gap: 10 }}>
+        <div style={{ padding: "14px 18px", paddingTop: isAndroid ? "calc(var(--android-safe-top) + 10px)" : 14, borderBottom: "1px solid var(--seed-border)", display: "flex", alignItems: "center", gap: 10 }}>
           <button
             onClick={() => setPreview(null)}
             title="返回继续对话"

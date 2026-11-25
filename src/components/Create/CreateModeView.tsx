@@ -363,7 +363,7 @@ export function CreateModeView({ phase = "in" }: { phase?: AnimPhase }) {
       }}
     >
       {/* 消息区：与空白会话一致的排版（安卓避开系统状态栏） */}
-      <div ref={scrollRef} onScroll={handleScroll} style={{ flex: 1, overflowY: "auto", paddingTop: isAndroid ? "calc(env(safe-area-inset-top, 0px) + 16px)" : undefined }}>
+      <div ref={scrollRef} onScroll={handleScroll} style={{ flex: 1, overflowY: "auto", paddingTop: isAndroid ? "calc(var(--android-safe-top) + 16px)" : undefined }}>
         <div style={{ maxWidth: 720, margin: "0 auto", padding: "24px 24px 8px" }}>
           {messages.map((m, i) => {
             // 未完成的流式占位（空内容）不渲染，由 typing 指示器代替

@@ -237,7 +237,7 @@ export function WelcomeApiSetup({
           maxWidth: 560,
           flex: "none",
           textAlign: "center",
-          paddingTop: 44,
+          paddingTop: "max(44px, calc(env(safe-area-inset-top, 0px) + 24px))",
           marginBottom: 8,
         }}
       >
@@ -246,7 +246,7 @@ export function WelcomeApiSetup({
           style={{
             position: "absolute",
             left: 0,
-            top: 48,
+            top: "max(48px, calc(env(safe-area-inset-top, 0px) + 28px))",
             display: "inline-flex",
             alignItems: "center",
             gap: 4,

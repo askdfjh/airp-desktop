@@ -28,7 +28,7 @@ import { buildCharacterContext, type LoadedExtractedCard } from "@/lib/character
 let lastSceneFailNotifyAt = 0;
 import { maybePromptCompress, isPostCompress, runCompression, consumePendingAutoCompress } from "@/lib/contextCompress";
 import { classifyChatError } from "@/lib/friendlyError";
-import { generationParamsOf } from "@/lib/simpleSettingsMap";
+import { generationParamsOf, presetForStory } from "@/lib/simpleSettingsMap";
 
 /** 回复长度指令（追加到第一条 system 消息末尾，并注明"以本条为准"）；medium 不追加 */
 function replyLengthInstruction(len: "short" | "medium" | "long"): string {
@@ -736,11 +736,12 @@ export function useChat() {
             const uiState = useUIStore.getState();
             const genState = useGenerationStore.getState();
             const sessionForGen = useSessionStore.getState().sessions.find((s) => s.id === activeSession?.id);
-            // 简洁界面：文风/视角来自这个故事的预设；经典界面沿用全局预设（与 0.2.2 一致）
+            // 文风/视角：故事已绑定预设时优先用故事预设，未绑定才回落到全局。
+            // 经典与简洁界面必须同源，否则正文提示词按故事、温度按全局会互相打架。
             const storyPreset = sessionForGen?.stylePresetId
               ? genState.presets.find((x) => x.id === sessionForGen.stylePresetId)
               : undefined;
-            const p = (uiState.uiMode === "simple" ? storyPreset ?? activeGenPreset : activeGenPreset);
+            const p = presetForStory(storyPreset, activeGenPreset);
             Object.assign(
               genParams,
               generationParamsOf({

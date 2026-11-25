@@ -80,6 +80,22 @@ export function maxTokensOfReplyLength(len: ReplyLength): number | undefined {
   return undefined;
 }
 
+/** 升级迁移只应在简洁界面执行；经典界面的全局文风必须保留用户原设置 */
+export function shouldMigrateStyleScope(uiMode: "simple" | "classic"): boolean {
+  return uiMode === "simple";
+}
+
+/**
+ * 生成用的文风预设：故事自己绑定的文风优先，未绑定才回落到全局。
+ * 经典与简洁界面必须一致——正文写作要求读故事预设时，温度/Top P 不能改读全局。
+ */
+export function presetForStory(
+  storyPreset: GenerationPreset | undefined,
+  globalPreset: GenerationPreset | undefined,
+): GenerationPreset | undefined {
+  return storyPreset ?? globalPreset;
+}
+
 /** 实际发给服务端的采样参数：经典界面沿用预设，简洁界面用创作风格覆盖温度/Top P */
 export interface GenerationParamsInput {
   uiMode: "simple" | "classic";

@@ -49,7 +49,7 @@ export function CreateHistory({ onClose }: Props) {
           display: "flex", flexDirection: "column",
         }}
       >
-        <div style={{ padding: "14px 16px", borderBottom: "1px solid var(--seed-border)", display: "flex", alignItems: "center", gap: 8 }}>
+        <div style={{ padding: "14px 16px", paddingTop: isAndroid ? "calc(var(--android-safe-top) + 4px)" : 14, borderBottom: "1px solid var(--seed-border)", display: "flex", alignItems: "center", gap: 8 }}>
           <span style={{ fontSize: "var(--fs-13)", fontWeight: 600, color: "var(--seed-fg)", flex: 1 }}>创建历史</span>
           {history.length > 0 && (
             <button
