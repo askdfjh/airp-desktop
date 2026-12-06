@@ -45,3 +45,45 @@ export function textOverlapRatio(a: string, b: string, n = 4): number {
   for (const g of gramA) if (gramB.has(g)) hit++;
   return hit / Math.min(gramA.size, gramB.size);
 }
+
+/**
+ * 段落级去重：丢掉 reference 里已经出现过的段落，只返回新增部分。
+ * 用于多卷档案注入——递归摘要会把前卷内容并进当前卷档案，
+ * 整段比对会整份跳过（漏掉真正的新信息），逐段比对才能"只补缺的"。
+ *
+ * 判定对象是 reference 中最相似的**单个段落**（不是整篇），否则改写段落会被整篇稀释成低重叠率。
+ * 另外只有"高度重合且没有明显更长"才丢弃：更长的版本通常保留了被摘要磨掉的细节，属于增量。
+ */
+export function dedupeParagraphs(
+  source: string,
+  reference: string,
+  overlapThreshold = 0.6,
+  lengthSlack = 1.2,
+): string {
+  const blocks = splitParagraphs(source);
+  if (blocks.length === 0) return "";
+  const refBlocks = splitParagraphs(reference);
+  if (refBlocks.length === 0) return blocks.join("\n");
+  return blocks
+    .filter((block) => {
+      let bestRatio = 0;
+      let bestLen = 0;
+      for (const ref of refBlocks) {
+        const ratio = textOverlapRatio(block, ref);
+        if (ratio > bestRatio) {
+          bestRatio = ratio;
+          bestLen = ref.length;
+        }
+      }
+      const isPureDuplicate = bestRatio >= overlapThreshold && block.length <= bestLen * lengthSlack;
+      return !isPureDuplicate;
+    })
+    .join("\n");
+}
+
+function splitParagraphs(text: string): string[] {
+  return text
+    .split(/\n+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}

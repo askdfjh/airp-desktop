@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { pickCollapsibleToolIds, toolPlaceholder, textOverlapRatio } from "../src/lib/contextPrune.ts";
+import { pickCollapsibleToolIds, toolPlaceholder, textOverlapRatio, dedupeParagraphs } from "../src/lib/contextPrune.ts";
 
 const msg = (id, role, content = "", toolName) => ({ id, role, content, toolName });
 
@@ -57,4 +57,64 @@ test("首卷世界观与当前卷差异大时不判为重复", () => {
   const first = "北境长年积雪，铁炉城的铸剑师以冷锻闻名，主角出身铁匠铺。";
   const current = "沈砚秋已到江南，正在追查漕运账册的缺口。";
   assert.ok(textOverlapRatio(current, first) < 0.6);
+});
+
+test("段落去重：已并入当前卷的段落丢弃，只补新段落", () => {
+  const first = [
+    "【世界设定】北境长年积雪，铁炉城的铸剑师以冷锻闻名。",
+    "【主角出身】沈砚秋是铁匠铺学徒，靠替人修剑糊口。",
+    "【未解伏笔】冷锻秘法最后一页被人撕走，去向不明。",
+  ].join("\n");
+  const current = [
+    "【当前局势】沈砚秋已抵达江南，追查漕运账册。",
+    "【世界设定】北境长年积雪，铁炉城的铸剑师以冷锻闻名。",
+  ].join("\n");
+  const extra = dedupeParagraphs(first, current);
+  assert.ok(!extra.includes("【世界设定】"));
+  assert.ok(extra.includes("【主角出身】"));
+  assert.ok(extra.includes("【未解伏笔】"));
+});
+
+test("段落去重：全部已被覆盖时返回空串（调用方据此跳过注入）", () => {
+  const first = "【世界设定】北境长年积雪。\n【主角出身】沈砚秋是铁匠铺学徒。";
+  const current = "【当前局势】已到江南。\n【世界设定】北境长年积雪。\n【主角出身】沈砚秋是铁匠铺学徒。";
+  assert.equal(dedupeParagraphs(first, current).trim(), "");
+});
+
+test("段落去重：完全不同时原样保留", () => {
+  const first = "【世界设定】星舰引擎靠冷聚变驱动。\n【主角出身】黎舟是维修舱技工。";
+  const current = "【当前局势】船坞里有人暗中改动导航记录。";
+  const extra = dedupeParagraphs(first, current);
+  assert.equal(extra.split("\n").length, 2);
+});
+
+test("段落去重：重合度高但明显更长时保留（被摘要磨掉的细节是增量）", () => {
+  // 重叠率约 0.75（≥0.6），但首卷 28 字 vs 当前卷 18 字，超过 1.2 倍余量
+  const first = "【规则】夜间宵禁，擅闯者按盗匪论处，除非持有巡夜的铜牌。";
+  const current = "【规则】夜间宵禁，擅闯者按盗匪论处。";
+  const extra = dedupeParagraphs(first, current);
+  assert.ok(extra.includes("巡夜的铜牌"));
+});
+
+test("段落去重：空输入不抛错", () => {
+  assert.equal(dedupeParagraphs("", "任意内容"), "");
+  assert.equal(dedupeParagraphs("   \n  ", "任意内容"), "");
+});
+
+test("段落去重：多卷场景下首卷设定只保留当前卷缺失部分", () => {
+  const first = [
+    "【世界设定】铁炉城靠冷锻立城，冬季长达七个月。",
+    "【开局人物】守巷人老槐负责传递消息，只认铜钱不认人。",
+    "【未解伏笔】地窖里的旧账本记着一笔无人认领的军械。",
+  ].join("\n");
+  // 第 3 卷的档案：世界设定已被逐层摘要保留，开局人物被磨掉，伏笔仍在
+  const current = [
+    "【当前局势】漕运案牵出军械走私。",
+    "【世界设定】铁炉城靠冷锻立城，冬季长达七个月。",
+    "【未解伏笔】地窖里的旧账本记着一笔无人认领的军械。",
+  ].join("\n");
+  const extra = dedupeParagraphs(first, current);
+  assert.ok(extra.includes("守巷人老槐"));
+  assert.ok(!extra.includes("冬季长达七个月"));
+  assert.ok(!extra.includes("军械")); // 伏笔段落已被覆盖
 });

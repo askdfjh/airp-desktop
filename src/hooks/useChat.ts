@@ -34,7 +34,7 @@ import { buildCharacterContext, type LoadedExtractedCard } from "@/lib/character
 // 场景分析失败提示节流（模型服务不可用时避免每次回复都弹 toast）
 let lastSceneFailNotifyAt = 0;
 import { maybePromptCompress, isPostCompress, runCompression, consumePendingAutoCompress, estimateOccupancyTokens, getContextWindowTokens } from "@/lib/contextCompress";
-import { pickCollapsibleToolIds, toolPlaceholder, textOverlapRatio } from "@/lib/contextPrune";
+import { pickCollapsibleToolIds, toolPlaceholder, dedupeParagraphs } from "@/lib/contextPrune";
 import { classifyChatError } from "@/lib/friendlyError";
 import { generationParamsOf } from "@/lib/simpleSettingsMap";
 
@@ -436,12 +436,16 @@ export function useChat() {
               !!s.archive,
           )
           .sort((a, b) => (a.chainIndex ?? 1) - (b.chainIndex ?? 1));
-        // 递归摘要会把前卷内容合并进当前卷档案，再注入父卷就是重复；
-        // 只补首卷（世界设定/开局人物最容易被逐层摘要磨掉），且与当前卷档案高度重合时跳过。
+        // 递归摘要会把前卷内容合并进当前卷档案，再整份注入父卷就是重复；
+        // 只补首卷（世界设定/开局人物最容易被逐层摘要磨掉），并做段落级去重：
+        // 当前卷档案里已经有的段落不重复注入，只补它缺的部分。
         const firstAncestor = ancestors[0];
-        if (firstAncestor && textOverlapRatio(session.archive, firstAncestor.archive ?? "") < 0.6) {
-          const idx = firstAncestor.chainIndex ?? 1;
-          parts.push(`【第 ${idx} 卷档案】\n${(firstAncestor.archive ?? "").slice(0, 800)}`);
+        if (firstAncestor?.archive) {
+          const extra = dedupeParagraphs(firstAncestor.archive, session.archive);
+          if (extra.trim()) {
+            const idx = firstAncestor.chainIndex ?? 1;
+            parts.push(`【第 ${idx} 卷档案】\n${extra.slice(0, 800)}`);
+          }
         }
         let addedTrigger = false;
         let addedFallback = false;
