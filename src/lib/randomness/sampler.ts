@@ -53,6 +53,20 @@ export function jaccard(a: readonly string[], b: readonly string[]): number {
   return union === 0 ? 0 : inter / union;
 }
 
+/**
+ * 重叠系数：交集 / 较小集合。
+ * 抽取结果的层数天然不等（机制 0~2 个、角色 4~6 人），Jaccard 会被层数稀释到几乎不可能达标；
+ * 用较小集合做分母才能真实反映"这套东西有多少是重复的"。
+ */
+export function overlapRatio(a: readonly string[], b: readonly string[]): number {
+  if (a.length === 0 || b.length === 0) return 0;
+  const setA = new Set(a);
+  const setB = new Set(b);
+  let inter = 0;
+  for (const item of setA) if (setB.has(item)) inter++;
+  return inter / Math.min(setA.size, setB.size);
+}
+
 /** 多候选里挑与近期最不相似的那一组 */
 export function pickMostNovel<T>(
   candidates: readonly T[],

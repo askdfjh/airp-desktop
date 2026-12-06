@@ -37,12 +37,24 @@ export function stageAudience(stageId: string): Audience {
   return STAGE_AUDIENCE[stageId] ?? "all";
 }
 
-/** 女频主角默认女性；自定义主角（用户填了性别）时不覆盖。 */
+/** 舞台是否属于该频道池：all 频道收录全部；male / female 只收同频与通吃。 */
+export function stageFitsChannel(stageId: string, channel: Audience): boolean {
+  return audienceFits(stageAudience(stageId), channel);
+}
+
+/**
+ * 女频主角默认女性；自定义主角（用户填了性别）时不覆盖。
+ * channel 是用户在「全部/男频/女频」里选的频道，优先于舞台自身受众：
+ * 女频频道抽到通吃舞台（如现代都市）时，主角仍是女性。
+ */
 export function resolveProtagonistGender(params: {
   stageId: string;
   customGender?: ProtagonistGender;
+  channel?: Audience;
 }): ProtagonistGender {
   if (params.customGender && params.customGender !== "unspecified") return params.customGender;
+  if (params.channel === "female") return "female";
+  if (params.channel === "male") return "male";
   return stageAudience(params.stageId) === "female" ? "female" : "male";
 }
 

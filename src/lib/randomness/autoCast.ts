@@ -3,19 +3,28 @@
 
 import { useProviderStore } from "@/stores/providerStore";
 import { chatStream } from "@/providers/openai";
-import { drawSession } from "./draw.ts";
+import { drawSession, type SessionDraw } from "./draw.ts";
 import { generateAndPersistCast } from "./castWiring.ts";
 import { stagesForBase } from "./baseStages.ts";
+import { stageFitsChannel, type Audience } from "./audience.ts";
+import { loadDrawHistory, recordDraw } from "./drawHistoryStore.ts";
 
-function pickStage(worldBaseId: string): string {
-  const pool = stagesForBase(worldBaseId);
+/** 在底座允许的舞台里随机一个；频道会再筛一次（男频不抽宅斗，女频不抽修仙） */
+function pickStage(worldBaseId: string, channel: Audience | undefined): { stageId: string; channel?: Audience } {
+  const base = stagesForBase(worldBaseId);
+  const filtered = channel ? base.filter((id) => stageFitsChannel(id, channel)) : base;
+  // 该底座下没有同频舞台（如修仙底座只有修仙）：以舞台准，不受频道约束
+  const pool = filtered.length > 0 ? filtered : base;
   const c = globalThis.crypto;
-  if (c && typeof c.getRandomValues === "function") {
-    const arr = new Uint32Array(1);
-    c.getRandomValues(arr);
-    return pool[arr[0] % pool.length];
-  }
-  return pool[Math.floor(Math.random() * pool.length)];
+  const index =
+    c && typeof c.getRandomValues === "function"
+      ? (() => {
+          const arr = new Uint32Array(1);
+          c.getRandomValues(arr);
+          return arr[0] % pool.length;
+        })()
+      : Math.floor(Math.random() * pool.length);
+  return { stageId: pool[index], channel: filtered.length > 0 ? channel : undefined };
 }
 
 export interface AutoCastResult {
@@ -26,6 +35,14 @@ export interface AutoCastResult {
 export async function autoGenerateCast(params: {
   sessionId: string;
   worldBaseId: string;
+  /** 用户在「全部 / 男频 / 女频」里选的频道：决定舞台、机制、基因与主角性别 */
+  audience?: Audience;
+  /**
+   * 已抽好的一次结果（新故事页预览后点开始）。
+   * 传入时不再重抽，保证用户看到的预览与真正生成的角色一致；
+   * 若预览的舞台底座与本次世界不一致（题材回退），则以世界为准重抽。
+   */
+  draw?: SessionDraw;
   signal?: AbortSignal;
 }): Promise<AutoCastResult> {
   const { providers, activeProviderId, activeModel } = useProviderStore.getState();
@@ -35,7 +52,16 @@ export async function autoGenerateCast(params: {
     return { skipped: "no-provider", cardCount: 0 };
   }
 
-  const draw = drawSession({ stageId: pickStage(params.worldBaseId) });
+  const history = loadDrawHistory();
+  const reusable = params.draw && params.draw.stage.base === params.worldBaseId ? params.draw : undefined;
+  let draw = reusable;
+  if (!draw) {
+    const picked = pickStage(params.worldBaseId, params.audience);
+    draw = drawSession({ stageId: picked.stageId, channel: picked.channel, history });
+  }
+  // 抽取已生效（无论模型是否生成成功），记进冷却窗口，避免下局又抽到同一套
+  recordDraw(draw);
+
   const result = await generateAndPersistCast({
     draw,
     provider: { model, baseUrl: provider.baseUrl, apiKey: provider.apiKey },

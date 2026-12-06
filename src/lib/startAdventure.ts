@@ -24,6 +24,7 @@ import {
 import { buildOpeningBrief, formatOpeningBrief, openingBriefDirective, pickRandom, randomAudience } from "@/lib/openingRandomizer";
 import { resolveAutoStylePresetId } from "@/lib/styleMatcher";
 import { autoGenerateCast } from "@/lib/randomness/autoCast";
+import type { SessionDraw } from "@/lib/randomness/draw";
 
 /** 开局参数（规范 UI3-2）：原来由 uiStore 的 selected* 字段读取，改为显式传入 */
 export interface StartAdventureOptions {
@@ -41,6 +42,8 @@ export interface StartAdventureOptions {
   playerNameIsGenerated?: boolean;
   /** 开局场景；"random" = 从当前题材的开局池随机，"ai" = AI 即兴 */
   scenarioId?: string | "random" | "ai";
+  /** 新故事页预览过的抽取结果（"随便来一个"时使用），避免预览与真正生成不一致 */
+  draw?: SessionDraw;
 }
 
 /**
@@ -64,7 +67,7 @@ export async function startAdventure(opts: StartAdventureOptions): Promise<strin
   let audienceFilter = ui.onboardingAudience;
 
   if (worldId === "random") {
-    const resolved = resolveRandomSetup(ui.onboardingAudience);
+    const resolved = resolveRandomSetup(ui.onboardingAudience, opts.draw);
     if (!resolved) throw new Error("没有可用的题材，无法随机开局");
     worldId = resolved.worldId;
     topicSchemeId = resolved.topicSchemeId;
@@ -276,9 +279,14 @@ export async function startAdventure(opts: StartAdventureOptions): Promise<strin
     ui.setPendingOpeningMessage(openingMessage);
   }
   // 主要角色默认后台生成：不阻塞第一幕；未配置服务商或生成失败都不影响开局
-  void autoGenerateCast({ sessionId: session.id, worldBaseId: foundation.id }).catch((e) =>
-    console.error("[cast] 后台生成主要角色失败:", e)
-  );
+  void autoGenerateCast({
+    sessionId: session.id,
+    worldBaseId: foundation.id,
+    // 频道决定抽取池：女频题材即使页面上选的是「全部」，也按题材自身频道抽
+    audience: selectedAudience ?? audienceFilter,
+    // 新故事页预览过的抽取结果直接复用，保证预览与角色卡是同一套
+    draw: opts.draw,
+  }).catch((e) => console.error("[cast] 后台生成主要角色失败:", e));
   return session.id;
 }
 
@@ -297,20 +305,36 @@ function resolvedScenarioPool(
 }
 
 /** “随便来一个”：频道、题材、世界、基础规则块全部随机，开局交给 AI 即兴（不再抽预设场景冒充随机） */
-function resolveRandomSetup(filter: "all" | "male" | "female") {
+function resolveRandomSetup(filter: "all" | "male" | "female", draw?: SessionDraw) {
   const worldStore = useWorldStore.getState();
   const books = worldStore.books;
   const topicPool = getTopicSchemesByAudience(filter);
-  const topic = pickRandom(topicPool);
+  // 新故事页已预览过舞台：优先选同一底座的题材，避免"预览修仙、开局现代"
+  const previewBase: string | undefined = draw ? draw.stage.base : undefined;
+  const matched = previewBase
+    ? topicPool.filter(
+        (t) =>
+          t.worldBaseId === previewBase ||
+          (t.expandableWorldBaseIds as readonly string[]).includes(previewBase),
+      )
+    : [];
+  const topic = pickRandom(matched.length > 0 ? matched : topicPool);
   if (!topic) return null;
 
   // 通用题材在“全部”下随机定频道；专属题材强制使用自己的频道，避免女频题材生成男主
   let audience: "male" | "female" =
     filter === "male" || filter === "female" ? filter : randomAudience();
   if (topic.audience === "male" || topic.audience === "female") audience = topic.audience;
+  // 预览过的主角性别优先，保证看到的和开局一致
+  if (draw) audience = draw.protagonistGender === "female" ? "female" : "male";
 
-  const basePool = [topic.worldBaseId, ...topic.expandableWorldBaseIds];
-  const worldBaseId = pickRandom(basePool) ?? topic.worldBaseId;
+  const allBases = [topic.worldBaseId, ...topic.expandableWorldBaseIds];
+  // 预览的舞台底座可用时锁定它，让规则书/世界观与预览一致
+  const lockedBase =
+    previewBase && allBases.includes(previewBase as (typeof allBases)[number])
+      ? (previewBase as (typeof allBases)[number])
+      : undefined;
+  const worldBaseId = lockedBase ?? pickRandom(allBases) ?? topic.worldBaseId;
   const foundation = getWorldFoundation(worldBaseId);
   const baseBookId = foundation.builtinBookId;
   const bookId =

@@ -10,6 +10,7 @@ import {
 } from "./mechanicPacks.ts";
 import {
   stageAudience,
+  stageFitsChannel,
   resolveProtagonistGender,
   type Audience,
   type ProtagonistGender,
@@ -17,7 +18,7 @@ import {
 import { PERSONA_POOL, type PersonaGene } from "./personaPool.ts";
 import { QUIRK_POOL, type Quirk } from "./wildcardPool.ts";
 import { deriveRng, hashSeed, type Rng } from "./rng.ts";
-import { weightedSampleWithoutReplacement, decayWeight, jaccard } from "./sampler.ts";
+import { weightedSampleWithoutReplacement, decayWeight, overlapRatio } from "./sampler.ts";
 import { getStageProfile, type Era, type StageProfile, type Tone } from "./stageProfile.ts";
 import { getPersonaTag } from "./personaTags.ts";
 import { ROLE_RULES, affinityAllows, categoryOf } from "./affinity.ts";
@@ -47,6 +48,8 @@ export interface SessionDraw {
   seed: string;
   stage: Stage;
   profile: StageProfile;
+  /** 本次抽取实际生效的受众：由频道决定，未指定频道时回落到舞台自身受众 */
+  channel: Audience;
   audience: Audience;
   protagonistGender: ProtagonistGender;
   mechanics: MechanicPack[];
@@ -78,6 +81,12 @@ export interface DrawOptions {
   seed?: string;
   /** 指定舞台时不再抽舞台（用户手动选择的情况） */
   stageId?: string;
+  /**
+   * 频道池：全部 / 男频 / 女频。
+   * 三个池子不是同一个池子：男频=男频+通吃，女频=女频+通吃，全部=全收。
+   * 未指定时按舞台自身受众处理（兼容旧调用与定向测试）。
+   */
+  channel?: Audience;
   /** 用户自定义主角性别，优先级最高 */
   customGender?: ProtagonistGender;
   history?: DrawHistory;
@@ -169,6 +178,7 @@ function toneMatches(geneTone: Tone, stageTone: Tone): boolean {
 function pickCast(
   seed: string,
   profile: StageProfile,
+  channel: Audience,
   history: DrawHistory | undefined,
   log: SessionDraw["log"],
 ): CastMember[] {
@@ -191,6 +201,8 @@ function pickCast(
         const tag = getPersonaTag(gene.id);
         if (level < 1 && !toneMatches(tag.tone, profile.tone)) return false;
         if (level < 2 && !eraMatches(tag.era, profile.era)) return false;
+        // 性别倾向：男频池不抽女性向基因，女频池不抽男性向基因；"全部"频道不做约束
+        if (level < 3 && channel !== "all" && tag.genderHint && tag.genderHint !== channel) return false;
         if (level < 3 && !affinityAllows(slot, gene.id)) return false;
         if (level >= 3 && rule.excludeIds.includes(gene.id)) return false;
         if (level < 4 && (categoryCount.get(categoryOf(gene.id)) ?? 0) >= rule.maxPerCategory) return false;
@@ -234,25 +246,38 @@ function pickCast(
   return cast;
 }
 
-function pickStage(seed: string, stageId: string | undefined, history?: DrawHistory): { stage: Stage; weight: number } {
+function pickStage(
+  seed: string,
+  stageId: string | undefined,
+  channel: Audience,
+  history?: DrawHistory,
+): { stage: Stage; weight: number } {
   if (stageId) {
     const fixed = STAGES.find((s) => s.id === stageId);
     if (!fixed) throw new Error(`未知舞台：${stageId}`);
     return { stage: fixed, weight: 1 };
   }
+  // 频道先筛舞台池：男频抽不到宅斗/言情，女频抽不到修仙/武侠
+  const pool = STAGES.filter((stage) => stageFitsChannel(stage.id, channel));
+  const candidates = pool.length > 0 ? pool : STAGES;
   const rng = deriveRng(seed, "stage");
   const weightOf = (stage: Stage) => decayWeight(1, history?.stageCounts?.[stage.id] ?? 0);
-  const [stage] = weightedSampleWithoutReplacement(rng, STAGES, 1, weightOf);
+  const [stage] = weightedSampleWithoutReplacement(rng, candidates, 1, weightOf);
   return { stage, weight: weightOf(stage) };
 }
 
 function buildDraw(seed: string, options: DrawOptions, attempt: number): SessionDraw {
   const history = options.history;
-  const { stage, weight: stageWeight } = pickStage(seed, options.stageId, history);
-  const audience = stageAudience(stage.id);
+  // 频道决定舞台池（男频/女频/全部三个池子不同）；未指定时不做筛选，行为与旧版一致
+  const channel: Audience = options.channel ?? "all";
+  const { stage, weight: stageWeight } = pickStage(seed, options.stageId, channel, history);
+  // 机制过滤用的受众：频道明确时以频道为准；"全部"频道回落到舞台自身受众
+  const audience: Audience =
+    options.channel && options.channel !== "all" ? options.channel : stageAudience(stage.id);
   const protagonistGender = resolveProtagonistGender({
     stageId: stage.id,
     customGender: options.customGender,
+    channel,
   });
 
   const log: SessionDraw["log"] = {
@@ -264,7 +289,7 @@ function buildDraw(seed: string, options: DrawOptions, attempt: number): Session
   };
   const profile = getStageProfile(stage.id);
   const mechanics = pickMechanics(seed, stage, audience, history, log);
-  const cast = pickCast(seed, profile, history, log);
+  const cast = pickCast(seed, profile, channel, history, log);
 
   const layers = [
     `stage:${stage.id}`,
@@ -274,11 +299,11 @@ function buildDraw(seed: string, options: DrawOptions, attempt: number): Session
   ];
   const signature = hashSeed(layers.join("|")).toString(36);
 
-  return { seed, stage, profile, audience, protagonistGender, mechanics, cast, signature, layers, log };
+  return { seed, stage, profile, channel, audience, protagonistGender, mechanics, cast, signature, layers, log };
 }
 
-/** 组合级去重阈值：两层以上重合就算"像" */
-const SIMILARITY_LIMIT = 0.6;
+/** 同质化阈值：与最近一局有 40% 的层重合（舞台 + 机制 + 若干基因）就换 seed 重抽 */
+const SIMILARITY_LIMIT = 0.4;
 const MAX_ATTEMPTS = 4;
 
 export function drawSession(options: DrawOptions = {}): SessionDraw {
@@ -291,7 +316,7 @@ export function drawSession(options: DrawOptions = {}): SessionDraw {
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
     const attemptSeed = attempt === 0 ? seed : `${seed}#${attempt}`;
     const draw = buildDraw(attemptSeed, options, attempt + 1);
-    const score = recent.reduce((max, layers) => Math.max(max, jaccard(draw.layers, layers)), 0);
+    const score = recent.reduce((max, layers) => Math.max(max, overlapRatio(draw.layers, layers)), 0);
     if (score < bestScore) {
       bestScore = score;
       best = draw;

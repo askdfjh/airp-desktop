@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Check, ChevronRight, Dice5, Layers, Sparkles, X } from "lucide-react";
+import { Check, ChevronRight, Dice5, Layers, RefreshCw, Sparkles, X } from "lucide-react";
 import { useUIStore } from "@/stores/uiStore";
 import { useWorldStore } from "@/stores/worldStore";
 import { useCharacterStore } from "@/stores/characterStore";
@@ -15,6 +15,8 @@ import { pickMainEntries } from "@/components/Onboarding/onboardingHelpers";
 import { pickRandomName } from "@/lib/randomNames";
 import { inferWorldBookAudience, type WorldAudience } from "@/lib/worldAudience";
 import { registerBackHandler } from "@/lib/androidBack";
+import { drawSession, type SessionDraw } from "@/lib/randomness/draw";
+import { loadDrawHistory } from "@/lib/randomness/drawHistoryStore";
 
 /** 文风预设（自动匹配之外的可选项，与经典模式风格页同一份数据） */
 const STYLE_IDS = ["balanced", "stable", "creative", "longform", "roleplay"];
@@ -48,6 +50,8 @@ export function QuickStart() {
   const [characterId, setCharacterId] = useState<string | null>(null);
   const [bookSheet, setBookSheet] = useState(false);
   const [starting, setStarting] = useState(false);
+  // “随便来一个”的抽取预览：舞台 / 机制 / 主要角色功能位，可换一个
+  const [draw, setDraw] = useState<SessionDraw | null>(null);
 
   const topics = getTopicSchemesByAudience(cat);
   const customBooks = books.filter((b) => !b.isBuiltin);
@@ -91,6 +95,13 @@ export function QuickStart() {
     if (pick.type === "topic" && !topics.some((t) => t.id === pick.id)) setPick({ type: "random" });
   }, [pick, topics]);
 
+  // 切回“随便来一个”或换频道时重抽预览；预览结果会原样交给开局，不再二次抽。
+  // 带最近抽取历史：连点几次会避开刚出现过的舞台、机制与角色基因。
+  const isRandomPick = pick.type === "random";
+  useEffect(() => {
+    setDraw(isRandomPick ? drawSession({ channel: cat, history: loadDrawHistory() }) : null);
+  }, [isRandomPick, cat]);
+
   useEffect(() => {
     if (!nameAuto) return;
     setName((current) => pickRandomName(current, autoAudience));
@@ -121,7 +132,13 @@ export function QuickStart() {
 
   const selectedName = myCharacters.find((c) => c.id === characterId)?.name ?? null;
   const summaryPick =
-    pick.type === "random" ? "随便来一个" : pick.type === "topic" ? topic?.label ?? "随便来一个" : book?.name ?? "我的世界";
+    pick.type === "random"
+      ? draw
+        ? `随便来一个 · ${draw.stage.label}`
+        : "随便来一个"
+      : pick.type === "topic"
+        ? topic?.label ?? "随便来一个"
+        : book?.name ?? "我的世界";
   const summaryName = (characterId && selectedName) || name.trim() || "未命名";
 
   const handleStart = async () => {
@@ -166,6 +183,8 @@ export function QuickStart() {
           playerName: name.trim(),
           playerNameIsGenerated: nameAuto,
           mode: "player",
+          // 预览过的抽取结果直接落到开局，保证“看到的”和“生成出来的”是同一套
+          draw: draw ?? undefined,
         });
       } else {
         const mainEntryId = resolvedBook ? pickMainEntries(resolvedBook)[0]?.id ?? null : null;
@@ -231,6 +250,39 @@ export function QuickStart() {
                 <span className="nx-genre-d">{book ? book.name : "用自己创建的世界设定"}</span>
               </button>
             </div>
+
+            {isRandomPick && draw && (
+              <div className="nx-draw">
+                <div className="nx-draw-head">
+                  <span className="nx-draw-title">本次抽取</span>
+                  <button
+                    className="nx-draw-reroll"
+                    onClick={() => setDraw(drawSession({ channel: cat, history: loadDrawHistory() }))}
+                  >
+                    <RefreshCw size={13} /> 换一个
+                  </button>
+                </div>
+                <div className="nx-draw-row">
+                  <span className="nx-draw-stage">{draw.stage.label}</span>
+                  <span className="nx-draw-tag">{getWorldFoundation(draw.stage.base).label}</span>
+                  <span className="nx-draw-tag">{draw.protagonistGender === "female" ? "女主" : "男主"}</span>
+                  {draw.mechanics.map((m) => (
+                    <span key={m.id} className="nx-draw-tag nx-draw-tag--mech">
+                      {m.label}
+                    </span>
+                  ))}
+                </div>
+                <div className="nx-draw-cast">
+                  {draw.cast.map((member) => (
+                    <div key={member.slot} className="nx-draw-member">
+                      <span className="nx-draw-slot">{member.slotLabel}</span>
+                      <span className="nx-draw-flavor">{member.persona.flavor}</span>
+                    </div>
+                  ))}
+                </div>
+                <p className="nx-draw-note">主要角色按这些功能位在开局后后台生成，第一幕不用等。</p>
+              </div>
+            )}
           </div>
 
           <div className="nr-field">

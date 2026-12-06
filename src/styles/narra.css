@@ -742,6 +742,62 @@ body {
 }
 .nx-genre.on .nx-genre-d { color: inherit; opacity: 0.8; }
 
+/* 新故事页 · 随机抽取预览（舞台 / 机制 / 主要角色功能位） */
+.nx-draw {
+  margin-top: 14px;
+  padding: 13px 14px;
+  border: 1px solid var(--nr-line-soft);
+  border-radius: 14px;
+  background: var(--nr-surface-2);
+}
+.nx-draw-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.nx-draw-title { font-size: 11.5px; letter-spacing: 0.08em; color: var(--nr-ink-3); }
+.nx-draw-reroll {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--nr-line);
+  border-radius: 9px;
+  background: transparent;
+  color: var(--nr-ink-2);
+  font-family: var(--nr-ui);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.nx-draw-reroll:hover { border-color: var(--nr-accent); color: var(--nr-accent); }
+.nx-draw-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; }
+.nx-draw-stage {
+  font-family: var(--nr-serif);
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--seed-fg);
+}
+.nx-draw-tag {
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: var(--nr-surface);
+  color: var(--nr-ink-3);
+  font-size: 11px;
+  line-height: 1.6;
+}
+.nx-draw-tag--mech { background: var(--nr-accent-soft); color: var(--nr-accent); }
+.nx-draw-cast { display: flex; flex-direction: column; gap: 4px; margin-top: 10px; }
+.nx-draw-member { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.nx-draw-slot { flex: 0 0 auto; font-size: 11.5px; color: var(--nr-ink-2); }
+.nx-draw-flavor {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 11.5px;
+  color: var(--nr-ink-3);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.nx-draw-note { margin: 10px 0 0; font-size: 11px; line-height: 1.6; color: var(--nr-ink-3); }
+
 .nx-more {
   display: inline-flex;
   align-items: center;
