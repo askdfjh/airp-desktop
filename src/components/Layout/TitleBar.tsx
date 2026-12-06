@@ -9,7 +9,13 @@ export function TitleBar() {
 
   useEffect(() => {
     if (isAndroid) return;
-    const win = getCurrentWindow();
+    let win: ReturnType<typeof getCurrentWindow>;
+    try {
+      win = getCurrentWindow();
+    } catch {
+      // 非 Tauri 环境（浏览器里跑前端）没有窗口 API，跳过自绘标题栏的状态同步
+      return;
+    }
     let disposed = false;
     const refresh = () => {
       win

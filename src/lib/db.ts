@@ -4,6 +4,7 @@ import type { Session, Message, PromptTemplate, CharacterCard, Character, Charac
 import { PRESET_WORLD_BOOKS } from "./preset_worldbooks";
 import { logError } from "./appLog";
 import { useUIStore } from "@/stores/uiStore";
+import { normalizePromptInjection } from "./promptInjectionConfig.ts";
 
 let db: Database | null = null;
 
@@ -204,6 +205,7 @@ export async function initDb(): Promise<void> {
       insertion_depth INTEGER NOT NULL DEFAULT 50,
       disable INTEGER NOT NULL DEFAULT 0,
       linkedCharacterIds TEXT NOT NULL DEFAULT '[]',
+      injection TEXT NOT NULL DEFAULT '{}',
       createdAt INTEGER NOT NULL,
       updatedAt INTEGER NOT NULL,
       FOREIGN KEY (bookId) REFERENCES world_books(id) ON DELETE CASCADE
@@ -334,6 +336,13 @@ const MIGRATIONS: Migration[] = [
     description: "UR5：sessions.genre（书架显示开局题材）",
     up: async (d) => {
       await tryAlter(d, `ALTER TABLE sessions ADD COLUMN genre TEXT;`);
+    },
+  },
+  {
+    version: 5,
+    description: "酒馆兼容：规则书条目注入配置",
+    up: async (d) => {
+      await tryAlter(d, `ALTER TABLE world_book_entries ADD COLUMN injection TEXT NOT NULL DEFAULT '{}';`);
     },
   },
 ];
@@ -1522,6 +1531,7 @@ interface WorldBookEntryRow {
   insertion_depth: number;
   disable: number;
   linkedCharacterIds: string;
+  injection: string;
   createdAt: number;
   updatedAt: number;
 }
@@ -1561,6 +1571,15 @@ function parseCustomOpenings(raw: string | null | undefined) {
   }
 }
 
+function parseWorldInjection(raw: string | null | undefined): WorldBookEntry["injection"] {
+  if (!raw) return undefined;
+  try {
+    return normalizePromptInjection(JSON.parse(raw));
+  } catch {
+    return undefined;
+  }
+}
+
 function mapWorldBookEntry(r: WorldBookEntryRow): WorldBookEntry {
   return {
     id: r.id,
@@ -1577,6 +1596,7 @@ function mapWorldBookEntry(r: WorldBookEntryRow): WorldBookEntry {
     insertionDepth: r.insertion_depth,
     disable: r.disable === 1,
     linkedCharacterIds: JSON.parse(r.linkedCharacterIds || "[]"),
+    injection: parseWorldInjection(r.injection),
     createdAt: r.createdAt,
     updatedAt: r.updatedAt,
   };
@@ -1709,15 +1729,15 @@ export async function loadEntriesByBook(bookId: string): Promise<WorldBookEntry[
 
 export async function insertWorldBookEntry(bookId: string, entry: WorldBookEntry): Promise<void> {
   await getDb().execute(
-    'INSERT INTO world_book_entries (id, bookId, uid, category, title, "key", keysecondary, content, constant, selective, "order", position, insertion_depth, disable, linkedCharacterIds, createdAt, updatedAt) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17);',
-    [crypto.randomUUID(), bookId, entry.uid, entry.category || "", entry.title, JSON.stringify(entry.key), JSON.stringify(entry.keysecondary || []), entry.content, entry.constant ? 1 : 0, entry.selective ? 1 : 0, entry.order, entry.position, entry.insertionDepth || 50, entry.disable ? 1 : 0, JSON.stringify(entry.linkedCharacterIds || []), entry.createdAt || Date.now(), entry.updatedAt || Date.now()]
+    'INSERT INTO world_book_entries (id, bookId, uid, category, title, "key", keysecondary, content, constant, selective, "order", position, insertion_depth, disable, linkedCharacterIds, injection, createdAt, updatedAt) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18);',
+    [crypto.randomUUID(), bookId, entry.uid, entry.category || "", entry.title, JSON.stringify(entry.key), JSON.stringify(entry.keysecondary || []), entry.content, entry.constant ? 1 : 0, entry.selective ? 1 : 0, entry.order, entry.position, entry.insertionDepth || 50, entry.disable ? 1 : 0, JSON.stringify(entry.linkedCharacterIds || []), JSON.stringify(entry.injection || {}), entry.createdAt || Date.now(), entry.updatedAt || Date.now()]
   );
 }
 
 export async function batchInsertWorldBookEntries(bookId: string, entries: WorldBookEntry[]): Promise<void> {
   if (entries.length === 0) return;
   const now = Date.now();
-  const columns = ["id", "bookId", "uid", "category", "title", "key", "keysecondary", "content", "constant", "selective", "order", "position", "insertion_depth", "disable", "linkedCharacterIds", "createdAt", "updatedAt"];
+  const columns = ["id", "bookId", "uid", "category", "title", "key", "keysecondary", "content", "constant", "selective", "order", "position", "insertion_depth", "disable", "linkedCharacterIds", "injection", "createdAt", "updatedAt"];
   const rows = entries.map((e) => ({
     id: crypto.randomUUID(),
     bookId,
@@ -1734,6 +1754,7 @@ export async function batchInsertWorldBookEntries(bookId: string, entries: World
     insertion_depth: e.insertionDepth || 50,
     disable: e.disable ? 1 : 0,
     linkedCharacterIds: JSON.stringify(e.linkedCharacterIds || []),
+    injection: JSON.stringify(e.injection || {}),
     createdAt: e.createdAt || now,
     updatedAt: e.updatedAt || now,
   }));
@@ -1755,6 +1776,7 @@ export async function updateWorldBookEntry(id: string, fields: Partial<Omit<Worl
   if (fields.insertionDepth !== undefined) { sets.push("insertion_depth = $" + (sets.length + 1)); values.push(fields.insertionDepth); }
   if (fields.disable !== undefined) { sets.push("disable = $" + (sets.length + 1)); values.push(fields.disable ? 1 : 0); }
   if (fields.linkedCharacterIds !== undefined) { sets.push("linkedCharacterIds = $" + (sets.length + 1)); values.push(JSON.stringify(fields.linkedCharacterIds)); }
+  if (fields.injection !== undefined) { sets.push("injection = $" + (sets.length + 1)); values.push(JSON.stringify(fields.injection)); }
   const ts = Date.now();
   sets.push("updatedAt = $" + (sets.length + 1));
   values.push(ts);
@@ -1854,8 +1876,8 @@ export async function initBuiltinWorldBooks(): Promise<void> {
       let uid = 1;
       for (const entry of preset.entries) {
         await getDb().execute(
-          'INSERT INTO world_book_entries (id, bookId, uid, category, title, "key", keysecondary, content, constant, selective, "order", position, insertion_depth, disable, linkedCharacterIds, createdAt, updatedAt) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17);',
-          [crypto.randomUUID(), preset.id, uid++, entry.category || "", entry.title, JSON.stringify(entry.key), JSON.stringify(entry.keysecondary || []), entry.content, entry.constant ? 1 : 0, entry.selective ? 1 : 0, entry.order, entry.position, entry.insertionDepth || 50, entry.disable ? 1 : 0, JSON.stringify(entry.linkedCharacterIds || []), now, now]
+          'INSERT INTO world_book_entries (id, bookId, uid, category, title, "key", keysecondary, content, constant, selective, "order", position, insertion_depth, disable, linkedCharacterIds, injection, createdAt, updatedAt) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18);',
+          [crypto.randomUUID(), preset.id, uid++, entry.category || "", entry.title, JSON.stringify(entry.key), JSON.stringify(entry.keysecondary || []), entry.content, entry.constant ? 1 : 0, entry.selective ? 1 : 0, entry.order, entry.position, entry.insertionDepth || 50, entry.disable ? 1 : 0, JSON.stringify(entry.linkedCharacterIds || []), JSON.stringify(entry.injection || {}), now, now]
         );
       }
       continue;
@@ -1869,8 +1891,8 @@ export async function initBuiltinWorldBooks(): Promise<void> {
     let uid = 1;
     for (const entry of preset.entries) {
       await getDb().execute(
-        'INSERT INTO world_book_entries (id, bookId, uid, category, title, "key", keysecondary, content, constant, selective, "order", position, insertion_depth, disable, linkedCharacterIds, createdAt, updatedAt) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17);',
-        [crypto.randomUUID(), preset.id, uid++, entry.category || "", entry.title, JSON.stringify(entry.key), JSON.stringify(entry.keysecondary || []), entry.content, entry.constant ? 1 : 0, entry.selective ? 1 : 0, entry.order, entry.position, entry.insertionDepth || 50, entry.disable ? 1 : 0, JSON.stringify(entry.linkedCharacterIds || []), now, now]
+        'INSERT INTO world_book_entries (id, bookId, uid, category, title, "key", keysecondary, content, constant, selective, "order", position, insertion_depth, disable, linkedCharacterIds, injection, createdAt, updatedAt) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18);',
+        [crypto.randomUUID(), preset.id, uid++, entry.category || "", entry.title, JSON.stringify(entry.key), JSON.stringify(entry.keysecondary || []), entry.content, entry.constant ? 1 : 0, entry.selective ? 1 : 0, entry.order, entry.position, entry.insertionDepth || 50, entry.disable ? 1 : 0, JSON.stringify(entry.linkedCharacterIds || []), JSON.stringify(entry.injection || {}), now, now]
       );
     }
   }

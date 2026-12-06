@@ -230,7 +230,7 @@ export function StoryPanel({
                 <span className="nx-style-d">按当前题材与视角匹配文风；点此恢复自动</span>
                 {currentStyle === null && <Check size={14} />}
               </button>
-              {presets.filter((p) => !!p.outputStyle?.trim() && p.id !== "player-control").map((p) => (
+              {presets.filter((p) => (!!p.outputStyle?.trim() || !!p.promptBlocks?.some((block) => block.enabled && block.content.trim())) && p.id !== "player-control").map((p) => (
                 <button
                   key={p.id}
                   type="button"

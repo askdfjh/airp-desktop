@@ -8,8 +8,10 @@ import { buildNarrativeGuard, buildProgressionGuard } from "@/lib/narrativeGuard
 import { estimateTokens } from "@/lib/characterExtract";
 import { logError } from "@/lib/appLog";
 import { enqueueSerialWrite } from "@/lib/writeQueue";
-import { resolveAutoStyleForSession } from "@/lib/styleMatcher";
 import { SessionRequestLifecycle } from "@/lib/sessionRequestLifecycle";
+import { resolveGenerationPreset } from "@/lib/generationPreset";
+import { createNativeReplyCleaner, normalizeNativeReply } from "@/lib/nativeReplyCleaner";
+import { applyAbsolutePromptInjections, buildRelativePromptMessages, presetInjectionBlocks, type InjectionBlock } from "@/lib/promptInjectionEngine";
 import { bg } from "@/lib/bg";
 import { useProviderStore } from "@/stores/providerStore";
 import { useSessionStore, ensureSessionHydrated } from "@/stores/sessionStore";
@@ -30,7 +32,7 @@ import { buildCharacterContext, type LoadedExtractedCard } from "@/lib/character
 let lastSceneFailNotifyAt = 0;
 import { maybePromptCompress, isPostCompress, runCompression, consumePendingAutoCompress } from "@/lib/contextCompress";
 import { classifyChatError } from "@/lib/friendlyError";
-import { generationParamsOf, presetForStory } from "@/lib/simpleSettingsMap";
+import { generationParamsOf } from "@/lib/simpleSettingsMap";
 
 /** 回复长度指令（追加到第一条 system 消息末尾，并注明"以本条为准"）；medium 不追加 */
 function replyLengthInstruction(len: "short" | "medium" | "long"): string {
@@ -313,6 +315,7 @@ export function useChat() {
   const buildApiMessages = useCallback(
     (sessionId: string, history: Message[], lastUserContent: string, images?: string[], toolHint?: boolean, forceCharacterCards?: boolean): ApiMessage[] => {
       const result: ApiMessage[] = [];
+      const absoluteInjections: InjectionBlock[] = [];
       let hist = history;
       // 取 store 中的最新会话：await ensureSessionHydrated 之后，组件闭包里的 activeSession 仍是加载前的旧对象，
       // 直接用它会丢掉刚加载的 archive / contextSummary / sessionEntries（H2）
@@ -338,32 +341,31 @@ export function useChat() {
         // 文风预设按会话（UI4-1）：显式绑定优先；冒险故事未绑定时按题材自动匹配；
         // 空白排版会话才回落到全局预设，避免“自动匹配”再次变成跟随全局。
         const genState = useGenerationStore.getState();
-        const autoStyleId = !sessionIsBlank && session
-          ? resolveAutoStyleForSession({ genre: session.genre, systemPrompt: session.systemPrompt })
-          : null;
-        const sessionPreset = session?.stylePresetId
-          ? genState.presets.find((p) => p.id === session.stylePresetId)
-          : sessionIsBlank
-            ? activeGenPreset
-            : genState.presets.find((p) => p.id === autoStyleId) ?? activeGenPreset;
-        const styleInstr = !sessionIsBlank && sessionPreset?.outputStyle?.trim()
-          ? `\n\n【输出风格】${sessionPreset.outputStyle.trim()}`
+        const sessionPreset = resolveGenerationPreset({
+          session,
+          presets: genState.presets,
+          activePreset: activeGenPreset,
+        });
+        const presetBlocks = presetInjectionBlocks(sessionPreset?.promptBlocks);
+        const hasPresetPrompt = presetBlocks.some((block) => block.content.trim());
+        const styleInstr = !sessionIsBlank && !hasPresetPrompt && sessionPreset?.outputStyle?.trim()
+          ? `【输出风格】${sessionPreset.outputStyle.trim()}`
           : "";
+        const promptTail = [basePrompt, styleInstr, sceneTemplate].filter(Boolean).join("\n\n");
         if (toolHint) {
           const now = new Date();
           const dateStr = `${now.getFullYear()}年${now.getMonth() + 1}月${now.getDate()}日`;
           const weekday = ["周日","周一","周二","周三","周四","周五","周六"][now.getDay()];
           const timeStr = `${now.getHours().toString().padStart(2, "0")}:${now.getMinutes().toString().padStart(2, "0")}`;
           const dateContext = `今天是 ${dateStr} ${weekday}，当前时间 ${timeStr}。`;
-          const toolSystemPrompt = basePrompt
-            ? basePrompt + `\n\n【重要】${dateContext} 你有可用的工具。当用户询问需要实时信息、新闻、数据时，必须使用 web_search 工具搜索，而不是凭知识回答。搜索时请使用当前日期。`
-            : `${dateContext}你是一个智能助手。你拥有 web_search 工具可以搜索互联网。当用户询问需要实时信息、新闻、当前事件、具体数据或事实核查时，你必须调用 web_search 工具来获取准确答案，而不是凭你的知识直接回答。`;
-          result.push({ role: "system", content: toolSystemPrompt + styleInstr + sceneTemplate });
-        } else if (basePrompt) {
-          result.push({ role: "system", content: basePrompt + styleInstr + sceneTemplate });
-        } else if (styleInstr) {
-          result.push({ role: "system", content: styleInstr.trim() + sceneTemplate });
+          result.push(...buildRelativePromptMessages(
+            presetBlocks,
+            `${promptTail}\n\n【重要】${dateContext} 你有可用的工具。当用户询问需要实时信息、新闻、数据时，必须使用 web_search 工具搜索，而不是凭知识回答。搜索时请使用当前日期。`,
+          ));
+        } else {
+          result.push(...buildRelativePromptMessages(presetBlocks, promptTail));
         }
+        absoluteInjections.push(...presetBlocks.filter((block) => block.injection?.position === "absolute"));
       // 长对话压缩：故事脉络摘要注入 + 历史截断（旧压缩会话兼容；摘要点之后的消息才进入上下文）
       if (!sessionIsBlank && session?.contextSummary) {
         result.push({
@@ -463,6 +465,7 @@ export function useChat() {
         if (world.text) {
           result.push({ role: "system", content: world.text });
         }
+        absoluteInjections.push(...world.injections);
       }
       // 会话临时世界条目（压缩提取，仅本会话及续集生效）：≤3 条全量注入；超过按触发词匹配最近文本
       if (!sessionIsBlank && session?.sessionEntries && session.sessionEntries.length > 0) {
@@ -556,6 +559,13 @@ export function useChat() {
         }
         // 工具占位消息（空内容）不进入历史上下文
         if (m.role === "assistant" && m.tools && !m.content.trim()) continue;
+        // 导入的酒馆预设可能残留猫神标签；发送历史前只清理已知标签，不改写旧数据库。
+        if (m.role === "assistant" && !m.toolCalls && /<(?:game|summary|options|comment|think_nya|report_nya)\b/i.test(m.content)) {
+          const cleaned = normalizeNativeReply(m.content);
+          if (!cleaned.trim()) continue;
+          result.push({ role: "assistant", content: cleaned });
+          continue;
+        }
         // 历史 assistant 消息剥离旧模板标签（【章节名】【场景信息】【正文】【对话推荐】），
         // 只保留正文——防止模型 few-shot 模仿历史格式继续输出标签；纯正文消息原样透传
         if (m.role === "assistant" && !m.toolCalls && m.content.includes("【正文】")) {
@@ -592,7 +602,7 @@ export function useChat() {
       } else {
         result.push({ role: "user", content: lastUserContent });
       }
-      return result;
+      return applyAbsolutePromptInjections(result, absoluteInjections);
     },
     [activeSession, activeWorldBook, activeGenPreset, activeInjections, sessionCards],
   );
@@ -760,7 +770,9 @@ export function useChat() {
         updateMessagesForSession(sessionId, (prev) => [...prev, placeholderMsg]);
 
         let finalContent = "";
+        let rawContent = "";
         let finalThinking = "";
+        let replyCleaner: ReturnType<typeof createNativeReplyCleaner> | null = null;
         let resolvedToolCalls: ToolCall[] | undefined;
         const sessionForGen = useSessionStore.getState().sessions.find((s) => s.id === sessionId);
         // 思考模式默认开启：仅当会话明确关闭（DB 存 0）时才关闭
@@ -804,17 +816,12 @@ export function useChat() {
             const genState = useGenerationStore.getState();
             // 文风/视角：故事已绑定预设时优先用故事预设；未绑定则按题材自动匹配。
             // 经典与简洁界面必须同源，否则正文提示词按故事、温度按全局会互相打架。
-            let storyPreset = sessionForGen?.stylePresetId
-              ? genState.presets.find((x) => x.id === sessionForGen.stylePresetId)
-              : undefined;
-            if (!storyPreset && sessionForGen && !sessionIsBlank) {
-              const autoStyleId = resolveAutoStyleForSession({
-                genre: sessionForGen.genre,
-                systemPrompt: sessionForGen.systemPrompt,
-              });
-              storyPreset = genState.presets.find((x) => x.id === autoStyleId);
-            }
-            const p = presetForStory(storyPreset, activeGenPreset);
+            const p = resolveGenerationPreset({
+              session: sessionForGen,
+              presets: genState.presets,
+              activePreset: activeGenPreset,
+            });
+            replyCleaner = p?.replyMode === "native" ? createNativeReplyCleaner() : null;
             Object.assign(
               genParams,
               generationParamsOf({
@@ -843,9 +850,11 @@ export function useChat() {
               }
               if (chunk.done) break;
               if (chunk.usage) apiUsage = chunk.usage;
-              finalContent += chunk.content;
+              rawContent += chunk.content;
+              const cleanContent = replyCleaner ? replyCleaner.push(chunk.content) : chunk.content;
+              finalContent += cleanContent;
               if (chunk.thinking) finalThinking += chunk.thinking;
-              pendingContent += chunk.content;
+              pendingContent += cleanContent;
               if (chunk.thinking) pendingThinking += chunk.thinking;
               const now = performance.now();
               // 每 2 秒把已生成内容落库一次：中途崩溃/强退最多丢 2 秒
@@ -862,6 +871,11 @@ export function useChat() {
                   lastFlush = performance.now();
                 });
               }
+            }
+            if (replyCleaner) {
+              const tail = replyCleaner.finish();
+              finalContent += tail;
+              pendingContent += tail;
             }
             flush(true);
 
@@ -880,7 +894,7 @@ export function useChat() {
               (t, m) => t + estimateTokens(typeof m.content === "string" ? m.content : JSON.stringify(m.content ?? "")),
               0,
             );
-            const outputTokens = estimateTokens(finalContent + (finalThinking || ""));
+            const outputTokens = estimateTokens(rawContent + (finalThinking || ""));
             {
               // 有服务端 usage 时用真实值校准，否则本地估算
               const usage = apiUsage ?? { input: inputTokens, output: outputTokens };
@@ -896,6 +910,11 @@ export function useChat() {
             resolve({ content: finalContent, thinking: finalThinking, messageId: placeholderMsg.id });
           } catch (err: unknown) {
             if (err instanceof Error && err.name === "AbortError") {
+              if (replyCleaner) {
+                const tail = replyCleaner.finish();
+                finalContent += tail;
+                pendingContent += tail;
+              }
               flush(true);
               // 停止时还没有任何输出：删掉占位消息，避免空 assistant 消息留在历史里干扰后续请求
               if (!finalContent.trim() && !finalThinking.trim()) {

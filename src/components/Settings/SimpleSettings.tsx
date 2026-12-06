@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
-  ArrowLeft, Check, ChevronRight, Cloud, Download, FileText, Loader2, Plus, RefreshCw, Settings2, Upload, Wrench,
+  Check, ChevronRight, Cloud, Download, FileText, Loader2, Plus, RefreshCw, Settings2, Upload, Wrench,
 } from "lucide-react";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { open, readTextFile } from "@tauri-apps/plugin-fs";
@@ -59,8 +59,6 @@ interface Props {
 export function SimpleSettings({ phase = "in" }: Props) {
   const settingsView = useUIStore((s) => s.settingsView);
   const setSettingsView = useUIStore((s) => s.setSettingsView);
-  const closeSettings = useUIStore((s) => s.closeSettings);
-  const returnRoute = useUIStore((s) => s.settingsReturn);
   const theme = useUIStore((s) => s.theme);
   const setTheme = useUIStore((s) => s.setTheme);
   const messageFontSize = useUIStore((s) => s.messageFontSize);
@@ -413,17 +411,93 @@ export function SimpleSettings({ phase = "in" }: Props) {
 
   return (
     <div className={"nx-settings " + (phase === "in" ? "anim-sheet-in" : phase === "out" ? "anim-sheet-out" : "anim-init")} data-platform-view={isAndroid ? "android" : "desktop"}>
-      <div className="nx-topbar">
-        <button className="nx-iconbtn" onClick={closeSettings} aria-label={returnRoute === "chat" ? "返回故事" : "返回书架"} autoFocus>
-          <ArrowLeft size={20} />
-        </button>
-        <div className="nx-topbar-title">设置</div>
-      </div>
-
       <div className="nx-set-scroll">
         <div className="nx-set-wrap">
-          {/* AI 服务 */}
-          <div className="nx-set-group-h">AI 服务</div>
+          <header className="nr-set-head">
+            <h1>我的</h1>
+            <span>灵叙 {appVersion || "0.4"}</span>
+          </header>
+
+          {/* 外观 */}
+          <div className="nr-group">
+            <h4>外观</h4>
+            <div className="nx-set-card">
+              <div className="nx-set-row nx-set-row--wrap">
+                <span className="nx-set-label">主题</span>
+                <div className="nx-set-seg">
+                  {([
+                    { v: "system" as const, t: "跟随系统" },
+                    { v: "light" as const, t: "浅色" },
+                    { v: "dark" as const, t: "深色" },
+                  ]).map((o) => (
+                    <button key={o.v} className={theme === o.v ? "on" : ""} onClick={() => setTheme(o.v)}>{o.t}</button>
+                  ))}
+                </div>
+              </div>
+              <div className="nx-set-row nx-set-row--wrap">
+                <span className="nx-set-label">正文字号</span>
+                <div className="nx-set-seg">
+                  {FONT_OPTIONS.map((o) => (
+                    <button key={o.id} className={fontState === o.id ? "on" : ""} onClick={() => setMessageFontSize(fontSizeOf(o.id))}>{o.label}</button>
+                  ))}
+                </div>
+              </div>
+              <div className="nx-set-row nx-set-row--wrap">
+                <span className="nx-set-label">阅读字体</span>
+                <div className="nx-set-seg">
+                  {READER_FONT_OPTIONS.map((o) => (
+                    <button key={o.id} className={readerFont === o.id ? "on" : ""} onClick={() => setReaderFont(o.id)} title={o.hint}>
+                      {o.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* 故事 */}
+          <div className="nr-group">
+            <h4>故事</h4>
+            <div className="nx-set-card">
+              <div className="nx-set-row nx-set-row--wrap">
+                <span className="nx-set-row-b">
+                  <span className="nx-set-t">回复长度</span>
+                  <span className="nx-set-d">{REPLY_OPTIONS.find((o) => o.id === replyLength)?.hint ?? "沿用文风"}</span>
+                </span>
+                <div className="nx-set-seg">
+                  {REPLY_OPTIONS.map((o) => (
+                    <button key={o.id} className={replyLength === o.id ? "on" : ""} onClick={() => setReplyLength(o.id)}>{o.label}</button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="nx-set-row nx-set-row--wrap">
+                <span className="nx-set-label">
+                  创作风格
+                  {styleState === "custom" && <span className="nx-set-custom">已自定义</span>}
+                </span>
+                <div className="nx-set-seg">
+                  {STYLE_OPTIONS.map((o) => (
+                    <button key={o.id} className={styleState === o.id ? "on" : ""} onClick={() => pickStyle(o.id)}>{o.label}</button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="nx-set-row">
+                <span className="nx-set-row-b">
+                  <span className="nx-set-t">剧情助手</span>
+                  <span className="nx-set-d">
+                    {assistState === "partial" ? "部分开启（高级设置里单独调过）。" : ""}
+                    {STORY_ASSIST_HINT}
+                  </span>
+                </span>
+                <PushAssistToggle />
+              </div>
+            </div>
+          </div>
+
+          {/* 数据与同步 */}
+          <div className="nx-set-group-h">AI 与数据</div>
           <div className="nx-set-card">
             {orderedProviders.map((p) => {
               const active = p.id === activeProviderId;
@@ -438,19 +512,13 @@ export function SimpleSettings({ phase = "in" }: Props) {
                 >
                   <span className={"nx-set-dot" + (active ? " on" : "")} />
                   <span className="nx-set-row-b">
-                    <span className="nx-set-t">
-                      {p.name || "AI 服务"}
-                      {active && activeModel ? <span className="nx-set-sub">正在使用 {activeModel}</span> : null}
-                    </span>
-                    <span className="nx-set-d">{active ? "故事由这个服务来写" : "点这一行切换到这个服务"}</span>
+                    <span className="nx-set-t">{p.name || "AI 服务"}</span>
+                    <span className="nx-set-d">{active ? `正在使用 ${activeModel || "默认模型"}` : "点这一行切换到这个服务"}</span>
                   </span>
                   {active ? (
                     <button
                       className="nx-btn nx-btn--ghost nx-set-ope"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setModelProviderId(p.id);
-                      }}
+                      onClick={(e) => { e.stopPropagation(); setModelProviderId(p.id); }}
                     >
                       更换
                     </button>
@@ -468,89 +536,6 @@ export function SimpleSettings({ phase = "in" }: Props) {
               </span>
               <ChevronRight size={16} className="nx-set-chev" />
             </button>
-          </div>
-
-          {/* 阅读体验 */}
-          <div className="nx-set-group-h">阅读体验</div>
-          <div className="nx-set-card">
-            <div className="nx-set-row nx-set-row--wrap">
-              <span className="nx-set-label">外观</span>
-              <div className="nx-set-seg">
-                {([
-                  { v: "system" as const, t: "跟随系统" },
-                  { v: "light" as const, t: "浅色" },
-                  { v: "dark" as const, t: "深色" },
-                ]).map((o) => (
-                  <button key={o.v} className={theme === o.v ? "on" : ""} onClick={() => setTheme(o.v)}>{o.t}</button>
-                ))}
-              </div>
-            </div>
-
-            <div className="nx-set-row nx-set-row--wrap">
-              <span className="nx-set-label">正文字体</span>
-              <div className="nx-set-seg">
-                {READER_FONT_OPTIONS.map((o) => (
-                  <button key={o.id} className={readerFont === o.id ? "on" : ""} onClick={() => setReaderFont(o.id)} title={o.hint}>
-                    {o.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="nx-set-row nx-set-row--wrap">
-              <span className="nx-set-row-b">
-                <span className="nx-set-t">
-                  字号
-                  {fontState === "custom" && <span className="nx-set-custom">已自定义</span>}
-                </span>
-                <span className="nx-set-d">三档只是字号，字体仍按上面的选择</span>
-              </span>
-              <div className="nx-set-seg">
-                {FONT_OPTIONS.map((o) => (
-                  <button key={o.id} className={fontState === o.id ? "on" : ""} onClick={() => setMessageFontSize(fontSizeOf(o.id))}>{o.label}</button>
-                ))}
-              </div>
-            </div>
-
-            <div className="nx-set-row nx-set-row--wrap">
-              <span className="nx-set-row-b">
-                <span className="nx-set-t">回复长度</span>
-                <span className="nx-set-d">{REPLY_OPTIONS.find((o) => o.id === replyLength)?.hint ?? "沿用文风"}</span>
-              </span>
-              <div className="nx-set-seg">
-                {REPLY_OPTIONS.map((o) => (
-                  <button key={o.id} className={replyLength === o.id ? "on" : ""} onClick={() => setReplyLength(o.id)}>{o.label}</button>
-                ))}
-              </div>
-            </div>
-
-            <div className="nx-set-row nx-set-row--wrap">
-              <span className="nx-set-label">
-                创作风格
-                {styleState === "custom" && <span className="nx-set-custom">已自定义</span>}
-              </span>
-              <div className="nx-set-seg">
-                {STYLE_OPTIONS.map((o) => (
-                  <button key={o.id} className={styleState === o.id ? "on" : ""} onClick={() => pickStyle(o.id)}>{o.label}</button>
-                ))}
-              </div>
-            </div>
-
-            <div className="nx-set-row">
-              <span className="nx-set-row-b">
-                <span className="nx-set-t">剧情助手</span>
-                <span className="nx-set-d">
-                  {assistState === "partial" ? "部分开启（高级设置里单独调过）。" : ""}
-                  {STORY_ASSIST_HINT}
-                </span>
-              </span>
-              <PushAssistToggle />
-            </div>
-          </div>
-
-          {/* 数据与同步 */}
-          <div className="nx-set-group-h">数据与同步</div>
-          <div className="nx-set-card">
             <div className="nx-set-row nx-set-row--wrap">
               <span className="nx-set-row-b">
                 <span className="nx-set-t">备份与恢复</span>
@@ -588,8 +573,8 @@ export function SimpleSettings({ phase = "in" }: Props) {
             </div>
           </div>
 
-          {/* 关于与帮助 */}
-          <div className="nx-set-group-h">关于与帮助</div>
+          {/* 其他 */}
+          <div className="nx-set-group-h">其他</div>
           <div className="nx-set-card">
             <button className="nx-set-row nx-set-row--btn" onClick={() => setSettingsView("help")}>
               <span className="nx-set-plus"><FileText size={16} /></span>

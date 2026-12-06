@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Book, ChevronRight, MessageSquare, MoreHorizontal, Search, Settings, Sparkles, Star, Trash2, Undo2, X } from "lucide-react";
+import { ChevronRight, MessageSquare, MoreHorizontal, Search, Sparkles, Star, Trash2, Undo2, X } from "lucide-react";
 import { useSessionStore } from "@/stores/sessionStore";
 import { useUIStore } from "@/stores/uiStore";
 import { useProviderStore } from "@/stores/providerStore";
 import { loadMessages } from "@/lib/db";
-import { groupSessions, storyVolumeNo, type StoryGroup } from "@/lib/storyGroups";
+import { groupSessions, type StoryGroup } from "@/lib/storyGroups";
 import { deriveChapterInfo } from "@/lib/chapterInfo";
 import { takePendingGroupUndo } from "@/lib/groupUndo";
 import { registerBackHandler } from "@/lib/androidBack";
@@ -57,6 +57,7 @@ export function Bookshelf() {
   const providerCount = useProviderStore((s) => s.providers.length);
 
   const [searchOpen, setSearchOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
   const [menuKey, setMenuKey] = useState<string | null>(null);
@@ -123,6 +124,10 @@ export function Bookshelf() {
         setMenuKey(null);
         return true;
       }
+      if (moreOpen) {
+        setMoreOpen(false);
+        return true;
+      }
       if (searchOpen) {
         setSearchOpen(false);
         setQuery("");
@@ -131,7 +136,7 @@ export function Bookshelf() {
       return false;
     });
     return unregister;
-  }, [renameTarget, menuKey, searchOpen]);
+  }, [renameTarget, menuKey, moreOpen, searchOpen]);
 
   const openGroup = (g: StoryGroup) => {
     setActive(g.latest.id);
@@ -202,10 +207,10 @@ export function Bookshelf() {
         </button>
         <button
           className="nx-iconbtn"
-          onClick={() => openSettings("home")}
-          aria-label="设置"
+          onClick={() => setMoreOpen(true)}
+          aria-label="更多"
         >
-          <Settings size={18} />
+          <MoreHorizontal size={20} />
         </button>
       </div>
 
@@ -256,21 +261,23 @@ export function Bookshelf() {
             <>
               {recent && (
                 <button className="nx-continue" onClick={() => openGroup(recent)}>
-                  <span className="nx-continue-k">{recent.kind === "story" ? "继续阅读" : "继续聊天"}</span>
+                  <span className="nx-continue-top">
+                    <span className="nx-continue-k">{recent.kind === "story" ? "继续阅读" : "继续聊天"}</span>
+                    <span className="nx-continue-time">{ago(recent.updatedAt)}</span>
+                  </span>
                   <span className="nx-continue-t">{recent.title}</span>
                   <span className="nx-continue-m">
                     {recent.kind === "story"
-                      ? `第 ${storyVolumeNo(recent.latest)} 卷 · 第 ${preview[recent.latest.id]?.chapterNo ?? 1} 章 · `
-                      : ""}
-                    {ago(recent.updatedAt)}
+                      ? `${recent.latest.genre ? `${recent.latest.genre} · ` : ""}${volumeLabel(recent)} · 第 ${preview[recent.latest.id]?.chapterNo ?? 1} 章`
+                      : `聊天 · ${recent.volumes.length} 段`}
                   </span>
                   {preview[recent.latest.id]?.text ? (
                     <span className="nx-continue-q">{preview[recent.latest.id].text}</span>
                   ) : (
-                    <span className="nx-continue-q">还没有正文，点进去开始写 ›</span>
+                    <span className="nx-continue-q">还没有正文，点进去开始写。</span>
                   )}
                   <span className="nx-continue-go">
-                    继续 <ChevronRight size={16} />
+                    继续 <ChevronRight size={15} />
                   </span>
                 </button>
               )}
@@ -299,7 +306,7 @@ export function Bookshelf() {
                     setSimpleRoute("library");
                   }}
                 >
-                  素材库：角色与世界 ›
+                  素材库 ›
                 </button>
               </div>
 
@@ -335,7 +342,7 @@ export function Bookshelf() {
                     if (e.key === "Enter" || e.key === " ") openGroup(g);
                   }}
                 >
-                  <span className="nx-row-ic">{g.kind === "story" ? <Book size={17} /> : <MessageSquare size={17} />}</span>
+                  <span className="nx-row-ic">{g.kind === "story" ? g.title.slice(0, 1) : <MessageSquare size={15} />}</span>
                   <span className="nx-row-b">
                     <span className="nx-row-t">
                       {g.favorite && <Star size={13} className="nx-row-star" />}
@@ -425,6 +432,31 @@ export function Bookshelf() {
               <button className="nx-menu-item nx-menu-item--danger" onClick={() => handleDelete(openMenuGroup)}>
                 {openMenuGroup.kind === "story" ? "删除这本书" : "删除这个聊天"}
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {moreOpen && (
+        <div className="nx-sheetmask anim-overlay-in" onClick={() => setMoreOpen(false)}>
+          <div className="nx-sheet nx-sheet-in" role="dialog" aria-label="更多" onClick={(e) => e.stopPropagation()}>
+            <h3>灵叙</h3>
+            <p>本地写作，故事存在这台设备上。</p>
+            <div className="nx-menu">
+              <button className="nx-menu-item" onClick={() => { setMoreOpen(false); openSettings("home"); }}>设置</button>
+              <button
+                className="nx-menu-item"
+                onClick={() => {
+                  setMoreOpen(false);
+                  createBlankSession();
+                  setSimpleRoute("chat");
+                }}
+              >
+                开一个自由聊天
+              </button>
+            </div>
+            <div className="nx-sheet-ops">
+              <button className="nx-btn nx-btn--ghost" onClick={() => setMoreOpen(false)}>关闭</button>
             </div>
           </div>
         </div>

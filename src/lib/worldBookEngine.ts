@@ -1,4 +1,5 @@
-import type { WorldBook, WorldBookEntry } from "@/types";
+import type { WorldBook, WorldBookEntry, PromptRole, WorldInjectionAnchor } from "@/types";
+import type { InjectionBlock } from "./promptInjectionEngine";
 
 export interface WorldContextOptions {
   maxChars?: number;
@@ -6,10 +7,18 @@ export interface WorldContextOptions {
   maxConstantEntries?: number;
 }
 
+export interface WorldInjectionMessage extends InjectionBlock {
+  role: PromptRole;
+  depth: number;
+  order: number;
+  injection: NonNullable<WorldBookEntry["injection"]>;
+}
+
 export interface WorldContextResult {
   text: string;
   matchedEntryIds: string[];
   constantCount: number;
+  injections: WorldInjectionMessage[];
 }
 
 const DEFAULT_OPTIONS = {
@@ -62,7 +71,7 @@ export function buildWorldContext(
   recentText: string,
   options?: WorldContextOptions,
 ): WorldContextResult {
-  const empty: WorldContextResult = { text: "", matchedEntryIds: [], constantCount: 0 };
+  const empty: WorldContextResult = { text: "", matchedEntryIds: [], constantCount: 0, injections: [] };
   if (!book || !book.entries || book.entries.length === 0) return empty;
 
   const opts = { ...DEFAULT_OPTIONS, ...options };
@@ -73,35 +82,60 @@ export function buildWorldContext(
   const matched = findMatchingEntries(enabled, recentText).sort(
     (a, b) => b.insertionDepth - a.insertionDepth || a.order - b.order,
   );
-
+  const anchorRank: Record<WorldInjectionAnchor, number> = {
+    before: 0,
+    after: 1,
+    author_top: 2,
+    author_bottom: 3,
+    examples_top: 4,
+    examples_bottom: 5,
+    depth: 6,
+    outlet: 7,
+  };
+  const relativeOrder = (a: WorldBookEntry, b: WorldBookEntry) => {
+    const ai = a.injection;
+    const bi = b.injection;
+    if (!ai && !bi) return b.insertionDepth - a.insertionDepth || a.order - b.order;
+    if (!ai) return -1;
+    if (!bi) return 1;
+    return (anchorRank[ai.anchor ?? "before"] - anchorRank[bi.anchor ?? "before"])
+      || (bi.order - ai.order)
+      || a.uid - b.uid;
+  };
+  const candidates = [
+    ...constants.slice(0, opts.maxConstantEntries),
+    ...matched.slice(0, opts.maxMatchedEntries),
+  ].sort(relativeOrder);
   const header = `【世界规则·${book.name}】（世界基础规则：仅定义舞台与底层设定；若与题材规则冲突，以题材规则为准）`;
-  const sections: { line: string; matchedId?: string }[] = [];
   let consumed = header.length;
+  const textLines: string[] = [];
   const matchedEntryIds: string[] = [];
+  const injections: WorldInjectionMessage[] = [];
+  const matchedIds = new Set(matched.map((entry) => entry.id));
 
-  for (const e of constants.slice(0, opts.maxConstantEntries)) {
-    sections.push({ line: `【${e.category}·${e.title}】${e.content}` });
+  for (const entry of candidates) {
+    const line = `【${entry.category}·${entry.title}】${entry.content}`;
+    if (consumed + line.length + 1 > opts.maxChars) continue;
+    consumed += line.length + 1;
+    if (matchedIds.has(entry.id)) matchedEntryIds.push(entry.id);
+    if (entry.injection?.position === "absolute") {
+      injections.push({
+        id: entry.id,
+        content: line,
+        role: entry.injection.role,
+        depth: entry.injection.depth,
+        order: entry.injection.order,
+        injection: entry.injection,
+      });
+    } else {
+      textLines.push(line);
+    }
   }
-
-  for (const e of matched.slice(0, opts.maxMatchedEntries)) {
-    sections.push({ line: `【${e.category}·${e.title}】${e.content}`, matchedId: e.id });
-  }
-
-  let text = header;
-  const included: string[] = [];
-  for (const s of sections) {
-    if (consumed + s.line.length + 1 > opts.maxChars) break;
-    included.push(s.line);
-    // 只记录真正注入的条目，保证界面显示与实际上下文一致
-    if (s.matchedId) matchedEntryIds.push(s.matchedId);
-    consumed += s.line.length + 1;
-  }
-  if (included.length === 0) return empty;
-  text = header + "\n" + included.join("\n");
 
   return {
-    text,
+    text: textLines.length > 0 ? header + "\n" + textLines.join("\n") : "",
     matchedEntryIds,
     constantCount: constants.length,
+    injections,
   };
 }

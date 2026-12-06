@@ -4,8 +4,18 @@ import { useWorldStore } from "@/stores/worldStore";
 import { useUIStore } from "@/stores/uiStore";
 import { useCreateStore } from "@/stores/createStore";
 import { AutoTextarea, AutoInput } from "@/lib/autoGrow";
-import type { WorldBook, WorldBookEntry } from "@/types";
+import type { WorldBook, WorldBookEntry, PromptRole } from "@/types";
+import { defaultPromptInjection } from "@/lib/promptInjectionConfig";
 import { UndoToast } from "@/components/Layout/UndoToast";
+
+function injectionForEntry(entry: WorldBookEntry) {
+  return entry.injection ?? {
+    ...defaultPromptInjection(),
+    depth: entry.position === "last" ? entry.insertionDepth : 0,
+    order: entry.order,
+    anchor: entry.position === "last" ? "depth" as const : "before" as const,
+  };
+}
 
 export function WorldPanel({ simple = false }: { simple?: boolean }) {
   const {
@@ -83,6 +93,9 @@ export function WorldPanel({ simple = false }: { simple?: boolean }) {
       key: editingEntry.key,
       content: editingEntry.content,
       position: editingEntry.position,
+      order: editingEntry.injection?.order ?? editingEntry.order,
+      insertionDepth: editingEntry.injection?.depth ?? editingEntry.insertionDepth,
+      injection: editingEntry.injection,
     });
     setEditingEntry(null);
   };
@@ -440,13 +453,33 @@ export function WorldPanel({ simple = false }: { simple?: boolean }) {
                         <input value={editingEntry.title} onChange={(e) => setEditingEntry({...editingEntry, title: e.target.value})} placeholder="标题" style={{ ...inputStyle, fontSize: "var(--fs-11)" }} />
                         <div style={{ display: "flex", gap: 8 }}>
                         <AutoInput value={editingEntry.key.join(", ")} onChange={(e) => setEditingEntry({...editingEntry, key: e.target.value.split(",").map(k => k.trim()).filter(Boolean)})} placeholder="关键词" min={200} max={520} style={{ flex: 1, ...inputStyle, fontSize: "var(--fs-11)" }} />
-                        <select value={editingEntry.position} onChange={(e) => setEditingEntry({...editingEntry, position: e.target.value as any})}
+                        <select value={editingEntry.injection?.role ?? "system"} onChange={(e) => {
+                          const injection = injectionForEntry(editingEntry);
+                          setEditingEntry({ ...editingEntry, injection: { ...injection, role: e.target.value as PromptRole } });
+                        }}
                           style={{ padding: "6px 10px", borderRadius: 8, background: "var(--seed-input-bg)", border: "1px solid var(--seed-border)", color: "var(--seed-fg)", fontSize: "var(--fs-11)", outline: "none" }}>
-                          <option value="system">System</option>
-                          <option value="situation">Situation</option>
-                          <option value="last">Last</option>
+                          <option value="system">System</option><option value="user">User</option><option value="assistant">Assistant</option>
+                        </select>
+                        <select value={editingEntry.injection?.position ?? "relative"} onChange={(e) => {
+                          const injection = injectionForEntry(editingEntry);
+                          const position = e.target.value as "relative" | "absolute";
+                          setEditingEntry({ ...editingEntry, position: position === "absolute" ? "last" : "system", injection: { ...injection, position, anchor: position === "absolute" ? "depth" : injection.anchor ?? "before" } });
+                        }}
+                          style={{ padding: "6px 10px", borderRadius: 8, background: "var(--seed-input-bg)", border: "1px solid var(--seed-border)", color: "var(--seed-fg)", fontSize: "var(--fs-11)", outline: "none" }}>
+                          <option value="relative">顺序注入</option><option value="absolute">深度注入</option>
                         </select>
                         </div>
+                        {editingEntry.injection?.position === "absolute" && (
+                          <div style={{ display: "flex", gap: 8, fontSize: "var(--fs-11)", color: "var(--seed-muted)" }}>
+                            <label>深度
+                              <input type="number" min={0} max={1000} value={editingEntry.injection.depth} onChange={(e) => setEditingEntry({ ...editingEntry, injection: { ...editingEntry.injection!, depth: Math.max(0, Math.min(1000, Number(e.target.value) || 0)) } })} style={{ width: 64, marginLeft: 4, padding: "4px 6px", background: "var(--seed-input-bg)", color: "var(--seed-fg)", border: "1px solid var(--seed-border)", borderRadius: 6 }} />
+                            </label>
+                            <label>顺序
+                              <input type="number" value={editingEntry.injection.order} onChange={(e) => setEditingEntry({ ...editingEntry, injection: { ...editingEntry.injection!, order: Number(e.target.value) || 0 } })} style={{ width: 72, marginLeft: 4, padding: "4px 6px", background: "var(--seed-input-bg)", color: "var(--seed-fg)", border: "1px solid var(--seed-border)", borderRadius: 6 }} />
+                            </label>
+                            <span>深度 0 紧贴最新消息；顺序越大越靠前。</span>
+                          </div>
+                        )}
                         <AutoTextarea value={editingEntry.content} onChange={(e) => setEditingEntry({...editingEntry, content: e.target.value})} placeholder="内容" style={{ ...inputStyle, fontSize: "var(--fs-11)", minHeight: 60 }} maxHeight={240} />
                         <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
                           <button onClick={() => setEditingEntry(null)} style={btnSecondary}>取消</button>

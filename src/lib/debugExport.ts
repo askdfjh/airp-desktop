@@ -151,6 +151,9 @@ export async function buildRequestPreview(): Promise<{
       if (world.text) {
         systems.push({ source: `规则书（${book.name}，命中 ${world.matchedEntryIds.length} 条 + 常驻 ${world.constantCount} 条）`, chars: world.text.length, content: world.text });
       }
+      for (const injection of world.injections) {
+        systems.push({ source: `规则书深度注入（深度 ${injection.depth}，顺序 ${injection.order}）`, chars: injection.content.length, content: injection.content });
+      }
     }
 
     // 角色卡注入（模拟触发）

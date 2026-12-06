@@ -289,6 +289,7 @@ const TABLE_SPECS: &[TableSpec] = &[
             "insertion_depth",
             "disable",
             "linkedCharacterIds",
+            "injection",
             "createdAt",
             "updatedAt"
         ],
@@ -321,6 +322,8 @@ const TABLE_SPECS: &[TableSpec] = &[
             Int(0),
             "linkedCharacterIds",
             Text("[]"),
+            "injection",
+            Text("{}"),
             "createdAt",
             Int(0),
             "updatedAt",
@@ -1061,7 +1064,7 @@ mod tests {
             .execute(&pool).await.unwrap();
         sqlx::query("CREATE TABLE world_books (id TEXT PRIMARY KEY, name TEXT NOT NULL, theme TEXT NOT NULL DEFAULT '', description TEXT NOT NULL DEFAULT '', tags TEXT NOT NULL DEFAULT '[]', isActive INTEGER NOT NULL DEFAULT 0, isBuiltin INTEGER NOT NULL DEFAULT 0, violationWords TEXT NOT NULL DEFAULT '[]', worldBaseId TEXT NOT NULL DEFAULT '', customOpenings TEXT NOT NULL DEFAULT '[]', createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL);")
             .execute(&pool).await.unwrap();
-        sqlx::query("CREATE TABLE world_book_entries (id TEXT PRIMARY KEY, bookId TEXT NOT NULL, uid INTEGER NOT NULL, category TEXT NOT NULL DEFAULT '', title TEXT NOT NULL, \"key\" TEXT NOT NULL DEFAULT '[]', keysecondary TEXT NOT NULL DEFAULT '[]', content TEXT NOT NULL, constant INTEGER NOT NULL DEFAULT 0, selective INTEGER NOT NULL DEFAULT 0, \"order\" INTEGER NOT NULL DEFAULT 100, position TEXT NOT NULL DEFAULT 'system', insertion_depth INTEGER NOT NULL DEFAULT 50, disable INTEGER NOT NULL DEFAULT 0, linkedCharacterIds TEXT NOT NULL DEFAULT '[]', createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL, FOREIGN KEY(bookId) REFERENCES world_books(id) ON DELETE CASCADE);")
+        sqlx::query("CREATE TABLE world_book_entries (id TEXT PRIMARY KEY, bookId TEXT NOT NULL, uid INTEGER NOT NULL, category TEXT NOT NULL DEFAULT '', title TEXT NOT NULL, \"key\" TEXT NOT NULL DEFAULT '[]', keysecondary TEXT NOT NULL DEFAULT '[]', content TEXT NOT NULL, constant INTEGER NOT NULL DEFAULT 0, selective INTEGER NOT NULL DEFAULT 0, \"order\" INTEGER NOT NULL DEFAULT 100, position TEXT NOT NULL DEFAULT 'system', insertion_depth INTEGER NOT NULL DEFAULT 50, disable INTEGER NOT NULL DEFAULT 0, linkedCharacterIds TEXT NOT NULL DEFAULT '[]', injection TEXT NOT NULL DEFAULT '{}', createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL, FOREIGN KEY(bookId) REFERENCES world_books(id) ON DELETE CASCADE);")
             .execute(&pool).await.unwrap();
         sqlx::query("CREATE TABLE session_character_cards (id TEXT PRIMARY KEY, sessionId TEXT NOT NULL, characterCardId TEXT NOT NULL, worldBookId TEXT, createdAt INTEGER NOT NULL, FOREIGN KEY(characterCardId) REFERENCES character_cards(id) ON DELETE CASCADE);")
             .execute(&pool).await.unwrap();

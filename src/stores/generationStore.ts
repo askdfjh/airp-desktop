@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import type { GenerationPreset } from "@/types";
+import { normalizePromptInjection, normalizePromptRole } from "@/lib/promptInjectionConfig";
 
 export const BUILTIN_PRESETS: GenerationPreset[] = [
   {
@@ -156,15 +157,30 @@ export const useGenerationStore = create<GenerationState>()(
           };
         }),
     }),
-    { name: "airp-generation-v1", version: 6, migrate: (persisted: unknown) => {
+    { name: "airp-generation-v1", version: 8, migrate: (persisted: unknown) => {
       const old = (persisted ?? {}) as Partial<GenerationState>;
       const presets = Array.isArray(old?.presets) ? old.presets : [];
       // 清除 dm-master + 旧 jailbreak 字段
       const cleaned = presets
         .filter((p: GenerationPreset & { jailbreak?: unknown }) => p?.id !== "dm-master")
-        .map((p: GenerationPreset & { jailbreak?: unknown }) => {
+        .map((p: GenerationPreset & { jailbreak?: unknown }): GenerationPreset => {
           const { jailbreak: _drop, ...rest } = p;
-          return rest;
+          const promptBlocks = Array.isArray(rest.promptBlocks)
+            ? rest.promptBlocks
+                .filter((b) => b && typeof b.id === "string" && typeof b.name === "string" && typeof b.content === "string")
+                .map((b) => ({
+                  ...b,
+                  enabled: b.enabled !== false,
+                  role: normalizePromptRole(b.role) ?? "system",
+                  injection: normalizePromptInjection(b.injection),
+                }))
+            : undefined;
+          return {
+            ...rest,
+            promptBlocks,
+            replyMode: rest.replyMode === "native" ? "native" : undefined,
+            source: rest.source?.format === "sillytavern-openai" ? rest.source : undefined,
+          };
         });
       // 内置预设：缺失则补入，已存在则用最新定义覆盖（保证内置参数/文风同步更新）
       for (const builtin of BUILTIN_PRESETS) {

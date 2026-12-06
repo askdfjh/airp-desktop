@@ -1,0 +1,1227 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>灵叙 Narra · 视觉参考</title>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;min-height:100%}
+body{
+  font-family:"HarmonyOS Sans SC","MiSans","PingFang SC","Noto Sans SC","Microsoft YaHei",system-ui,sans-serif;
+  background:#E8E6E1;color:#1b1c1a;
+  -webkit-font-smoothing:antialiased;
+}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
+input,textarea{font:inherit;color:inherit}
+ul{list-style:none;margin:0;padding:0}
+h1,h2,h3,p{margin:0}
+svg.icon{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex:none}
+
+/* ---------- 参考页外壳 ---------- */
+.stage{min-height:100vh;display:flex;flex-direction:column;align-items:center;gap:20px;padding:22px 24px 44px}
+.toolbar{width:100%;max-width:1320px;display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}
+.tb-brand{display:flex;flex-direction:column;gap:3px}
+.tb-brand b{font-size:13.5px;font-weight:650;letter-spacing:.01em}
+.tb-brand span{font-size:11.5px;color:#76786f}
+.tb-controls{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.tb-seg{display:flex;background:rgba(23,24,21,.06);border-radius:11px;padding:3px;gap:2px}
+.tb-seg button{padding:6px 13px;border-radius:8px;font-size:12px;color:#5d5f58;transition:background .15s,color .15s}
+.tb-seg button.on{background:#fff;color:#171815;box-shadow:0 1px 2px rgba(0,0,0,.09)}
+.tb-hint{font-size:11.5px;color:#8a8b83;padding-left:2px}
+.device-wrap{width:100%;display:flex;justify-content:center;align-items:flex-start;overflow:hidden}
+.device{
+  position:relative;overflow:hidden;width:390px;height:844px;flex:none;
+  background:var(--bg);color:var(--ink);
+  border:1px solid rgba(0,0,0,.14);border-radius:44px;
+  box-shadow:0 34px 90px rgba(19,24,21,.30),0 2px 0 rgba(255,255,255,.4) inset;
+  transform-origin:top center;
+}
+.device[data-view="desktop"]{width:1280px;height:800px;border-radius:18px}
+.device{
+  overscroll-behavior:none;user-select:none;-webkit-user-select:none;
+  -webkit-tap-highlight-color:transparent;-webkit-touch-callout:none;isolation:isolate;
+}
+.scroll,.chat-body{scrollbar-width:none;-ms-overflow-style:none}
+.scroll::-webkit-scrollbar,.chat-body::-webkit-scrollbar{display:none;width:0;height:0}
+.prose,.act,.preview-card p,.composer textarea{user-select:text;-webkit-user-select:text}
+button{touch-action:manipulation}
+.icon-btn,.chip,.row-more,.fn-btn,.tabbar button,.rail-nav button,.btn-primary,.btn-continue{transition:transform .12s ease,background .15s,color .15s,filter .15s}
+.icon-btn:active,.chip:active,.row-more:active,.fn-btn:active,.tabbar button:active,.rail-nav button:active,.btn-primary:active,.btn-continue:active{transform:scale(.96)}
+.statusbar{display:none}
+.device[data-view="mobile"] .statusbar{
+  display:flex;position:absolute;top:0;left:0;right:0;height:32px;z-index:60;
+  align-items:center;justify-content:space-between;padding:0 24px;
+  background:var(--bg);color:var(--ink);font-size:11.5px;font-weight:600;letter-spacing:.02em;
+}
+.sb-right{display:flex;align-items:center;gap:7px;color:var(--ink-2)}
+.sb-net{font-size:10.5px;font-weight:600}
+.sb-batt{width:19px;height:9.5px;border:1px solid currentColor;border-radius:3px;padding:1px;display:inline-flex}
+.sb-batt i{display:block;width:82%;background:currentColor;border-radius:1px}
+.device[data-view="mobile"] .screen{top:32px}
+
+/* ---------- 设计变量 ---------- */
+.device{
+  --ui:"HarmonyOS Sans SC","MiSans","PingFang SC","Noto Sans SC","Microsoft YaHei",system-ui,sans-serif;
+  --serif:"Songti SC","Noto Serif SC","Source Han Serif SC","STSong","SimSun",serif;
+  --reading:var(--serif);
+  --reading-size:17px;
+  --bg:#F6F5F1;
+  --surface:#FFFFFF;
+  --surface-2:#EFEEE8;
+  --ink:#16181A;
+  --ink-2:#5E605B;
+  --ink-3:#8D8E88;
+  --line:rgba(22,24,26,.10);
+  --line-soft:rgba(22,24,26,.06);
+  --accent:#2F6B5F;
+  --accent-soft:#E3EDE9;
+  --accent-ink:#FFFFFF;
+  --danger:#B4472F;
+  --card-soft:#E7EFEA;
+  --scrim:rgba(18,22,20,.34);
+  --shadow-sheet:0 -12px 44px rgba(16,20,18,.16);
+}
+.device[data-theme="dark"]{
+  --bg:#101214;
+  --surface:#171A1C;
+  --surface-2:#1D2123;
+  --ink:#E8E5DD;
+  --ink-2:#A7A8A2;
+  --ink-3:#757770;
+  --line:rgba(232,229,221,.11);
+  --line-soft:rgba(232,229,221,.06);
+  --accent:#77B7A5;
+  --accent-soft:rgba(119,183,165,.13);
+  --accent-ink:#0D1211;
+  --danger:#D0664C;
+  --card-soft:#1B2622;
+  --scrim:rgba(0,0,0,.5);
+  --shadow-sheet:0 -12px 44px rgba(0,0,0,.42);
+}
+
+/* ---------- 基础组件 ---------- */
+.icon-btn{width:40px;height:40px;display:inline-flex;align-items:center;justify-content:center;border-radius:12px;color:var(--ink-2);transition:background .15s}
+.icon-btn:hover{background:var(--surface-2)}
+.icon-btn .icon{width:21px;height:21px}
+.btn-primary{
+  display:inline-flex;align-items:center;justify-content:center;gap:8px;
+  height:46px;padding:0 24px;border-radius:14px;
+  background:var(--accent);color:var(--accent-ink);
+  font-size:14px;font-weight:600;letter-spacing:.01em;
+  transition:filter .15s,transform .12s;
+}
+.btn-primary:hover{filter:brightness(1.06)}
+.btn-primary:active{transform:scale(.985)}
+.btn-ghost{
+  display:inline-flex;align-items:center;justify-content:center;gap:6px;
+  height:34px;padding:0 14px;border-radius:10px;
+  border:1px solid var(--line);color:var(--ink-2);font-size:12px;
+}
+.btn-ghost:hover{background:var(--surface-2)}
+.seg{display:flex;gap:4px;background:var(--surface-2);border-radius:11px;padding:3px}
+.seg button{flex:1;height:34px;border-radius:9px;font-size:12.5px;color:var(--ink-2);transition:background .15s,color .15s}
+.seg button.on{background:var(--surface);color:var(--ink);font-weight:600;box-shadow:0 1px 2px rgba(0,0,0,.06)}
+.chip{
+  height:34px;padding:0 15px;border-radius:10px;border:1px solid var(--line);
+  font-size:12.5px;color:var(--ink-2);transition:all .15s;
+}
+.chip:hover{border-color:var(--accent)}
+.chip.on{background:var(--accent-soft);border-color:transparent;color:var(--accent);font-weight:600}
+.hint{font-size:11.5px;line-height:1.65;color:var(--ink-3)}
+
+.scroll{height:100%;overflow-y:auto;overflow-x:hidden;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
+.scroll::-webkit-scrollbar{width:4px}
+.scroll::-webkit-scrollbar-thumb{background:var(--line);border-radius:4px}
+
+/* ---------- 屏幕切换 ---------- */
+.screen{position:absolute;inset:0;display:none;background:var(--bg)}
+.screen.is-active{display:block}
+.screen[data-screen="chat"],.screen[data-screen="settings"]{will-change:transform}
+@keyframes screen-in{from{opacity:0}to{opacity:1}}
+
+/* ---------- 底部导航 ---------- */
+.tabbar{
+  position:absolute;left:0;right:0;bottom:0;height:64px;z-index:20;
+  display:flex;border-top:1px solid var(--line-soft);
+  background:color-mix(in srgb,var(--bg) 92%,transparent);
+  backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);
+}
+.tabbar button{flex:1;height:64px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;font-size:10.5px;letter-spacing:.02em;color:var(--ink-3);transition:color .15s}
+.tabbar button .icon{width:22px;height:22px}
+.tabbar button.on{color:var(--accent);font-weight:600}
+
+/* ---------- 桌面左侧栏 ---------- */
+.rail{display:none}
+.device[data-view="desktop"] .rail{
+  display:flex;flex-direction:column;position:absolute;left:0;top:0;bottom:0;width:240px;z-index:30;
+  padding:30px 16px 18px;border-right:1px solid var(--line-soft);background:var(--bg);
+}
+.rail-brand{font-family:var(--serif);font-size:25px;letter-spacing:.16em;padding:0 12px 28px}
+.rail-nav{display:flex;flex-direction:column;gap:2px}
+.rail-nav button{display:flex;align-items:center;gap:12px;height:42px;padding:0 12px;border-radius:10px;font-size:13.5px;color:var(--ink-2);text-align:left;transition:background .15s,color .15s}
+.rail-nav button .icon{width:19px;height:19px}
+.rail-nav button:hover{background:var(--surface-2)}
+.rail-nav button.on{background:var(--accent-soft);color:var(--accent);font-weight:600}
+.rail-recent{margin-top:30px;padding:0 12px;display:flex;flex-direction:column;gap:2px}
+.rail-recent h4{font-size:11px;font-weight:500;color:var(--ink-3);letter-spacing:.04em;margin:0 0 8px}
+.rail-recent button{display:flex;flex-direction:column;align-items:flex-start;gap:2px;padding:8px 10px;margin:0 -10px;border-radius:9px;text-align:left}
+.rail-recent button:hover{background:var(--surface-2)}
+.rail-recent b{font-family:var(--serif);font-size:13.5px;font-weight:600}
+.rail-recent span{font-size:11px;color:var(--ink-3)}
+.rail-foot{margin-top:auto;border-top:1px solid var(--line-soft);padding-top:12px}
+.rail-foot button{display:flex;align-items:center;gap:12px;height:40px;padding:0 12px;border-radius:10px;font-size:13px;color:var(--ink-2);width:100%;text-align:left}
+.rail-foot button:hover{background:var(--surface-2)}
+
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important}
+}
+/* ---------- 书架 ---------- */
+.home-scroll{padding:26px 20px 104px}
+.home-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:24px}
+.wordmark{font-family:var(--serif);font-size:24px;letter-spacing:.16em;line-height:1}
+.head-actions{display:flex;gap:2px;margin-right:-9px}
+.continue{position:relative;background:var(--card-soft);color:var(--ink);border-radius:20px;padding:20px;overflow:hidden}
+.continue-top{display:flex;align-items:center;justify-content:space-between;font-size:11px;letter-spacing:.04em;color:var(--ink-3)}
+.continue-label{color:var(--accent)}
+.continue-title{font-family:var(--serif);font-size:27px;font-weight:600;letter-spacing:.03em;margin:11px 0 6px}
+.continue-meta{font-size:11.5px;color:var(--ink-3)}
+.continue-excerpt{margin-top:14px;font-size:12.5px;line-height:1.78;color:var(--ink-2);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.continue-foot{display:flex;align-items:center;justify-content:space-between;margin-top:18px}
+.continue-progress{font-size:11px;color:var(--ink-3)}
+.btn-continue{height:34px;padding:0 15px;border-radius:10px;background:var(--accent);color:var(--accent-ink);font-size:12px;font-weight:600;display:inline-flex;align-items:center;gap:6px}
+.btn-continue .icon{width:14px;height:14px}
+.section-head{display:flex;align-items:center;justify-content:space-between;margin:30px 2px 8px}
+.section-head h3{font-size:14px;font-weight:600;letter-spacing:.01em}
+.section-head .link{font-size:12px;color:var(--ink-3)}
+.section-head .link:hover{color:var(--accent)}
+.story{display:flex;align-items:center;gap:14px;padding:13px 2px;border-bottom:1px solid var(--line-soft);cursor:pointer;transition:opacity .15s}
+.story:last-child{border-bottom:0}
+.story:hover .story-title{color:var(--accent)}
+.spine{
+  width:32px;height:42px;border-radius:3px 7px 7px 3px;flex:none;
+  background:var(--surface-2);border:1px solid var(--line-soft);
+  box-shadow:inset 3px 0 0 var(--accent-soft);
+  display:flex;align-items:center;justify-content:center;
+  font-family:var(--serif);font-size:16px;color:var(--ink-2);
+}
+.story-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px}
+.story-title{font-family:var(--serif);font-size:15.5px;font-weight:600;letter-spacing:.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;transition:color .15s}
+.story-meta{font-size:11.5px;color:var(--ink-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row-more{width:34px;height:34px;border-radius:9px;display:flex;align-items:center;justify-content:center;color:var(--ink-3);flex:none}
+.row-more:hover{background:var(--surface-2)}
+.row-more .icon{width:18px;height:18px}
+
+/* ---------- 新故事 ---------- */
+.page-scroll{padding:30px 20px 124px}
+.page-head h1{font-family:var(--serif);font-size:28px;font-weight:600;letter-spacing:.02em}
+.page-head p{margin-top:9px;font-size:12.5px;line-height:1.6;color:var(--ink-3)}
+.field{margin-top:26px;display:flex;flex-direction:column;gap:10px}
+.field>label{font-size:12px;color:var(--ink-2);letter-spacing:.02em}
+.chip-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.chip-grid .chip{height:40px;padding:0;font-size:12.5px}
+.input-row{display:flex;gap:8px}
+.input-row input{flex:1;min-width:0;height:48px;padding:0 16px;border-radius:13px;border:1px solid var(--line);background:var(--surface);color:var(--ink);font-size:15px;outline:none;transition:border-color .15s,box-shadow .15s}
+.input-row input:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+.input-row .icon-btn{width:48px;height:48px;border:1px solid var(--line);background:var(--surface);border-radius:13px}
+.more{margin-top:26px;border-top:1px solid var(--line-soft);padding-top:18px}
+.more summary{list-style:none;display:flex;align-items:center;gap:8px;font-size:13px;color:var(--ink-2);cursor:pointer}
+.more summary::-webkit-details-marker{display:none}
+.more summary .icon{width:16px;height:16px;transition:transform .18s;color:var(--ink-3)}
+.more[open] summary .icon{transform:rotate(90deg)}
+.more summary span{font-size:11.5px;color:var(--ink-3)}
+.more-body{animation:screen-in .18s ease both}
+.bottom-action{
+  position:absolute;left:0;right:0;bottom:64px;z-index:12;
+  display:flex;align-items:center;gap:14px;padding:12px 20px 14px;
+  background:color-mix(in srgb,var(--bg) 94%,transparent);
+  backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);
+  border-top:1px solid var(--line-soft);
+}
+.action-summary{flex:1;font-size:11.5px;line-height:1.55;color:var(--ink-3)}
+.bottom-action .btn-primary{flex:none;min-width:104px}
+
+/* ---------- 素材 ---------- */
+.library-head{padding:30px 20px 12px}
+.library-head h1{font-family:var(--serif);font-size:28px;font-weight:600}
+.seg--tabs{margin:14px 20px 6px}
+.asset-row{display:flex;align-items:center;gap:14px;padding:14px 20px;border-bottom:1px solid var(--line-soft);cursor:pointer}
+.asset-row:hover{background:var(--surface-2)}
+.asset-mark{
+  width:44px;height:44px;border-radius:12px;flex:none;
+  background:var(--surface-2);border:1px solid var(--line-soft);
+  display:flex;align-items:center;justify-content:center;
+  font-family:var(--serif);font-size:18px;color:var(--ink-2);
+}
+.asset-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px}
+.asset-main b{font-size:14.5px;font-weight:600}
+.asset-main span{font-size:11.5px;color:var(--ink-3)}
+.asset-add{display:flex;align-items:center;gap:10px;margin:18px 20px 104px;padding:14px 16px;border:1px dashed var(--line);border-radius:14px;color:var(--ink-2);font-size:13px}
+.asset-add .icon{width:17px;height:17px}
+.screen--library .scroll{padding-bottom:84px}
+
+/* ---------- 设置 ---------- */
+.settings-scroll{padding:30px 20px 112px}
+.settings-head{display:flex;align-items:flex-end;justify-content:space-between;margin-bottom:24px}
+.settings-head h1{font-family:var(--serif);font-size:28px;font-weight:600}
+.settings-head span{font-size:11.5px;color:var(--ink-3);padding-bottom:4px}
+.group{margin-bottom:22px}
+.group>h4{margin:0 0 8px 4px;font-size:11.5px;font-weight:500;color:var(--ink-3);letter-spacing:.04em}
+.group-card{background:var(--surface);border:1px solid var(--line-soft);border-radius:18px;overflow:hidden}
+.row{display:flex;align-items:center;gap:12px;min-height:54px;padding:10px 16px;border-bottom:1px solid var(--line-soft);width:100%;text-align:left}
+.row:last-child{border-bottom:0}
+.row .row-label{flex:1;font-size:13.5px}
+.row .row-value{font-size:12px;color:var(--ink-3)}
+.row>.icon{width:16px;height:16px;color:var(--ink-3)}
+button.row:hover{background:var(--surface-2)}
+.row--stack{flex-direction:column;align-items:stretch;gap:10px;padding-top:13px;padding-bottom:13px}
+.row-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.row-head span{font-size:13.5px}
+.row-head em{font-size:11.5px;font-style:normal;color:var(--ink-3)}
+.seg--sm{padding:2px}
+.seg--sm button{height:30px;font-size:12px;padding:0 10px;flex:none}
+.sub-head{display:flex;align-items:center;gap:8px;margin:0 0 24px}
+.sub-head .icon-btn{margin-left:-11px}
+.sub-head h1{font-family:var(--serif);font-size:24px;font-weight:600}
+.settings-page{display:none}
+.settings-page.on{display:block}
+.preview-card{background:var(--surface);border:1px solid var(--line-soft);border-radius:18px;padding:18px;margin-bottom:20px}
+.preview-card p{font-family:var(--reading);font-size:var(--reading-size);line-height:1.95;color:var(--ink)}
+.preview-card span{display:block;margin-top:10px;font-size:11px;color:var(--ink-3)}
+.field-note{margin-top:10px;font-size:11.5px;line-height:1.6;color:var(--ink-3)}
+/* ---------- 对话 ---------- */
+.screen--chat{background:var(--bg)}
+.chat-top{
+  position:absolute;top:0;left:0;right:0;height:58px;z-index:15;
+  display:flex;align-items:center;gap:4px;padding:0 8px 0 4px;
+  background:color-mix(in srgb,var(--bg) 90%,transparent);
+  backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);
+  border-bottom:1px solid transparent;transition:border-color .2s;
+}
+.chat-top.scrolled{border-bottom-color:var(--line-soft)}
+.chat-top .icon-btn{width:38px;height:38px}
+.chat-title{flex:1;min-width:0;text-align:center;font-size:13.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chat-tools{display:flex;align-items:center;gap:2px}
+.chat-body{height:100%;overflow-y:auto;scrollbar-width:thin;scrollbar-color:var(--line) transparent;padding:74px 24px 132px}
+.chat-body::-webkit-scrollbar{width:4px}
+.chat-body::-webkit-scrollbar-thumb{background:var(--line);border-radius:4px}
+.article{max-width:680px;margin:0 auto}
+.chapter{display:flex;align-items:center;gap:14px;margin:16px 0 26px}
+.chapter::before,.chapter::after{content:"";height:1px;background:var(--line);flex:1}
+.chapter span{font-family:var(--serif);font-size:12px;color:var(--ink-3);letter-spacing:.18em;white-space:nowrap}
+.prose{font-family:var(--reading);font-size:var(--reading-size);line-height:1.95;color:var(--ink);letter-spacing:.01em}
+.prose p{margin:0 0 1.08em}
+.prose p:last-child{margin-bottom:0}
+.act{display:flex;margin:22px 0 26px;padding-left:14px;border-left:2px solid var(--accent)}
+.act p{font-family:var(--reading);font-size:calc(var(--reading-size) - 1px);line-height:1.88;color:var(--ink-2);margin:0}
+.typing{display:inline-flex;align-items:center;gap:5px;color:var(--ink-3);font-size:11.5px;padding:2px 0 16px}
+.typing i{width:4px;height:4px;border-radius:50%;background:currentColor;animation:blink 1.1s infinite}
+.typing i:nth-child(2){animation-delay:.16s}
+.typing i:nth-child(3){animation-delay:.32s}
+@keyframes blink{0%,80%,100%{opacity:.25}40%{opacity:1}}
+.composer-wrap{
+  position:absolute;left:0;right:0;bottom:0;z-index:16;
+  padding:8px 12px 14px;
+  background:color-mix(in srgb,var(--bg) 94%,transparent);
+  backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);
+  border-top:1px solid var(--line-soft);
+}
+.composer-fn{display:flex;align-items:center;gap:4px;padding:0 2px 7px}
+.fn-btn{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 9px;border-radius:8px;font-size:11.5px;color:var(--ink-3)}
+.fn-btn:hover{background:var(--surface-2)}
+.fn-btn .icon{width:15px;height:15px}
+.fn-spacer{flex:1}
+.composer{display:flex;align-items:flex-end;gap:8px;background:var(--surface);border:1px solid var(--line);border-radius:17px;padding:7px 7px 7px 16px;transition:border-color .15s}
+.composer:focus-within{border-color:color-mix(in srgb,var(--accent) 55%,var(--line))}
+.composer textarea{flex:1;min-width:0;border:0;outline:none;resize:none;background:transparent;color:var(--ink);font-size:14px;line-height:1.6;max-height:96px;padding:8px 0;height:38px}
+.composer textarea::placeholder{color:var(--ink-3)}
+.send-btn{width:38px;height:38px;border-radius:12px;background:var(--accent);color:var(--accent-ink);display:flex;align-items:center;justify-content:center;flex:none;transition:filter .15s,transform .12s}
+.send-btn:hover{filter:brightness(1.06)}
+.send-btn:active{transform:scale(.96)}
+.send-btn .icon{width:18px;height:18px;stroke-width:2}
+.send-btn:disabled{opacity:.35;cursor:default;transform:none}
+.chat-aside{display:none}
+
+/* ---------- 弹层 ---------- */
+.sheet-wrap{position:absolute;inset:0;z-index:40;display:none}
+.sheet-wrap.open{display:block}
+.sheet-scrim{position:absolute;inset:0;background:var(--scrim);animation:fade-in .2s ease both}
+.sheet{
+  position:absolute;left:0;right:0;bottom:0;max-height:82%;
+  background:var(--surface);border-radius:22px 22px 0 0;
+  padding:10px 20px 26px;box-shadow:var(--shadow-sheet);
+  animation:sheet-up .32s cubic-bezier(.32,.72,0,1) both;overflow:auto;
+}
+.sheet-wrap.closing .sheet{animation:sheet-down .22s cubic-bezier(.4,0,1,1) both}
+.sheet-wrap.closing .sheet-scrim{animation:fade-out .2s ease both}
+@keyframes sheet-down{to{transform:translateY(100%)}}
+@keyframes fade-out{to{opacity:0}}
+.sheet-handle{width:36px;height:4px;border-radius:2px;background:var(--line);margin:0 auto 16px}
+.sheet h3{font-family:var(--serif);font-size:20px;font-weight:600;margin-bottom:4px}
+.sheet-sub{font-size:11.5px;color:var(--ink-3);margin-bottom:18px}
+.sheet-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:18px}
+.sheet-cell{background:var(--surface-2);border-radius:12px;padding:10px 12px}
+.sheet-cell b{display:block;font-size:11px;color:var(--ink-3);font-weight:500;margin-bottom:4px}
+.sheet-cell span{font-size:13px}
+.sheet-tags{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:18px}
+.tag{font-size:11px;padding:4px 9px;border-radius:7px;background:var(--surface-2);color:var(--ink-2)}
+.sheet-row{display:flex;align-items:center;justify-content:space-between;width:100%;height:51px;border-top:1px solid var(--line-soft);font-size:13.5px;text-align:left}
+.sheet-row .icon{width:17px;height:17px;color:var(--ink-3)}
+.sheet-row:hover{color:var(--accent)}
+@keyframes sheet-up{from{transform:translateY(26px);opacity:.5}to{transform:none;opacity:1}}
+@keyframes fade-in{from{opacity:0}to{opacity:1}}
+
+/* ---------- 桌面布局 ---------- */
+.device[data-view="desktop"] .tabbar{display:none}
+.device[data-view="desktop"] .screen{left:240px}
+.device[data-view="desktop"] .home-scroll{max-width:880px;margin:0 auto;padding:52px 56px 64px}
+.device[data-view="desktop"] .home-head{margin-bottom:30px;justify-content:flex-end}
+.device[data-view="desktop"] .home-head .wordmark{display:none}
+.device[data-view="desktop"] .wordmark{font-size:26px}
+.device[data-view="desktop"] .continue{padding:26px 28px}
+.device[data-view="desktop"] .continue-title{font-size:32px}
+.device[data-view="desktop"] .continue-excerpt{max-width:520px;font-size:13px}
+.device[data-view="desktop"] .screen--new.is-active{display:flex;flex-direction:column}
+.device[data-view="desktop"] .screen--new .scroll{flex:1;height:auto}
+.device[data-view="desktop"] .page-scroll{width:100%;max-width:780px;margin:0 auto;padding:52px 40px 24px}
+.device[data-view="desktop"] .chip-grid{grid-template-columns:repeat(4,1fr)}
+.device[data-view="desktop"] .bottom-action{position:static;max-width:780px;width:100%;margin:0 auto;padding:0 40px 44px;background:none;backdrop-filter:none;border-top:0}
+.device[data-view="desktop"] .library-head{max-width:880px;margin:0 auto;padding:52px 56px 10px}
+.device[data-view="desktop"] .seg--tabs{max-width:368px;margin:14px auto 8px}
+.device[data-view="desktop"] .asset-row{max-width:880px;margin:0 auto;padding:15px 56px}
+.device[data-view="desktop"] .asset-add{max-width:768px;margin:18px auto 40px}
+.device[data-view="desktop"] .settings-scroll{max-width:800px;margin:0 auto;padding:52px 56px 64px}
+.device[data-view="desktop"] .settings-head{margin-bottom:28px}
+.device[data-view="desktop"] .screen--chat{right:300px}
+.device[data-view="desktop"] .chat-top{padding-left:16px}
+.device[data-view="desktop"] .chat-body{padding:96px 40px 132px}
+.device[data-view="desktop"] .chat-aside{
+  display:block;position:absolute;right:0;top:0;bottom:0;width:300px;z-index:12;
+  border-left:1px solid var(--line-soft);background:var(--bg);padding:30px 24px;overflow:auto;
+}
+.device[data-view="desktop"] .composer-wrap{padding:10px 40px 22px}
+.device[data-view="desktop"] .composer,.device[data-view="desktop"] .composer-fn{max-width:680px;margin-left:auto;margin-right:auto}
+.device[data-view="desktop"] .sheet{left:240px;right:300px;border-radius:20px 20px 0 0;padding:12px 32px 32px}
+.device[data-view="desktop"] .sheet--simple{right:0}
+.device[data-view="desktop"] .sheet-wrap.centered .sheet{left:50%;right:auto;width:520px;transform:translateX(-50%);border-radius:20px;bottom:50%;margin-bottom:-240px}
+.aside-title{font-family:var(--serif);font-size:19px;font-weight:600;margin-bottom:5px}
+.aside-sub{font-size:11.5px;color:var(--ink-3);margin-bottom:28px}
+.aside-block{margin-bottom:24px}
+.aside-block h4{font-size:11px;color:var(--ink-3);font-weight:500;letter-spacing:.05em;margin:0 0 8px}
+.aside-block p{font-size:12.5px;line-height:1.78;color:var(--ink-2)}
+.aside-tags{display:flex;gap:6px;flex-wrap:wrap}
+.device[data-chat="1"] .tabbar{display:none}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5.5" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="18.5" cy="12" r="1.2" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-shelf" viewBox="0 0 24 24"><path d="M4 5.5h5v13H4zM9 5.5h5v13H9z"/><path d="m15.4 6 3.9 1.1-3 11.9-3.9-1.1z"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-layers" viewBox="0 0 24 24"><path d="m12 4 8 4.5-8 4.5-8-4.5z"/><path d="m4 13 8 4.5 8-4.5"/></symbol>
+  <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8.5" r="3.6"/><path d="M4.8 20c.7-3.6 3.6-5.6 7.2-5.6s6.5 2 7.2 5.6"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="m14.5 5.5-6.5 6.5 6.5 6.5"/></symbol>
+  <symbol id="i-send" viewBox="0 0 24 24"><path d="M12 19V5"/><path d="m5.5 11.5 6.5-6.5 6.5 6.5"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 24 24"><path d="m9.5 5.5 6.5 6.5-6.5 6.5"/></symbol>
+  <symbol id="i-dice" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="4"/><circle cx="9" cy="9" r="1" fill="currentColor" stroke="none"/><circle cx="15" cy="15" r="1" fill="currentColor" stroke="none"/><circle cx="15" cy="9" r="1" fill="currentColor" stroke="none"/><circle cx="9" cy="15" r="1" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M5 7h9M18 7h1M5 17h3M12 17h7"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+  <symbol id="i-book" viewBox="0 0 24 24"><path d="M5 5.5A2.5 2.5 0 0 1 7.5 3H19v15H7.5A2.5 2.5 0 0 0 5 20.5z"/><path d="M5 20.5A2.5 2.5 0 0 1 7.5 18H19"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 8v4.5l3 1.8"/></symbol>
+  <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 4.5 13.6 9l4.4 1.6-4.4 1.6L12 16.5 10.4 12 6 10.6 10.4 9z"/><path d="M18.5 15.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"/></symbol>
+</svg>
+
+<div class="stage">
+  <header class="toolbar">
+    <div class="tb-brand">
+      <b>灵叙 Narra · 视觉参考</b>
+      <span>墨与青瓷 / Ink &amp; Celadon · 2026-12-06</span>
+    </div>
+    <div class="tb-controls">
+      <span class="tb-hint">主题</span>
+      <div class="tb-seg" id="themeSeg">
+        <button data-theme-set="light" class="on">浅色</button>
+        <button data-theme-set="dark">深色</button>
+      </div>
+      <span class="tb-hint">布局</span>
+      <div class="tb-seg" id="viewSeg">
+        <button data-view-set="mobile" class="on">手机</button>
+        <button data-view-set="desktop">桌面</button>
+      </div>
+    </div>
+  </header>
+
+  <div class="device-wrap">
+    <div class="device" id="device" data-theme="light" data-view="mobile">
+      <div class="statusbar" aria-hidden="true">
+        <span>9:41</span>
+        <span class="sb-right"><span class="sb-net">5G</span><span class="sb-batt"><i></i></span></span>
+      </div>
+      <aside class="rail">
+        <div class="rail-brand">灵叙</div>
+        <nav class="rail-nav">
+          <button data-go="home" class="on"><svg class="icon"><use href="#i-shelf"/></svg>书架</button>
+          <button data-go="new"><svg class="icon"><use href="#i-plus"/></svg>新故事</button>
+          <button data-go="library"><svg class="icon"><use href="#i-layers"/></svg>素材</button>
+          <button data-go="settings"><svg class="icon"><use href="#i-user"/></svg>我的</button>
+        </nav>
+        <div class="rail-recent">
+          <h4>最近</h4>
+          <button data-open="长丰夜雨"><b>长丰夜雨</b><span>争霸 · 第 3 章</span></button>
+          <button data-open="朱门金锁"><b>朱门金锁</b><span>宅斗 · 第 7 章</span></button>
+          <button data-open="阮清词的冒险"><b>阮清词的冒险</b><span>情感 · 第 2 章</span></button>
+        </div>
+        <div class="rail-foot">
+          <button data-go="settings"><svg class="icon"><use href="#i-sliders"/></svg>设置</button>
+        </div>
+      </aside>
+      <main class="app">
+        <section class="screen screen--home is-active" data-screen="home">
+          <div class="scroll home-scroll">
+            <header class="home-head">
+              <div class="wordmark">灵叙</div>
+              <div class="head-actions">
+                <button class="icon-btn" aria-label="搜索"><svg class="icon"><use href="#i-search"/></svg></button>
+                <button class="icon-btn" data-sheet="more" aria-label="更多"><svg class="icon"><use href="#i-more"/></svg></button>
+              </div>
+            </header>
+
+            <article class="continue" data-open="长丰夜雨">
+              <div class="continue-top">
+                <span class="continue-label">继续阅读</span>
+                <span>6 分钟前</span>
+              </div>
+              <h2 class="continue-title">长丰夜雨</h2>
+              <p class="continue-meta">争霸 · 权谋 · 第 1 卷 · 第 3 章</p>
+              <p class="continue-excerpt">冷雨如注，顺着余家大宅的青瓦倾泻而下，在青石板上砸出细碎的水雾。祠堂内，族中长辈们低声争执，谁也不肯先看谁一眼。</p>
+              <div class="continue-foot">
+                <span class="continue-progress">已读 18%</span>
+                <button class="btn-continue">继续 <svg class="icon"><use href="#i-chev"/></svg></button>
+              </div>
+            </article>
+
+            <div class="section-head">
+              <h3>我的故事</h3>
+              <button class="link" data-go="library">素材库 ›</button>
+            </div>
+            <ul class="story-list">
+              <li class="story" data-open="长丰夜雨">
+                <span class="spine">长</span>
+                <span class="story-main">
+                  <span class="story-title">长丰夜雨</span>
+                  <span class="story-meta">争霸 · 权谋 · 1 卷 · 6 分钟前</span>
+                </span>
+                <button class="row-more" data-sheet="more" aria-label="更多"><svg class="icon"><use href="#i-more"/></svg></button>
+              </li>
+              <li class="story" data-open="朱门金锁">
+                <span class="spine">朱</span>
+                <span class="story-main">
+                  <span class="story-title">朱门金锁</span>
+                  <span class="story-meta">宅斗 · 宫廷 · 1 卷 · 49 分钟前</span>
+                </span>
+                <button class="row-more" data-sheet="more" aria-label="更多"><svg class="icon"><use href="#i-more"/></svg></button>
+              </li>
+              <li class="story" data-open="阮清词的冒险">
+                <span class="spine">阮</span>
+                <span class="story-main">
+                  <span class="story-title">阮清词的冒险</span>
+                  <span class="story-meta">情感 · 婚恋 · 1 卷 · 1 小时前</span>
+                </span>
+                <button class="row-more" data-sheet="more" aria-label="更多"><svg class="icon"><use href="#i-more"/></svg></button>
+              </li>
+              <li class="story" data-open="裴无咎的冒险">
+                <span class="spine">裴</span>
+                <span class="story-main">
+                  <span class="story-title">裴无咎的冒险</span>
+                  <span class="story-meta">情感 · 婚恋 · 1 卷 · 1 小时前</span>
+                </span>
+                <button class="row-more" data-sheet="more" aria-label="更多"><svg class="icon"><use href="#i-more"/></svg></button>
+              </li>
+              <li class="story" data-open="空白会话">
+                <span class="spine">空</span>
+                <span class="story-main">
+                  <span class="story-title">空白会话</span>
+                  <span class="story-meta">聊天 · 18 小时前</span>
+                </span>
+                <button class="row-more" data-sheet="more" aria-label="更多"><svg class="icon"><use href="#i-more"/></svg></button>
+              </li>
+              <li class="story" data-open="浮世乱婚">
+                <span class="spine">浮</span>
+                <span class="story-main">
+                  <span class="story-title">浮世乱婚</span>
+                  <span class="story-meta">情感 · 婚恋 · 1 卷 · 18 小时前</span>
+                </span>
+                <button class="row-more" data-sheet="more" aria-label="更多"><svg class="icon"><use href="#i-more"/></svg></button>
+              </li>
+            </ul>
+          </div>
+        </section>
+        <section class="screen screen--new" data-screen="new">
+          <div class="scroll page-scroll">
+            <header class="page-head">
+              <h1>开始新故事</h1>
+              <p>选一个题材，剩下的交给灵叙。</p>
+            </header>
+
+            <div class="field">
+              <label>题材</label>
+              <div class="chip-grid" data-group="genre">
+                <button class="chip on" data-genre="重生">重生</button>
+                <button class="chip" data-genre="仙侠">仙侠</button>
+                <button class="chip" data-genre="都市">都市</button>
+                <button class="chip" data-genre="悬疑">悬疑</button>
+                <button class="chip" data-genre="情感">情感</button>
+                <button class="chip" data-genre="争霸">争霸</button>
+                <button class="chip" data-genre="末世">末世</button>
+                <button class="chip" data-genre="日常">日常</button>
+                <button class="chip" data-genre="无限">无限</button>
+              </div>
+            </div>
+
+            <div class="field">
+              <label for="heroName">你在故事里的名字</label>
+              <div class="input-row">
+                <input id="heroName" value="顾南川" autocomplete="off" />
+                <button class="icon-btn" data-random-name aria-label="随机名字"><svg class="icon"><use href="#i-dice"/></svg></button>
+              </div>
+            </div>
+
+            <details class="more">
+              <summary>
+                <svg class="icon"><use href="#i-chev"/></svg>
+                更多选项
+                <span>视角、文风、开局</span>
+              </summary>
+              <div class="more-body">
+                <div class="field">
+                  <label>视角</label>
+                  <div class="seg" data-group="pov">
+                    <button data-pov="玩家视角">玩家视角</button>
+                    <button class="on" data-pov="小说视角">小说视角</button>
+                  </div>
+                  <p class="field-note">小说视角用第三人称写，像在读一本已经出版的书。</p>
+                </div>
+                <div class="field">
+                  <label>文风</label>
+                  <div class="chip-grid" data-group="style">
+                    <button class="chip on" data-style="自动匹配">自动匹配</button>
+                    <button class="chip" data-style="平衡叙事">平衡叙事</button>
+                    <button class="chip" data-style="创意迸发">创意迸发</button>
+                    <button class="chip" data-style="长篇叙事">长篇叙事</button>
+                    <button class="chip" data-style="沉浸扮演">沉浸扮演</button>
+                    <button class="chip" data-style="稳定输出">稳定输出</button>
+                  </div>
+                </div>
+                <div class="field">
+                  <label>开局</label>
+                  <div class="seg" data-group="opening">
+                    <button class="on" data-opening="随机">随机</button>
+                    <button data-opening="AI 即兴">AI 即兴</button>
+                    <button data-opening="从列表选">从列表选</button>
+                  </div>
+                </div>
+              </div>
+            </details>
+          </div>
+          <div class="bottom-action">
+            <div class="action-summary" id="startSummary">重生 · 顾南川 · 小说视角 · 自动匹配</div>
+            <button class="btn-primary" data-start>开始</button>
+          </div>
+        </section>
+
+        <section class="screen screen--library" data-screen="library">
+          <div class="scroll">
+            <header class="library-head"><h1>素材</h1></header>
+            <div class="seg seg--tabs" data-group="libtab">
+              <button class="on" data-lib="chars">角色 · 6</button>
+              <button data-lib="worlds">世界 · 4</button>
+            </div>
+            <div id="libChars">
+              <div class="asset-row">
+                <span class="asset-mark">顾</span>
+                <span class="asset-main"><b>顾南川</b><span>重生者 · 长丰夜雨的主角</span></span>
+                <svg class="icon" style="width:16px;color:var(--ink-3)"><use href="#i-chev"/></svg>
+              </div>
+              <div class="asset-row">
+                <span class="asset-mark">沈</span>
+                <span class="asset-main"><b>沈砚</b><span>谋士 · 说话很慢，从不看人眼睛</span></span>
+                <svg class="icon" style="width:16px;color:var(--ink-3)"><use href="#i-chev"/></svg>
+              </div>
+              <div class="asset-row">
+                <span class="asset-mark">苏</span>
+                <span class="asset-main"><b>苏晚</b><span>掌柜 · 朱门金锁的暗线人物</span></span>
+                <svg class="icon" style="width:16px;color:var(--ink-3)"><use href="#i-chev"/></svg>
+              </div>
+            </div>
+            <div id="libWorlds" hidden>
+              <div class="asset-row">
+                <span class="asset-mark">长</span>
+                <span class="asset-main"><b>长丰王朝</b><span>架空 · 12 条世界设定 · 使用中</span></span>
+                <svg class="icon" style="width:16px;color:var(--ink-3)"><use href="#i-chev"/></svg>
+              </div>
+              <div class="asset-row">
+                <span class="asset-mark">朱</span>
+                <span class="asset-main"><b>朱门深宅</b><span>宅斗 · 8 条世界设定</span></span>
+                <svg class="icon" style="width:16px;color:var(--ink-3)"><use href="#i-chev"/></svg>
+              </div>
+              <div class="asset-row">
+                <span class="asset-mark">雾</span>
+                <span class="asset-main"><b>雾港 1937</b><span>悬疑 · 6 条世界设定</span></span>
+                <svg class="icon" style="width:16px;color:var(--ink-3)"><use href="#i-chev"/></svg>
+              </div>
+            </div>
+          </div>
+        </section>
+        <section class="screen screen--settings" data-screen="settings">
+          <div class="scroll settings-scroll">
+            <div class="settings-page on" data-page="main">
+              <header class="settings-head">
+                <h1>我的</h1>
+                <span>灵叙 0.4</span>
+              </header>
+
+              <div class="group">
+                <h4>外观</h4>
+                <div class="group-card">
+                  <div class="row row--stack">
+                    <div class="row-head"><span>主题</span><em>跟随系统</em></div>
+                    <div class="seg seg--sm" data-group="theme">
+                      <button data-app-theme="light">浅色</button>
+                      <button data-app-theme="dark">深色</button>
+                      <button class="on" data-app-theme="system">跟随系统</button>
+                    </div>
+                  </div>
+                  <div class="row row--stack">
+                    <div class="row-head"><span>正文字号</span><em id="sizeLabel">标准</em></div>
+                    <div class="seg seg--sm" data-group="size">
+                      <button data-size-set="15">小</button>
+                      <button class="on" data-size-set="17">标准</button>
+                      <button data-size-set="19">大</button>
+                      <button data-size-set="21">特大</button>
+                    </div>
+                  </div>
+                  <div class="row row--stack">
+                    <div class="row-head"><span>阅读字体</span><em id="fontLabel">宋体</em></div>
+                    <div class="seg seg--sm" data-group="font">
+                      <button class="on" data-font-set="serif">宋体</button>
+                      <button data-font-set="hei">黑体</button>
+                      <button data-font-set="kai">楷体</button>
+                    </div>
+                  </div>
+                  <button class="row" data-sub="appearance">
+                    <span class="row-label">更多外观设置</span>
+                    <svg class="icon"><use href="#i-chev"/></svg>
+                  </button>
+                </div>
+              </div>
+
+              <div class="group">
+                <h4>故事</h4>
+                <div class="group-card">
+                  <button class="row"><span class="row-label">回复长度</span><span class="row-value">适中</span><svg class="icon"><use href="#i-chev"/></svg></button>
+                  <button class="row"><span class="row-label">创作风格</span><span class="row-value">平衡</span><svg class="icon"><use href="#i-chev"/></svg></button>
+                  <button class="row"><span class="row-label">剧情助手</span><span class="row-value">已开启</span><svg class="icon"><use href="#i-chev"/></svg></button>
+                </div>
+              </div>
+
+              <div class="group">
+                <h4>AI 与数据</h4>
+                <div class="group-card">
+                  <button class="row"><span class="row-label">模型服务</span><span class="row-value">DeepSeek · V3</span><svg class="icon"><use href="#i-chev"/></svg></button>
+                  <button class="row"><span class="row-label">数据与同步</span><span class="row-value">未开启同步</span><svg class="icon"><use href="#i-chev"/></svg></button>
+                  <button class="row"><span class="row-label">世界书迁移</span><span class="row-value">导入 World Info</span><svg class="icon"><use href="#i-chev"/></svg></button>
+                </div>
+              </div>
+
+              <div class="group">
+                <h4>其他</h4>
+                <div class="group-card">
+                  <button class="row"><span class="row-label">使用指南</span><svg class="icon"><use href="#i-chev"/></svg></button>
+                  <button class="row"><span class="row-label">关于灵叙</span><svg class="icon"><use href="#i-chev"/></svg></button>
+                </div>
+              </div>
+            </div>
+
+            <div class="settings-page" data-page="appearance">
+              <div class="sub-head">
+                <button class="icon-btn" data-sub-back aria-label="返回"><svg class="icon"><use href="#i-back"/></svg></button>
+                <h1>外观</h1>
+              </div>
+              <div class="preview-card">
+                <p>冷雨如注，顺着余家大宅的青瓦倾泻而下，在青石板上砸出细碎的水雾。</p>
+                <span id="previewNote">正文预览 · 17px · 宋体 · 行高 1.95</span>
+              </div>
+              <div class="group">
+                <h4>阅读</h4>
+                <div class="group-card">
+                  <div class="row row--stack">
+                    <div class="row-head"><span>正文字号</span><em>17px</em></div>
+                    <div class="seg seg--sm" data-group="size">
+                      <button data-size-set="15">小</button>
+                      <button class="on" data-size-set="17">标准</button>
+                      <button data-size-set="19">大</button>
+                      <button data-size-set="21">特大</button>
+                    </div>
+                  </div>
+                  <div class="row row--stack">
+                    <div class="row-head"><span>字体</span><em>宋体</em></div>
+                    <div class="seg seg--sm" data-group="font">
+                      <button class="on" data-font-set="serif">宋体</button>
+                      <button data-font-set="hei">黑体</button>
+                      <button data-font-set="kai">楷体</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <p class="field-note">正文只影响故事页，不改界面文字。字号与字体在手机上会同步给所有故事。</p>
+            </div>
+          </div>
+        </section>
+
+        <section class="screen screen--chat" data-screen="chat">
+          <header class="chat-top" id="chatTop">
+            <button class="icon-btn" data-back aria-label="返回"><svg class="icon"><use href="#i-back"/></svg></button>
+            <div class="chat-title" data-chat-title>长丰夜雨</div>
+            <div class="chat-tools">
+              <button class="icon-btn" data-sheet="story" aria-label="故事设定"><svg class="icon"><use href="#i-sliders"/></svg></button>
+              <button class="icon-btn" data-sheet="more" aria-label="更多"><svg class="icon"><use href="#i-more"/></svg></button>
+            </div>
+          </header>
+
+          <div class="chat-body" id="chatBody">
+            <div class="article" id="article">
+              <div class="chapter"><span>第一章 · 夜雨</span></div>
+              <div class="prose">
+                <p>冷雨如注，顺着余家大宅的青瓦倾泻而下，在青石板上砸出细碎的水雾。祠堂的门半掩着，里面点着两盏灯，光被雨气压得很低。</p>
+                <p>顾南川站在檐下，没有立刻进去。他听见族中长辈的声音一层压着一层，像潮湿的柴火，点不着，却一直冒烟。</p>
+                <p>“那三顷水田是老太爷亲口许下的。”有人拍了一下桌子。</p>
+                <p>“许给谁，可有字据？”另一个声音慢慢接上去，“空口白话，也敢拿到祠堂里说。”</p>
+              </div>
+              <div class="act"><p>我把伞收起来，靠在门边，抬脚跨过门槛。堂里的人一齐看过来。</p></div>
+              <div class="prose">
+                <p>顾南川没有看说话的人，只把怀里那卷旧契放在供桌上。纸角被雨水洇开了一小片，像一枚淡色的印。</p>
+                <p>“字据在这里。”他说，“老太爷的字，诸位应当认得。”</p>
+                <p>堂里安静下来。三叔公伸手去拿，指尖在纸边停了一停，又缩了回去。</p>
+                <p>雨声忽然近了一层。沈砚立在廊柱旁，一直没有开口，此刻才抬眼看了顾南川一眼。那目光很轻，却像是在称一件东西的分量。</p>
+              </div>
+              <div class="chapter"><span>第二章 · 旧契</span></div>
+              <div class="prose">
+                <p>第二天雨停了，院子里还留着水痕。顾南川起得很早，把旧契摊在窗下，一张一张地看。</p>
+                <p>纸已经脆了，边角一碰就掉屑。他看得很慢，像在辨认一条早已干涸的河。</p>
+              </div>
+            </div>
+          </div>
+
+          <aside class="chat-aside">
+            <div class="aside-title">长丰夜雨</div>
+            <div class="aside-sub">争霸 · 权谋 · 第 1 卷 · 共 3 章</div>
+            <div class="aside-block">
+              <h4>当前场景</h4>
+              <p>余家大宅 · 祠堂</p>
+            </div>
+            <div class="aside-block">
+              <h4>出场</h4>
+              <p>顾南川、三叔公、沈砚</p>
+            </div>
+            <div class="aside-block">
+              <h4>文风</h4>
+              <div class="aside-tags">
+                <span class="tag">小说视角</span>
+                <span class="tag">冷峻</span>
+                <span class="tag">长篇叙事</span>
+              </div>
+            </div>
+            <div class="aside-block">
+              <h4>世界设定</h4>
+              <p>长丰王朝 · 12 条设定<br />当前命中：余家、三顷水田、旧契</p>
+            </div>
+          </aside>
+
+          <div class="composer-wrap">
+            <div class="composer-fn">
+              <button class="fn-btn" aria-label="添加附件"><svg class="icon"><use href="#i-plus"/></svg></button>
+              <button class="fn-btn"><svg class="icon"><use href="#i-spark"/></svg>模型 · 自动</button>
+              <button class="fn-btn" data-sheet="story"><svg class="icon"><use href="#i-book"/></svg>设定</button>
+              <div class="fn-spacer"></div>
+              <button class="fn-btn"><svg class="icon"><use href="#i-clock"/></svg>18%</button>
+            </div>
+            <form class="composer" id="composer">
+              <textarea id="composerInput" rows="1" placeholder="可以描述行为，也可以直接对话…"></textarea>
+              <button class="send-btn" id="sendBtn" type="submit" disabled aria-label="发送"><svg class="icon"><use href="#i-send"/></svg></button>
+            </form>
+          </div>
+        </section>
+      </main>
+
+      <div class="sheet-wrap" id="sheetStory">
+        <div class="sheet-scrim" data-close-sheet></div>
+        <div class="sheet">
+          <div class="sheet-handle"></div>
+          <h3>故事设定</h3>
+          <p class="sheet-sub">只影响当前这个故事，不改全局设置。</p>
+          <div class="sheet-grid">
+            <div class="sheet-cell"><b>地点</b><span>余家大宅 · 祠堂</span></div>
+            <div class="sheet-cell"><b>时间</b><span>深夜 · 雨</span></div>
+            <div class="sheet-cell"><b>出场</b><span>顾南川、三叔公</span></div>
+            <div class="sheet-cell"><b>视角</b><span>小说视角</span></div>
+          </div>
+          <div class="aside-tags" style="margin-bottom:18px">
+            <span class="tag">争霸</span>
+            <span class="tag">权谋</span>
+            <span class="tag">冷峻</span>
+            <span class="tag">自动匹配</span>
+          </div>
+          <button class="sheet-row"><span>切换到「民间轶事」世界</span><svg class="icon"><use href="#i-chev"/></svg></button>
+          <button class="sheet-row"><span>换一个文风</span><svg class="icon"><use href="#i-chev"/></svg></button>
+          <button class="sheet-row"><span>整理成新的一卷</span><svg class="icon"><use href="#i-chev"/></svg></button>
+        </div>
+      </div>
+
+      <div class="sheet-wrap" id="sheetMore">
+        <div class="sheet-scrim" data-close-sheet></div>
+        <div class="sheet">
+          <div class="sheet-handle"></div>
+          <h3>故事操作</h3>
+          <p class="sheet-sub">长丰夜雨 · 争霸 · 第 1 卷</p>
+          <button class="sheet-row"><span>重新回答上一条</span><svg class="icon"><use href="#i-chev"/></svg></button>
+          <button class="sheet-row"><span>从这里创建分支</span><svg class="icon"><use href="#i-chev"/></svg></button>
+          <button class="sheet-row"><span>复制本章正文</span><svg class="icon"><use href="#i-chev"/></svg></button>
+          <button class="sheet-row" style="color:var(--danger)"><span>移到最近删除</span><svg class="icon" style="color:var(--danger)"><use href="#i-chev"/></svg></button>
+        </div>
+      </div>
+      <nav class="tabbar" id="tabbar">
+        <button data-go="home" class="on"><svg class="icon"><use href="#i-shelf"/></svg>书架</button>
+        <button data-go="new"><svg class="icon"><use href="#i-plus"/></svg>新故事</button>
+        <button data-go="library"><svg class="icon"><use href="#i-layers"/></svg>素材</button>
+        <button data-go="settings"><svg class="icon"><use href="#i-user"/></svg>我的</button>
+      </nav>
+    </div>
+  </div>
+</div>
+<script>
+(() => {
+  const device = document.getElementById('device');
+  const wrap = device.parentElement;
+  const screens = [...document.querySelectorAll('.screen')];
+  const BASE = { mobile: { w: 390, h: 844 }, desktop: { w: 1280, h: 800 } };
+  let lastScreen = 'home';
+  let themeChoice = 'light';
+  const systemDark = window.matchMedia('(prefers-color-scheme: dark)');
+
+  const $ = (sel, root = document) => root.querySelector(sel);
+  const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
+  const EASE = 'cubic-bezier(.32,.72,0,1)';
+  const reduceMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let animating = false;
+
+  function fit() {
+    const base = BASE[device.dataset.view];
+    const availW = window.innerWidth - 48;
+    const availH = window.innerHeight - 170;
+    const scale = Math.max(0.34, Math.min(1, availW / base.w, availH / base.h));
+    device.style.transform = `scale(${scale})`;
+    wrap.style.height = `${Math.round(base.h * scale)}px`;
+  }
+
+  function applyTheme(choice) {
+    themeChoice = choice;
+    const resolved = choice === 'system' ? (systemDark.matches ? 'dark' : 'light') : choice;
+    device.dataset.theme = resolved;
+    $$('#themeSeg button').forEach((b) => b.classList.toggle('on', b.dataset.themeSet === resolved));
+    $$('[data-app-theme]').forEach((b) => b.classList.toggle('on', b.dataset.appTheme === choice));
+  }
+
+  function setView(view) {
+    device.dataset.view = view;
+    $$('#viewSeg button').forEach((b) => b.classList.toggle('on', b.dataset.viewSet === view));
+    fit();
+  }
+
+  function setGroup(name, predicate) {
+    $$(`[data-group="${name}"] button`).forEach((b) => b.classList.toggle('on', predicate(b)));
+  }
+
+  function activeValue(name, attr) {
+    const el = $(`[data-group="${name}"] button.on`);
+    return el ? el.dataset[attr] : '';
+  }
+
+  function updateSummary() {
+    const genre = activeValue('genre', 'genre') || '随机';
+    const name = $('#heroName').value.trim() || '无名';
+    const pov = activeValue('pov', 'pov') || '小说视角';
+    const style = activeValue('style', 'style') || '自动匹配';
+    $('#startSummary').textContent = `${genre} · ${name} · ${pov} · ${style}`;
+  }
+
+  function setReadingSize(size) {
+    const map = { 15: '小', 17: '标准', 19: '大', 21: '特大' };
+    device.style.setProperty('--reading-size', `${size}px`);
+    setGroup('size', (b) => b.dataset.sizeSet === String(size));
+    const label = $('#sizeLabel');
+    if (label) label.textContent = map[size] || '标准';
+    updatePreviewNote();
+  }
+
+  function setReadingFont(font) {
+    const stacks = {
+      serif: 'var(--serif)',
+      hei: 'var(--ui)',
+      kai: '"KaiTi","STKaiti","Kaiti SC","楷体",serif',
+    };
+    const names = { serif: '宋体', hei: '黑体', kai: '楷体' };
+    device.style.setProperty('--reading', stacks[font] || stacks.serif);
+    setGroup('font', (b) => b.dataset.fontSet === font);
+    const label = $('#fontLabel');
+    if (label) label.textContent = names[font] || '宋体';
+    updatePreviewNote();
+  }
+
+  function updatePreviewNote() {
+    const note = $('#previewNote');
+    if (!note) return;
+    const size = getComputedStyle(device).getPropertyValue('--reading-size').trim();
+    const font = $('#fontLabel')?.textContent || '宋体';
+    note.textContent = `正文预览 · ${size} · ${font} · 行高 1.95`;
+  }
+
+  function go(screen, direction = 'tab') {
+    const next = screens.find((s) => s.dataset.screen === screen);
+    if (!next) return;
+    const current = screens.find((s) => s.classList.contains('is-active') && s !== next) || null;
+    if (animating) return;
+    if (!current && next.classList.contains('is-active')) {
+      if (screen === 'settings') showSettingsPage('main');
+      return;
+    }
+    if (screen !== 'chat') lastScreen = screen;
+    const navName = screen === 'chat' ? 'home' : screen;
+    $$('[data-go]').forEach((b) => b.classList.toggle('on', b.dataset.go === navName));
+    device.dataset.chat = screen === 'chat' ? '1' : '0';
+    if (screen === 'settings') showSettingsPage('main');
+    if (screen === 'chat') {
+      const body = $('#chatBody');
+      body.scrollTop = 0;
+      $('#chatTop').classList.remove('scrolled');
+    }
+
+    if (!current || reduceMotion() || direction === 'tab') {
+      screens.forEach((s) => s.classList.toggle('is-active', s === next));
+      if (current && !reduceMotion() && direction === 'tab') {
+        next.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 150, easing: 'ease-out' });
+      }
+      return;
+    }
+
+    animating = true;
+    next.classList.add('is-active');
+    const opts = { duration: 300, easing: EASE, fill: 'both' };
+    const leave = direction === 'push'
+      ? current.animate([{ transform: 'none', opacity: 1 }, { transform: 'translateX(-18%)', opacity: .55 }], opts)
+      : current.animate([{ transform: 'none', opacity: 1 }, { transform: 'translateX(100%)', opacity: 1 }], opts);
+    const enter = direction === 'push'
+      ? next.animate([{ transform: 'translateX(100%)' }, { transform: 'none' }], opts)
+      : next.animate([{ transform: 'translateX(-18%)', opacity: .55 }, { transform: 'none', opacity: 1 }], opts);
+    Promise.all([leave.finished.catch(() => {}), enter.finished.catch(() => {})]).then(() => {
+      current.classList.remove('is-active');
+      current.style.transform = '';
+      current.style.opacity = '';
+      animating = false;
+    });
+  }
+
+  function openBook(title) {
+    $('[data-chat-title]').textContent = title;
+    const aside = $('.aside-title');
+    if (aside) aside.textContent = title;
+    go('chat', 'push');
+  }
+
+  function showSettingsPage(page) {
+    const next = $(`.settings-page[data-page="${page}"]`);
+    if (!next) return;
+    const current = $('.settings-page.on');
+    if (current !== next) {
+      next.classList.add('on');
+      current?.classList.remove('on');
+      if (!reduceMotion()) {
+        const from = page === 'main' ? -18 : 26;
+        next.animate(
+          [{ transform: `translateX(${from}px)`, opacity: 0 }, { transform: 'none', opacity: 1 }],
+          { duration: 240, easing: EASE },
+        );
+      }
+    }
+    $('.settings-scroll').scrollTop = 0;
+  }
+
+  function openSheet(name) {
+    const el = document.getElementById('sheet' + name[0].toUpperCase() + name.slice(1));
+    if (!el) return;
+    $$('.sheet-wrap.open').forEach((s) => { if (s !== el) s.classList.remove('open', 'closing'); });
+    el.classList.remove('closing');
+    el.classList.add('open');
+  }
+
+  function closeSheets() {
+    $$('.sheet-wrap.open').forEach((s) => s.classList.add('closing'));
+    window.setTimeout(() => {
+      $$('.sheet-wrap.closing').forEach((s) => s.classList.remove('open', 'closing'));
+    }, 230);
+  }
+
+  // 顶部参考工具栏
+  $$('#themeSeg button').forEach((b) => b.addEventListener('click', () => applyTheme(b.dataset.themeSet)));
+  $$('#viewSeg button').forEach((b) => b.addEventListener('click', () => setView(b.dataset.viewSet)));
+  systemDark.addEventListener('change', () => { if (themeChoice === 'system') applyTheme('system'); });
+
+  // 导航与故事打开
+  $$('[data-go]').forEach((b) => b.addEventListener('click', () => {
+    const current = $('.screen.is-active')?.dataset.screen;
+    const target = b.dataset.go;
+    go(target, current === 'chat' && target === 'home' ? 'back' : 'tab');
+  }));
+  $$('[data-open]').forEach((el) => el.addEventListener('click', (e) => {
+    if (e.target.closest('[data-sheet]')) return;
+    openBook(el.dataset.open);
+  }));
+  $$('[data-back]').forEach((b) => b.addEventListener('click', () => go(lastScreen === 'chat' ? 'home' : lastScreen, 'back')));
+
+  // 弹层
+  document.addEventListener('click', (e) => {
+    const trigger = e.target.closest('[data-sheet]');
+    if (trigger) {
+      e.preventDefault();
+      openSheet(trigger.dataset.sheet);
+      return;
+    }
+    if (e.target.closest('[data-close-sheet]')) closeSheets();
+  });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeSheets(); });
+
+  // 设置子页
+  $$('[data-sub]').forEach((b) => b.addEventListener('click', () => showSettingsPage(b.dataset.sub)));
+  $$('[data-sub-back]').forEach((b) => b.addEventListener('click', () => showSettingsPage('main')));
+
+  // 通用单选项
+  $$('[data-group] button').forEach((btn) => btn.addEventListener('click', () => {
+    const group = btn.closest('[data-group]').dataset.group;
+    if (btn.dataset.appTheme) {
+      applyTheme(btn.dataset.appTheme);
+    } else if (btn.dataset.sizeSet) {
+      setReadingSize(btn.dataset.sizeSet);
+    } else if (btn.dataset.fontSet) {
+      setReadingFont(btn.dataset.fontSet);
+    } else if (btn.dataset.lib) {
+      setGroup('libtab', (b) => b === btn);
+      $('#libChars').hidden = btn.dataset.lib !== 'chars';
+      $('#libWorlds').hidden = btn.dataset.lib !== 'worlds';
+    } else {
+      setGroup(group, (b) => b === btn);
+      updateSummary();
+    }
+  }));
+
+  // 新故事页
+  const heroName = $('#heroName');
+  heroName.addEventListener('input', updateSummary);
+  const names = ['顾南川', '沈砚舟', '苏晚棠', '裴无咎', '谢临安', '温故'];
+  $('[data-random-name]')?.addEventListener('click', () => {
+    const current = heroName.value.trim();
+    const next = names[(names.indexOf(current) + 1 + names.length) % names.length] || names[0];
+    heroName.value = next;
+    updateSummary();
+  });
+  $('[data-start]')?.addEventListener('click', () => {
+    go('chat', 'push');
+    $('[data-chat-title]').textContent = `${heroName.value.trim() || '无名'}的故事`;
+  });
+  updateSummary();
+
+  // 设置初始状态
+  setReadingSize(17);
+  setReadingFont('serif');
+  applyTheme('light');
+
+  // 对话滚动与输入
+  const body = $('#chatBody');
+  body.addEventListener('scroll', () => {
+    $('#chatTop').classList.toggle('scrolled', body.scrollTop > 10);
+  });
+
+  const input = $('#composerInput');
+  const sendBtn = $('#sendBtn');
+  const form = $('#composer');
+  const article = $('#article');
+  let sending = false;
+
+  const syncInput = () => {
+    input.style.height = '38px';
+    input.style.height = `${Math.min(96, input.scrollHeight)}px`;
+    sendBtn.disabled = !input.value.trim() || sending;
+  };
+  input.addEventListener('input', syncInput);
+
+  function scrollBottom() {
+    const smooth = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    body.scrollTo({ top: body.scrollHeight, behavior: smooth ? 'smooth' : 'auto' });
+  }
+
+  function send() {
+    const text = input.value.trim();
+    if (!text || sending) return;
+    sending = true;
+    sendBtn.disabled = true;
+
+    const act = document.createElement('div');
+    act.className = 'act';
+    const p = document.createElement('p');
+    p.textContent = text;
+    act.appendChild(p);
+    article.appendChild(act);
+
+    input.value = '';
+    syncInput();
+    scrollBottom();
+
+    const typing = document.createElement('div');
+    typing.className = 'typing';
+    typing.innerHTML = '<span>灵叙正在写</span><i></i><i></i><i></i>';
+    article.appendChild(typing);
+    scrollBottom();
+
+    window.setTimeout(() => {
+      typing.remove();
+      const prose = document.createElement('div');
+      prose.className = 'prose';
+      const a = document.createElement('p');
+      a.textContent = '顾南川停了一息。窗外的雨声往后退了半步，堂里的人都没有动，只有灯芯轻轻爆了一下。';
+      const b = document.createElement('p');
+      b.textContent = '“那就把账本一并取来。”他说，“从老太爷那一页开始，谁签过字，今晚都当面认一遍。”';
+      prose.append(a, b);
+      article.appendChild(prose);
+      sending = false;
+      syncInput();
+      scrollBottom();
+    }, 950);
+  }
+
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    send();
+  });
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+      e.preventDefault();
+      send();
+    }
+  });
+
+  window.addEventListener('resize', fit);
+  fit();
+})();
+
+</script>
+</body>
+</html>

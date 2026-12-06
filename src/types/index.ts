@@ -40,6 +40,35 @@ export interface AttachedFile {
   content: string;
 }
 
+export type PromptRole = "system" | "user" | "assistant";
+
+export type WorldInjectionAnchor =
+  | "before"
+  | "after"
+  | "author_top"
+  | "author_bottom"
+  | "examples_top"
+  | "examples_bottom"
+  | "depth"
+  | "outlet";
+
+export interface PromptInjectionConfig {
+  position: "relative" | "absolute";
+  depth: number;
+  order: number;
+  role: PromptRole;
+  anchor?: WorldInjectionAnchor;
+}
+
+export interface PresetPromptBlock {
+  id: string;
+  name: string;
+  content: string;
+  enabled: boolean;
+  role?: PromptRole;
+  injection?: PromptInjectionConfig;
+}
+
 export interface GenerationPreset {
   id: string;
   name: string;
@@ -52,6 +81,15 @@ export interface GenerationPreset {
   frequencyPenalty: number;
   maxTokens: number;
   outputStyle: string;
+  promptBlocks?: PresetPromptBlock[];
+  replyMode?: "native";
+  source?: {
+    format: "sillytavern-openai";
+    name: string;
+    version?: string;
+    sha256?: string;
+    importedAt?: number;
+  };
   isBuiltin: boolean;
 }
 
@@ -203,6 +241,7 @@ export interface WorldBookEntry {
   position: "system" | "situation" | "last";
   insertionDepth: number;
   disable: boolean;
+  injection?: PromptInjectionConfig;
   linkedCharacterIds?: string[];
   createdAt: number;
   updatedAt: number;

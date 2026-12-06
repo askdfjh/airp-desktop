@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { ArrowLeft, Check, ChevronDown, ChevronRight, Dice5, Layers, Sparkles, X } from "lucide-react";
+import { Check, ChevronRight, Dice5, Layers, Sparkles, X } from "lucide-react";
 import { useUIStore } from "@/stores/uiStore";
 import { useWorldStore } from "@/stores/worldStore";
 import { useCharacterStore } from "@/stores/characterStore";
@@ -192,79 +192,78 @@ export function QuickStart() {
 
   return (
     <div className="nx-page nx-quick">
-      <div className="nx-topbar">
-        <button className="nx-iconbtn" onClick={() => setSimpleRoute("home")} aria-label="返回书架">
-          <ArrowLeft size={18} />
-        </button>
-        <span className="nx-topbar-title">开始新故事</span>
-      </div>
-
       <div className="nx-page-scroll">
         <div className="nx-wrap">
-          <h2 className="nx-quick-h">想写什么样的故事？</h2>
-          <div className="nx-chips">
-            {([["all", "全部"], ["male", "男频"], ["female", "女频"]] as const).map(([k, label]) => (
-              <button key={k} className={`nx-chip ${cat === k ? "on" : ""}`} onClick={() => setCat(k)}>
-                {label}
-              </button>
-            ))}
-          </div>
+          <header className="nr-page-head">
+            <h1>开始新故事</h1>
+            <p>选一个题材，剩下的交给灵叙。</p>
+          </header>
 
-          <div className="nx-genre-grid">
-            <button
-              className={`nx-genre ${pick.type === "random" ? "on" : ""}`}
-              onClick={() => setPick({ type: "random" })}
-            >
-              <span className="nx-genre-n">
-                <Dice5 size={16} /> 随便来一个
-              </span>
-              <span className="nx-genre-d">题材、开局全交给 AI</span>
-            </button>
-            {topics.map((t) => (
+          <div className="nr-field">
+            <label>题材</label>
+            <div className="nx-chips">
+              {([["all", "全部"], ["male", "男频"], ["female", "女频"]] as const).map(([k, label]) => (
+                <button key={k} className={`nx-chip ${cat === k ? "on" : ""}`} onClick={() => setCat(k)}>
+                  {label}
+                </button>
+              ))}
+            </div>
+            <div className="nx-genre-grid">
               <button
-                key={t.id}
-                className={`nx-genre ${pick.type === "topic" && pick.id === t.id ? "on" : ""}`}
-                onClick={() => setPick({ type: "topic", id: t.id })}
+                className={`nx-genre ${pick.type === "random" ? "on" : ""}`}
+                onClick={() => setPick({ type: "random" })}
               >
-                <span className="nx-genre-n">{t.label}</span>
-                <span className="nx-genre-d">{t.description}</span>
+                <span className="nx-genre-n"><Dice5 size={15} /> 随便来一个</span>
+                <span className="nx-genre-d">题材、开局全交给 AI</span>
               </button>
-            ))}
-            <button className={`nx-genre ${pick.type === "book" ? "on" : ""}`} onClick={pickMyWorld}>
-              <span className="nx-genre-n">
-                <Layers size={16} /> 我的世界
-              </span>
-              <span className="nx-genre-d">{book ? book.name : "用自己创建的世界设定"}</span>
-            </button>
+              {topics.map((t) => (
+                <button
+                  key={t.id}
+                  className={`nx-genre ${pick.type === "topic" && pick.id === t.id ? "on" : ""}`}
+                  onClick={() => setPick({ type: "topic", id: t.id })}
+                >
+                  <span className="nx-genre-n">{t.label}</span>
+                  <span className="nx-genre-d">{t.description}</span>
+                </button>
+              ))}
+              <button className={`nx-genre ${pick.type === "book" ? "on" : ""}`} onClick={pickMyWorld}>
+                <span className="nx-genre-n"><Layers size={15} /> 我的世界</span>
+                <span className="nx-genre-d">{book ? book.name : "用自己创建的世界设定"}</span>
+              </button>
+            </div>
           </div>
 
-          <label className="nx-label" htmlFor="nx-quick-name">你在故事里的名字</label>
-          <div className="nx-field nx-field--name">
-            <input
-              id="nx-quick-name"
-              className="nx-input"
-              value={name}
-              maxLength={12}
-              placeholder="给你的主角起个名字"
-              onChange={(e) => {
-                setName(e.target.value);
-                setNameAuto(false);
-              }}
-            />
-            <button
-              className="nx-btn nx-btn--ghost"
-              onClick={() => {
-                setName((n) => pickRandomName(n, autoAudience));
-                setNameAuto(true);
-              }}
-              aria-label="随机一个名字"
-            >
-              <Dice5 size={16} />
-            </button>
+          <div className="nr-field">
+            <label htmlFor="nx-quick-name">你在故事里的名字</label>
+            <div className="nr-input-row">
+              <input
+                id="nx-quick-name"
+                className="nx-input"
+                value={name}
+                maxLength={12}
+                placeholder="给你的主角起个名字"
+                onChange={(e) => {
+                  setName(e.target.value);
+                  setNameAuto(false);
+                }}
+              />
+              <button
+                className="nx-iconbtn"
+                onClick={() => {
+                  setName((n) => pickRandomName(n, autoAudience));
+                  setNameAuto(true);
+                }}
+                aria-label="随机一个名字"
+              >
+                <Dice5 size={18} />
+              </button>
+            </div>
           </div>
 
           <button className="nx-more" onClick={() => setMoreOpen((v) => !v)}>
-            {moreOpen ? <ChevronDown size={15} /> : <ChevronRight size={15} />} 更多选项（视角、文风、开局场景、主角）
+            <ChevronRight size={15} style={{ transform: moreOpen ? "rotate(90deg)" : undefined, transition: "transform 180ms ease" }} />
+            更多选项
+            <span className="nr-more-hint">视角、文风、开局</span>
           </button>
 
           {moreOpen && (
@@ -276,7 +275,7 @@ export function QuickStart() {
                   <button className={view === "novel" ? "on" : ""} onClick={() => setView("novel")}>小说视角</button>
                 </div>
                 <p className="nx-more-note">
-                  {view === "player" ? "用“你”来写，像在玩一场文字游戏" : "用第三人称写，像在读一本小说"}
+                  {view === "player" ? "用“你”来写，像在玩一场文字游戏。" : "用第三人称写，像在读一本已经出版的书。"}
                 </p>
               </div>
               <div className="nx-more-row">
@@ -291,7 +290,7 @@ export function QuickStart() {
                 </div>
               </div>
               <div className="nx-more-row">
-                <span className="nx-label">开局场景</span>
+                <span className="nx-label">开局</span>
                 <div className="nx-seg">
                   <button className={sceneMode === "random" ? "on" : ""} onClick={() => setSceneMode("random")}>随机</button>
                   <button className={sceneMode === "ai" ? "on" : ""} onClick={() => setSceneMode("ai")}>AI 即兴</button>
@@ -299,7 +298,7 @@ export function QuickStart() {
                 </div>
                 {sceneMode === "list" && (
                   <div className="nx-scene-list">
-                    {scenarios.length === 0 && <span className="nx-muted">这个题材还没有预设开局，可以用“随机”</span>}
+                    {scenarios.length === 0 && <span className="nx-muted">这个题材还没有预设开局，可以用「随机」。</span>}
                     {scenarios.map((s) => (
                       <button
                         key={s.id}
@@ -314,28 +313,27 @@ export function QuickStart() {
                   </div>
                 )}
               </div>
-              <div className="nx-more-row">
-                <span className="nx-label">主角</span>
-                <div className="nx-seg">
-                  <button className={characterId === null ? "on" : ""} onClick={() => { setCharacterId(null); setName(pickRandomName(undefined, autoAudience)); setNameAuto(true); }}>直接起名</button>
-                  {myCharacters.slice(0, 4).map((c) => (
-                    <button
-                      key={c.id}
-                      className={characterId === c.id ? "on" : ""}
-                      onClick={() => {
-                        setCharacterId(c.id);
-                        setName(c.name);
-                        setNameAuto(false);
-                      }}
-                    >
-                      {c.name}
-                    </button>
-                  ))}
-                  {myCharacters.length === 0 && (
-                    <span className="nx-muted">还没有自己的角色，可在素材库里创建</span>
-                  )}
+              {myCharacters.length > 0 && (
+                <div className="nx-more-row">
+                  <span className="nx-label">主角</span>
+                  <div className="nx-seg">
+                    <button className={characterId === null ? "on" : ""} onClick={() => { setCharacterId(null); setName(pickRandomName(undefined, autoAudience)); setNameAuto(true); }}>直接起名</button>
+                    {myCharacters.slice(0, 4).map((c) => (
+                      <button
+                        key={c.id}
+                        className={characterId === c.id ? "on" : ""}
+                        onClick={() => {
+                          setCharacterId(c.id);
+                          setName(c.name);
+                          setNameAuto(false);
+                        }}
+                      >
+                        {c.name}
+                      </button>
+                    ))}
+                  </div>
                 </div>
-              </div>
+              )}
             </div>
           )}
         </div>
@@ -343,10 +341,9 @@ export function QuickStart() {
 
       <div className="nx-quick-foot">
         <span className="nx-quick-hint">
-          {summaryPick} · 主角 {summaryName}
-          {moreOpen ? ` · ${view === "player" ? "玩家视角" : "小说视角"} · ${styleId ? styles.find((s) => s.id === styleId)?.name : "自动匹配"}` : ""}
+          {summaryPick} · {summaryName} · {view === "player" ? "玩家视角" : "小说视角"} · {styleId ? styles.find((s) => s.id === styleId)?.name : "自动匹配"}
         </span>
-        <button className="nx-btn nx-btn--primary nx-btn--lg" onClick={handleStart} disabled={starting}>
+        <button className="nx-btn nx-btn--primary" onClick={handleStart} disabled={starting}>
           {starting ? "正在开局…" : "开始"}
         </button>
       </div>
@@ -386,7 +383,7 @@ export function QuickStart() {
                   setSimpleRoute("library");
                 }}
               >
-                <Sparkles size={15} /> 去素材库创建新世界 ›
+                <Sparkles size={15} /> 去素材库看看 ›
               </button>
             </div>
           </div>

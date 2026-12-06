@@ -2,7 +2,8 @@ import { useState } from "react";
 import { useGenerationStore, BUILTIN_PRESETS } from "@/stores/generationStore";
 import { useUIStore } from "@/stores/uiStore";
 import { RotateCcw } from "lucide-react";
-import type { GenerationPreset } from "@/types";
+import type { GenerationPreset, PresetPromptBlock, PromptRole } from "@/types";
+import { defaultPromptInjection } from "@/lib/promptInjectionConfig";
 
 const SLIDER_STYLE: React.CSSProperties = {
   flex: 1,
@@ -89,6 +90,11 @@ export function GenerationPanel() {
     setShowNew(false);
     setNewName("");
     notify("自定义预设已创建");
+  };
+
+  const patchBlock = (id: string, fields: Partial<PresetPromptBlock>) => {
+    if (!editing.promptBlocks) return;
+    patch({ promptBlocks: editing.promptBlocks.map((block) => block.id === id ? { ...block, ...fields } : block) });
   };
 
   return (
@@ -218,30 +224,84 @@ export function GenerationPanel() {
             <ParamSlider label="最小概率 Min P" value={editing.minP} min={0} max={1} step={0.01} onChange={(v) => patch({ minP: v })} format={(v) => v.toFixed(2)} />
             <ParamSlider label="存在惩罚" value={editing.presencePenalty} min={-2} max={2} step={0.1} onChange={(v) => patch({ presencePenalty: v })} format={(v) => (v === 0 ? "0" : v.toFixed(1))} />
             <ParamSlider label="频率惩罚" value={editing.frequencyPenalty} min={-2} max={2} step={0.1} onChange={(v) => patch({ frequencyPenalty: v })} format={(v) => (v === 0 ? "0" : v.toFixed(1))} />
-            <ParamSlider label="最大输出" value={editing.maxTokens} min={0} max={8000} step={100} onChange={(v) => patch({ maxTokens: v })} format={(v) => (v === 0 ? "自动" : String(v))} />
+            <ParamSlider label="最大输出" value={editing.maxTokens} min={0} max={65535} step={1} onChange={(v) => patch({ maxTokens: v })} format={(v) => (v === 0 ? "自动" : String(v))} />
           </div>
 
-          <div>
-            <div style={{ fontSize: 12, color: "var(--seed-muted)", marginBottom: 6 }}>输出风格指令（注入 system prompt，指导 AI 的输出格式）</div>
-            <textarea
-              value={editing.outputStyle}
-              onChange={(e) => patch({ outputStyle: e.target.value })}
-              rows={3}
-              placeholder="如：每次回复约 100-200 字，以小说笔法分段续写..."
-              style={{
-                width: "100%",
-                padding: "10px 14px",
-                borderRadius: 12,
-                fontSize: 13,
-                lineHeight: 1.6,
-                color: "var(--seed-fg)",
-                background: "var(--seed-input-bg)",
-                border: "1px solid var(--seed-border)",
-                outline: "none",
-                resize: "vertical",
-              }}
-            />
-          </div>
+          {editing.promptBlocks?.length ? (
+            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              <div style={{ fontSize: 12, color: "var(--seed-muted)" }}>
+                提示词块（{editing.promptBlocks.filter((block) => block.enabled).length}/{editing.promptBlocks.length} 启用）。有提示词块时不再注入“输出风格指令”。
+              </div>
+              {editing.promptBlocks.map((block) => {
+                const injection = block.injection ?? defaultPromptInjection(block.role ?? "system");
+                return (
+                <details key={block.id} style={{ border: "1px solid var(--seed-border)", borderRadius: 10, padding: "8px 10px" }}>
+                  <summary style={{ cursor: "pointer", display: "flex", alignItems: "center", gap: 8 }}>
+                    <input
+                      type="checkbox"
+                      checked={block.enabled}
+                      onChange={(event) => patchBlock(block.id, { enabled: event.target.checked })}
+                      onClick={(event) => event.stopPropagation()}
+                      aria-label={`启用 ${block.name}`}
+                    />
+                    <span style={{ fontSize: 13 }}>{block.name}</span>
+                    <span style={{ marginLeft: "auto", fontSize: 11, color: "var(--seed-muted)" }}>{block.content.length} 字</span>
+                  </summary>
+                  <textarea
+                    value={block.content}
+                    onChange={(event) => patchBlock(block.id, { content: event.target.value })}
+                    rows={5}
+                    style={{ width: "100%", marginTop: 8, padding: "9px 11px", borderRadius: 8, fontSize: 12, lineHeight: 1.6, background: "var(--seed-input-bg)", color: "var(--seed-fg)", border: "1px solid var(--seed-border)", resize: "vertical" }}
+                  />
+                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 8, fontSize: 11 }}>
+                    <label>角色
+                      <select value={injection.role} onChange={(event) => patchBlock(block.id, { role: event.target.value as PromptRole, injection: { ...injection, role: event.target.value as PromptRole } })} style={{ marginLeft: 4, padding: "4px 6px", background: "var(--seed-input-bg)", color: "var(--seed-fg)", border: "1px solid var(--seed-border)", borderRadius: 6 }}>
+                        <option value="system">System</option><option value="user">User</option><option value="assistant">Assistant</option>
+                      </select>
+                    </label>
+                    <label>注入
+                      <select value={injection.position} onChange={(event) => patchBlock(block.id, { injection: { ...injection, position: event.target.value as "relative" | "absolute" } })} style={{ marginLeft: 4, padding: "4px 6px", background: "var(--seed-input-bg)", color: "var(--seed-fg)", border: "1px solid var(--seed-border)", borderRadius: 6 }}>
+                        <option value="relative">提示词顺序</option><option value="absolute">对话深度</option>
+                      </select>
+                    </label>
+                    {injection.position === "absolute" && (
+                      <>
+                        <label>深度
+                          <input type="number" min={0} max={1000} value={injection.depth} onChange={(event) => patchBlock(block.id, { injection: { ...injection, depth: Math.max(0, Math.min(1000, Number(event.target.value) || 0)) } })} style={{ width: 64, marginLeft: 4, padding: "4px 6px", background: "var(--seed-input-bg)", color: "var(--seed-fg)", border: "1px solid var(--seed-border)", borderRadius: 6 }} />
+                        </label>
+                        <label>顺序
+                          <input type="number" value={injection.order} onChange={(event) => patchBlock(block.id, { injection: { ...injection, order: Number(event.target.value) || 0 } })} style={{ width: 72, marginLeft: 4, padding: "4px 6px", background: "var(--seed-input-bg)", color: "var(--seed-fg)", border: "1px solid var(--seed-border)", borderRadius: 6 }} />
+                        </label>
+                      </>
+                    )}
+                  </div>
+                </details>
+                );
+              })}
+            </div>
+          ) : (
+            <div>
+              <div style={{ fontSize: 12, color: "var(--seed-muted)", marginBottom: 6 }}>输出风格指令（注入 system prompt，指导 AI 的输出格式）</div>
+              <textarea
+                value={editing.outputStyle}
+                onChange={(e) => patch({ outputStyle: e.target.value })}
+                rows={3}
+                placeholder="如：每次回复约 100-200 字，以小说笔法分段续写..."
+                style={{
+                  width: "100%",
+                  padding: "10px 14px",
+                  borderRadius: 12,
+                  fontSize: 13,
+                  lineHeight: 1.6,
+                  color: "var(--seed-fg)",
+                  background: "var(--seed-input-bg)",
+                  border: "1px solid var(--seed-border)",
+                  outline: "none",
+                  resize: "vertical",
+                }}
+              />
+            </div>
+          )}
 
           <div style={{ fontSize: 12, color: "var(--seed-muted)" }}>
             修改即时保存并应用于当前对话，无需额外确认。
