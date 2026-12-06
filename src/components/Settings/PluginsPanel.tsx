@@ -148,9 +148,9 @@ export function PluginsPanel() {
         </div>
         <div style={{ fontSize: "var(--fs-11)", color: "var(--seed-muted)", lineHeight: 1.6, marginTop: 10 }}>
           {autoCompress === "auto"
-            ? "占用到 95% 时，本轮回复结束后自动整理，不会打断你正在看的内容。"
+            ? "占用到约 80% 时，本轮回复结束后自动整理，不会打断你正在看的内容。"
             : autoCompress === "ask"
-              ? "占用到 95% 时先问你一次；经典界面会弹确认框并暂停发送，简洁界面显示一条提示。"
+              ? "占用到约 80% 时先问你一次；经典界面会弹确认框并暂停发送，简洁界面显示一条提示。"
               : "从不自动整理；故事很长时 AI 可能开始忘记前面的细节，可在对话页手动整理。"}
         </div>
       </div>

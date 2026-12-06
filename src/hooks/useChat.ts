@@ -33,7 +33,8 @@ import { buildCharacterContext, type LoadedExtractedCard } from "@/lib/character
 
 // 场景分析失败提示节流（模型服务不可用时避免每次回复都弹 toast）
 let lastSceneFailNotifyAt = 0;
-import { maybePromptCompress, isPostCompress, runCompression, consumePendingAutoCompress } from "@/lib/contextCompress";
+import { maybePromptCompress, isPostCompress, runCompression, consumePendingAutoCompress, estimateOccupancyTokens, getContextWindowTokens } from "@/lib/contextCompress";
+import { pickCollapsibleToolIds, toolPlaceholder, textOverlapRatio } from "@/lib/contextPrune";
 import { classifyChatError } from "@/lib/friendlyError";
 import { generationParamsOf } from "@/lib/simpleSettingsMap";
 
@@ -412,7 +413,7 @@ export function useChat() {
           if (cutIdx >= 0) hist = hist.slice(cutIdx + 1);
         }
       }
-      // 续集会话：剧情档案（当前卷 + 父卷）注入 + 旧卷触发片段 + 兜底（总量上限降级；冒险/空白会话均生效）
+      // 续集会话：剧情档案（当前卷 + 全链关键卷）+ 旧卷触发片段 + 兜底（总量上限降级；冒险/空白会话均生效）
       if (session?.archive) {
         const ss = useSessionStore.getState();
         const parent = session.parentId
@@ -421,8 +422,26 @@ export function useChat() {
         const parts: string[] = [
           `【剧情档案】以下为整理后的剧情档案，是续集剧情一致性的依据（正文中不要复述档案条目）：\n${session.archive}`,
         ];
-        if (parent?.archive) {
-          parts.push(`【上卷档案】\n${parent.archive}`);
+        // 全链档案：只注入父卷时，第 5 卷完全看不到第 1 卷的开局设定。
+        // 只取卷号更小的（回看旧卷时不能把后面的卷当"历史"注入，会剧透）；
+        // 取「首卷 + 最近两卷」，单卷截断 800 字，避免挤占触发片段的预算。
+        const chainKey = session.chainId ?? session.id;
+        const currentIndex = session.chainIndex ?? 1;
+        const ancestors = ss.sessions
+          .filter(
+            (s) =>
+              s.id !== session.id &&
+              (s.chainId ?? s.id) === chainKey &&
+              (s.chainIndex ?? 1) < currentIndex &&
+              !!s.archive,
+          )
+          .sort((a, b) => (a.chainIndex ?? 1) - (b.chainIndex ?? 1));
+        // 递归摘要会把前卷内容合并进当前卷档案，再注入父卷就是重复；
+        // 只补首卷（世界设定/开局人物最容易被逐层摘要磨掉），且与当前卷档案高度重合时跳过。
+        const firstAncestor = ancestors[0];
+        if (firstAncestor && textOverlapRatio(session.archive, firstAncestor.archive ?? "") < 0.6) {
+          const idx = firstAncestor.chainIndex ?? 1;
+          parts.push(`【第 ${idx} 卷档案】\n${(firstAncestor.archive ?? "").slice(0, 800)}`);
         }
         let addedTrigger = false;
         let addedFallback = false;
@@ -591,6 +610,11 @@ export function useChat() {
           if (parts.length > 0) result.push({ role: "system", content: parts.join("\n") });
         }
       }
+      // 免费档：占用较高时，把旧工具结果折叠成占位行（不调模型，零成本；只留最近 2 条全文）
+      const collapsibleToolIds =
+        estimateOccupancyTokens(session, hist) / getContextWindowTokens() >= 0.6
+          ? new Set(pickCollapsibleToolIds(hist))
+          : new Set<string>();
       for (const m of hist) {
         // 失败产生的错误消息只存在于内存：绝不发给模型（否则会被当成 AI 说过的话）
         if (m.error) continue;
@@ -598,6 +622,10 @@ export function useChat() {
         // 否则 OpenAI 兼容接口会返回 400（messages with role 'tool' must be a response to a
         // preceding message with 'tool_calls'）。降级为 system 参考信息。
         if (m.role === "tool") {
+          if (collapsibleToolIds.has(m.id)) {
+            result.push({ role: "system", content: toolPlaceholder(m) });
+            continue;
+          }
           result.push({
             role: "system",
             content: `[工具 ${m.toolName ?? ""} 返回]\n${m.content}`.slice(0, 6000 + 64),
@@ -1191,7 +1219,7 @@ export function useChat() {
 
           result = await startStream(sessionId, transcript, tools.length ? tools : undefined, ac.signal);
         }
-        // 长故事自动整理（95% 阈值时由 maybePromptCompress 记账）：本轮正常结束后才整理，不打断叙事
+        // 长故事自动整理（到自动阈值时由 maybePromptCompress 记账）：本轮正常结束后才整理，不打断叙事
         if (!ac.signal.aborted && consumePendingAutoCompress(sessionId)) {
           useUIStore.getState().notify("故事很长了，正在整理成新的一卷……");
           void runCompression(sessionId);
@@ -1234,7 +1262,7 @@ export function useChat() {
 
         const session = useSessionStore.getState().sessions.find((s) => s.id === sessionId);
         const sessionIsBlank = (session?.kind ?? "adventure") === "blank";
-        // 长故事检查（不拦截发送）：85% 起挂提示条，95% 记一笔"本轮结束后自动整理"；只有正在整理时才放弃本次发送
+        // 长故事检查（不拦截发送）：提示阈值起挂提示条，自动阈值记一笔"本轮结束后自动整理"；只有正在整理时才放弃本次发送
         if (!sessionIsBlank && maybePromptCompress(sessionId, messagesRef.current)) return;
       if (useUIStore.getState().compressing) return;
 

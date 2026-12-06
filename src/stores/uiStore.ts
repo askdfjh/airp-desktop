@@ -79,10 +79,10 @@ interface UIState {
   /** 剧情助手：一次控制 叙事防护 / 剧情推进 / 角色后台进展 三个开关（新装默认开） */
   storyAssistOn: boolean;
   setStoryAssistOn: (v: boolean) => void;
-  /** 长故事整理策略：自动（95% 回复完成后整理）/ 每次询问 / 关闭 */
+  /** 长故事整理策略：自动（约 80% 回复完成后整理）/ 每次询问 / 关闭 */
   autoCompress: AutoCompressMode;
   setAutoCompress: (v: AutoCompressMode) => void;
-  /** 长故事提示条（85% 起显示，不拦截发送；不持久化） */
+  /** 长故事提示条（约 65% 起显示，不拦截发送；不持久化） */
   longStoryHint: { sessionId: string } | null;
   setLongStoryHint: (p: { sessionId: string } | null) => void;
   toast: string | null;

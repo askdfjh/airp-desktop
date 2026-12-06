@@ -612,7 +612,8 @@ export async function restoreSession(id: string): Promise<void> {
  * session_characters / session_character_cards / character_arcs 没有指向 sessions 的外键，需手动清理。
  */
 async function deleteSessionCascade(id: string): Promise<void> {
-  const tables = ["messages", "favorites", "session_character_cards", "session_characters", "character_arcs"];
+  // character_states 也要清：压缩回滚与日常删除都会留下孤儿状态行
+  const tables = ["messages", "favorites", "session_character_cards", "session_characters", "character_arcs", "character_states"];
   // 先记录墓碑，再删除；否则同步时其他设备会把删掉的行重新插回
   await recordSessionTombstones(id);
   for (const t of tables) {
@@ -1399,8 +1400,30 @@ export async function saveCharacterStates(sessionId: string, states: readonly Ch
   }
 }
 
-/** 复制提取卡到目标会话（续集基线：C2 复制 C1 的卡，新 id 独立），返回新卡 id。 */
-export async function duplicateCharacterCard(cardId: string, sessionId: string, worldBookId?: string | null): Promise<string | null> {
+/**
+ * 续集角色状态迁移：角色卡复制后会换新 id，这里按 [旧 id, 新 id] 映射重建状态行。
+ * 不迁移的话，续集里所有角色的称呼/态度/已知/未决都会清零。
+ */
+export async function copyCharacterStates(
+  fromSessionId: string,
+  toSessionId: string,
+  cardIdMap: ReadonlyArray<readonly [string, string]>,
+): Promise<number> {
+  if (cardIdMap.length === 0) return 0;
+  const map = new Map(cardIdMap.map(([from, to]) => [from, to]));
+  const rows = await loadCharacterStates(fromSessionId);
+  const migrated = rows
+    .map((r) => {
+      const nextId = map.get(r.cardId);
+      return nextId ? { ...r, cardId: nextId } : null;
+    })
+    .filter((r): r is CharacterStateRecord => r !== null);
+  if (migrated.length === 0) return 0;
+  await saveCharacterStates(toSessionId, migrated);
+  return migrated.length;
+}
+
+/** 复制提取卡到目标会话（续集基线：C2 复制 C1 的卡，新 id 独立），返回新卡 id。 */export async function duplicateCharacterCard(cardId: string, sessionId: string, worldBookId?: string | null): Promise<string | null> {
   const rows = await getDb().select<Record<string, unknown>[]>(
     "SELECT * FROM character_cards WHERE id = $1 AND deleted = 0;",
     [cardId]
@@ -1426,7 +1449,8 @@ export async function duplicateCharacterCard(cardId: string, sessionId: string, 
       json(row.scenario, ""),
       worldBookId ?? (row.worldBookId as string | null) ?? null,
       json(row.characterBookEntries, "[]"),
-      1,
+      // 沿用原卡来源：基线卡复制到续集后不该被改标成"提取卡"（否则会跑去错误分区）
+      Number(row.isExtracted ?? 1),
       json(row.triggerWords, "[]"),
       (row.origin as string | null) ?? null,
     ]

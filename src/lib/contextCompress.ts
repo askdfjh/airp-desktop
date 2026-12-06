@@ -1,6 +1,6 @@
 import type { Message, Session, SessionEntry } from "@/types";
 import { chatStream } from "@/providers/openai";
-import { loadMessages, hardDeleteSession } from "./db";
+import { loadMessages, hardDeleteSession, copyCharacterStates } from "./db";
 import { extractCharacters, saveExtractedCharacters, estimateTokens, type ExtractedCharacterInfo } from "./characterExtract";
 import { extractSessionEntries, mergeSessionEntries } from "./sessionEntryExtract";
 import { useProviderStore } from "@/stores/providerStore";
@@ -10,21 +10,40 @@ import { useWorldStore } from "@/stores/worldStore";
 import { bg } from "./bg";
 import { guessContextWindow } from "./smartDefaults";
 
-/** 压缩时保留的最近消息条数（原文不摘要） */
-export const KEEP_RECENT = 30;
+import {
+  KEEP_RECENT,
+  KEEP_RECENT_TURNS,
+  MAX_CONTEXT_WINDOW,
+  COMPRESS_HINT_PCT,
+  COMPRESS_AUTO_PCT,
+  COMPRESS_RESERVE_RATIO,
+  getCompressThresholds,
+  capContextWindow,
+  sliceRecentTurns,
+  computeCompressWindow,
+} from "./contextBudget";
 
-/** 读取当前模型配置的上下文窗口；未配置时按模型名推断（smartDefaults 对照表） */
+// 预算常量与阈值向外部保持原出口（FunctionBar / 设置页等按原路径引用）
+export {
+  KEEP_RECENT,
+  KEEP_RECENT_TURNS,
+  MAX_CONTEXT_WINDOW,
+  COMPRESS_HINT_PCT,
+  COMPRESS_AUTO_PCT,
+  COMPRESS_RESERVE_RATIO,
+  getCompressThresholds,
+  sliceRecentTurns,
+  computeCompressWindow,
+};
+
+/** 读取当前模型配置的上下文窗口；未配置时按模型名推断（smartDefaults 对照表），并封顶 300K */
 export function getContextWindowTokens(): number {
   const ps = useProviderStore.getState();
   const p = ps.providers.find((x) => x.id === ps.activeProviderId);
   const v = p?.contextWindow;
-  if (typeof v === "number" && v > 0) return v;
-  return guessContextWindow(ps.activeModel);
+  const raw = typeof v === "number" && v > 0 ? v : guessContextWindow(ps.activeModel);
+  return capContextWindow(raw);
 }
-/** 达到窗口的此百分比（%）出现"故事很长了"提示条（不拦截发送） */
-export const COMPRESS_HINT_PCT = 85;
-/** 达到窗口的此百分比（%）且 autoCompress = auto 时，本轮回复结束后自动整理 */
-export const COMPRESS_AUTO_PCT = 95;
 /** 压缩超时（毫秒） */
 export const COMPRESS_TIMEOUT_MS = 90_000;
 /** 「暂不整理」后再次提醒的冷却时间（毫秒） */
@@ -33,8 +52,15 @@ export const REMIND_COOLDOWN_MS = 30 * 60 * 1000;
 const SUMMARY_WINDOW_CHARS = 20000;
 /** 分块摘要的单块字符上限（超出则分块 map-reduce，避免只总结窗口开头） */
 const SUMMARY_CHUNK_CHARS = 15000;
+/** 分块摘要并发数：串行时 20 块要跑十几分钟，必然撞超时 */
+export const COMPRESS_CONCURRENCY = 3;
 /** 提取 + 摘要两段 prompt 的固定开销（token 粗估） */
 const PROMPT_OVERHEAD_TOKENS = 1600;
+/**
+ * 每轮注入内容的固定开销粗估（token）：系统提示、规则书注入、角色卡、状态锚点、临时条目。
+ * 这些都不在 messages 里，只按消息算百分比会明显低估真实占用。
+ */
+const INJECT_OVERHEAD_TOKENS = 6000;
 
 export type CompressStage = "extracting" | "summarizing";
 
@@ -64,24 +90,22 @@ function isAbort(e: unknown): boolean {
   return e instanceof DOMException && e.name === "AbortError";
 }
 
-/** 计算增量压缩窗口：上次摘要点之后 → 最近 KEEP_RECENT 条之前；其余为保留原文 */
-export function computeCompressWindow(
-  session: Session,
-  messages: Message[],
-): { window: Message[]; kept: Message[] } {
-  const kept = messages.slice(-KEEP_RECENT);
-  const cutIdx = session.lastSummarizedMessageId
-    ? messages.findIndex((m) => m.id === session.lastSummarizedMessageId)
-    : -1;
-  const start = cutIdx >= 0 ? cutIdx + 1 : 0;
-  const end = Math.max(start, messages.length - KEEP_RECENT);
-  const window = messages.slice(start, end);
-  return { window, kept };
-}
+/** 计算增量压缩窗口（实现见 contextBudget，纯函数便于单测） */
 
 /** 估算历史总 token（自动触发判断用） */
 export function estimateHistoryTokens(messages: Message[]): number {
   return messages.reduce((t, m) => t + estimateTokens(m.content || ""), 0);
+}
+
+/** 估算每轮注入内容的 token（档案按实际长度，其余按固定开销） */
+export function estimateInjectedTokens(session?: Session | null): number {
+  const archive = session?.archive ? estimateTokens(session.archive) : 0;
+  return INJECT_OVERHEAD_TOKENS + archive;
+}
+
+/** 真实占用估算：消息 + 注入内容，避免"界面说 88%、请求其实已经超窗" */
+export function estimateOccupancyTokens(session: Session | null | undefined, messages: Message[]): number {
+  return estimateHistoryTokens(messages) + estimateInjectedTokens(session);
 }
 
 /** 估算一次压缩的 token 消耗（输入 + 输出） */
@@ -168,15 +192,24 @@ async function generateArchive(
   let windowText: string;
   if (chunks.length > 1) {
     const parts: string[] = [];
-    for (let i = 0; i < chunks.length; i++) {
+    // 并发限流：每批 COMPRESS_CONCURRENCY 块，批内并行、批间串行，结果按原顺序拼接
+    for (let start = 0; start < chunks.length; start += COMPRESS_CONCURRENCY) {
       if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
-      try {
-        const part = await summarizeChunk(chunks[i], i + 1, chunks.length, provider, signal);
-        if (part) parts.push(`第 ${i + 1} 段要点：${part}`);
-      } catch (e) {
-        if (signal?.aborted) throw e;
-        console.warn("[compress] chunk summary failed, skipping:", e);
-      }
+      const batch = chunks.slice(start, start + COMPRESS_CONCURRENCY);
+      const batchParts = await Promise.all(
+        batch.map(async (text, offset) => {
+          const index = start + offset;
+          try {
+            const part = await summarizeChunk(text, index + 1, chunks.length, provider, signal);
+            return part ? `第 ${index + 1} 段要点：${part}` : "";
+          } catch (e) {
+            if (signal?.aborted) throw e;
+            console.warn("[compress] chunk summary failed, skipping:", e);
+            return "";
+          }
+        }),
+      );
+      parts.push(...batchParts.filter(Boolean));
     }
     windowText = parts.join("\n\n");
   } else {
@@ -310,10 +343,20 @@ export async function compressSession(ctx: CompressContext): Promise<CompressRes
   const ss = useSessionStore.getState();
   let continuationId = "";
   try {
-    continuationId = await ss.createContinuationSession(session, { archive, contextIndex, sessionEntries });
+    const created = await ss.createContinuationSession(session, { archive, contextIndex, sessionEntries });
+    continuationId = created.id;
     const charactersSaved = chars.length > 0
       ? await saveExtractedCharacters(chars, continuationId, ctx.worldBookId)
       : 0;
+    // 角色状态迁移：续集里的卡是复制出来的新 id，不搬状态就会全部清零
+    if (created.cardIdMap.length > 0) {
+      try {
+        await copyCharacterStates(session.id, continuationId, created.cardIdMap);
+      } catch (e) {
+        // 状态丢失不影响续集可用，只记录
+        console.warn("[compress] copy character states failed:", e);
+      }
+    }
     await ss.lockSession(session.id);
     return {
       ok: true,
@@ -364,7 +407,7 @@ export function stopCompress() {
   compressAbort?.abort();
 }
 
-/** 待自动整理记账（send 时判断到 95%）：本轮回复正常结束后由 useChat 消费 */
+/** 待自动整理记账（send 时判断到自动阈值，约 80%）：本轮回复正常结束后由 useChat 消费 */
 const _pendingAutoCompress = new Set<string>();
 
 /** 消费"本轮结束后需要自动整理"标记（返回 true 表示该整理） */
@@ -375,9 +418,9 @@ export function consumePendingAutoCompress(sessionId: string): boolean {
 }
 
 /**
- * 长故事检查：
- * - 85%（COMPRESS_HINT_PCT）起：只把「故事很长了」提示条挂到 state（不弹框、不拦截）；
- * - 95%（COMPRESS_AUTO_PCT）且 autoCompress = auto：记一笔"本轮回复结束后自动整理"；
+ * 长故事检查（阈值由 getCompressThresholds 计算：提示约 65%、自动约 80%）：
+ * - 提示阈值起：只把「故事很长了」提示条挂到 state（不弹框、不拦截）；
+ * - 自动阈值且 autoCompress = auto：记一笔"本轮回复结束后自动整理"；
  * - autoCompress = ask：经典界面恢复改版前的确认弹窗，并拦截本次发送；简洁界面只挂提示条；
  * - autoCompress = off：什么都不做。
  * 返回 true 表示"本次不要发送"（正在整理中，或经典界面 ask 弹窗等待用户决定）。
@@ -391,10 +434,11 @@ export function maybePromptCompress(sessionId: string, messages: Message[]): boo
   if (!session) return false;
   if (session.locked) return false;
 
-  const pct = (estimateHistoryTokens(messages) / getContextWindowTokens()) * 100;
+  const pct = (estimateOccupancyTokens(session, messages) / getContextWindowTokens()) * 100;
+  const { hint, auto } = getCompressThresholds();
 
   // 低于提示阈值：顺手清掉过期的提示条
-  if (pct < COMPRESS_HINT_PCT) {
+  if (pct < hint) {
     if (ui.longStoryHint?.sessionId === sessionId) ui.setLongStoryHint(null);
     return false;
   }
@@ -404,7 +448,7 @@ export function maybePromptCompress(sessionId: string, messages: Message[]): boo
   // 用户刚点过"以后再说"：冷却期内不再提示（沿用原有冷却时间）
   const cooling = Date.now() - ui.lastCompressDeclineAt < REMIND_COOLDOWN_MS;
 
-  if (pct >= COMPRESS_AUTO_PCT) {
+  if (pct >= auto) {
     if (ui.autoCompress === "auto") {
       // 自动整理：本轮回复结束之后由 useChat 消费这笔标记并执行，期间只提示一次 toast（不拦截）
       _pendingAutoCompress.add(sessionId);
@@ -414,13 +458,13 @@ export function maybePromptCompress(sessionId: string, messages: Message[]): boo
     // ask：经典界面恢复原来的确认弹窗（并拦截本次发送，与改版前一致，UR3）；
     // 简洁界面保持提示条，避免弹窗盖住正在进行的回复。
     if (ui.uiMode === "classic" && !cooling) {
-      const { window } = computeCompressWindow(session, messages);
+      const { window, kept } = computeCompressWindow(session, messages);
       ui.setCompressPrompt({
         sessionId,
         count: messages.length,
         estimatedTokens: estimateCompressTokens(session, messages),
         windowCount: window.length,
-        keptCount: KEEP_RECENT,
+        keptCount: kept.length,
       });
       ui.setCompressPromptCallbacks({
         onConfirm: () => {
@@ -438,7 +482,7 @@ export function maybePromptCompress(sessionId: string, messages: Message[]): boo
     return false;
   }
 
-  // 85% ~ 95%：只显示提示条
+  // 提示阈值 ~ 自动阈值之间：只显示提示条
   if (!cooling) ui.setLongStoryHint({ sessionId });
   return false;
 }
@@ -481,10 +525,16 @@ export async function runCompression(targetSessionId?: string): Promise<Compress
   const ac = new AbortController();
   compressAbort = ac;
   let timedOut = false;
+  // 超时按实际块数放大：大窗口会切成多块，固定 90 秒对 20 块必然超时
+  const plannedChunks = Math.max(
+    1,
+    buildSummaryWindowChunks(computeCompressWindow(session, messages).window).length,
+  );
+  const timeoutMs = COMPRESS_TIMEOUT_MS * Math.max(1, Math.ceil(plannedChunks / COMPRESS_CONCURRENCY));
   const timer = setTimeout(() => {
     timedOut = true;
     ac.abort();
-  }, COMPRESS_TIMEOUT_MS);
+  }, timeoutMs);
 
   ui.setCompressing(true);
   ui.setCompressStage("extracting");

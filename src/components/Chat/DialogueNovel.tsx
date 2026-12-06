@@ -15,7 +15,7 @@ import { MarkdownRender } from "./MarkdownRender";
 import { parseSceneAnalysis, type SceneAnalysis } from "@/lib/sceneAnalyzer";
 import { deriveChapterInfo } from "@/lib/chapterInfo";
 import type { SceneInfo } from "@/lib/sceneTemplate";
-import { stopCompress, estimateHistoryTokens, runCompression } from "@/lib/contextCompress";
+import { stopCompress, estimateOccupancyTokens, runCompression } from "@/lib/contextCompress";
 import { bg } from "@/lib/bg";
 import { registerBackHandler } from "@/lib/androidBack";
 import { fitTextarea } from "@/lib/autoGrow";
@@ -501,8 +501,11 @@ function ClassicDialogue() {
     />
   ));
 
-  // 会话历史估算 token（整理按钮百分比显示）
-  const historyTokens = useMemo(() => estimateHistoryTokens(messages), [messages]);
+  // 会话占用估算（含档案等注入内容），与压缩触发判定同一口径
+  const historyTokens = useMemo(
+    () => estimateOccupancyTokens(activeSession, messages),
+    [activeSession, messages],
+  );
 
   return (
     <div className="seed-dialogue">
@@ -851,7 +854,7 @@ function ClassicDialogue() {
           transform: inputHidden ? "translateY(calc(100% + 2px))" : "none",
         }}
       >
-        {/* 长故事提示条（85% 起，不拦截发送）：整理成新的一卷 / 以后再说 */}
+        {/* 长故事提示条（约 65% 起，不拦截发送）：整理成新的一卷 / 以后再说 */}
         {longStoryHintForThis && !isBlank && !compressing && (
           <div className="nx-longtip">
             <span>故事很长了，要不要把前面的剧情整理成新的一卷？（整理时会记住剧情，原会话只读）</span>

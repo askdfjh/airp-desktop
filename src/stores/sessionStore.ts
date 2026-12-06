@@ -94,7 +94,11 @@ interface SessionState {
   setSessionStylePreset: (id: string, presetId: string | null) => void;
   branchFromMessage: (sourceId: string, messageId: string) => Promise<boolean>;
   /** 创建续集会话（继承设定 + 复制前卷基线卡 + 写入档案/索引 + 继承临时条目），返回新会话 id */
-  createContinuationSession: (source: Session, opts: { archive: string; contextIndex: string; sessionEntries?: SessionEntry[] }) => Promise<string>;
+  /** 创建续集会话（压缩后新卷）。返回新会话 id 与「旧卡 id → 新卡 id」映射（供角色状态迁移） */
+  createContinuationSession: (
+    source: Session,
+    opts: { archive: string; contextIndex: string; sessionEntries?: SessionEntry[] },
+  ) => Promise<{ id: string; cardIdMap: Array<[string, string]> }>;
   /** 锁定会话（压缩后只读，可分支） */
   lockSession: (id: string) => Promise<void>;
   /** 创建角色扮演会话（AI 扮演该角色，空白会话类型 + 自动开场自我介绍），返回新会话 id */
@@ -437,19 +441,38 @@ export const useSessionStore = create<SessionState>((set, get) => ({
         : source.sessionEntries,
     };
     // 复制前卷绑定卡作为续集基线（C2 包含 C1，各自独立；仅冒险会话有绑定卡）
+    const cardIdMap: Array<[string, string]> = [];
     if (session.kind !== "blank") {
       try {
         const cards = await loadSessionCharacterCards(source.id);
         for (const c of cards) {
-          await duplicateCharacterCard(c.characterCardId, id, c.worldBookId ?? null);
+          const nextId = await duplicateCharacterCard(c.characterCardId, id, c.worldBookId ?? null);
+          // 记录映射，压缩流程据此把旧卷角色状态搬到新卡上
+          if (nextId) cardIdMap.push([c.characterCardId, nextId]);
         }
       } catch (e) {
         console.warn("[continuation] copy baseline cards failed:", e);
       }
     }
     await insertSession(session);
-    set((st) => ({ sessions: [session, ...st.sessions], activeId: id }));
-    return id;
+    // 原卷没有档案时，把本次生成的档案写回原卷：这样多卷之后，链上的每一卷都有档案快照，
+    // 第 5 卷才能通过「首卷 + 最近两卷」看到第 1 卷的开局设定（已有档案的卷不覆盖，避免丢前史）
+    const backfillArchive = !source.archive;
+    set((st) => ({
+      sessions: [
+        session,
+        ...st.sessions.map((s) =>
+          backfillArchive && s.id === source.id ? { ...s, archive: opts.archive } : s,
+        ),
+      ],
+      activeId: id,
+    }));
+    if (backfillArchive) {
+      updateSession(source.id, { archive: opts.archive }).catch((e) =>
+        console.warn("[continuation] backfill source archive failed:", e),
+      );
+    }
+    return { id, cardIdMap };
   },
 
   lockSession: async (id) => {
