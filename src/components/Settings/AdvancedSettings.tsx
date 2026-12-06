@@ -36,7 +36,6 @@ const SEARCH_INDEX: Array<{ label: string; tab: AdvTab; keywords: string }> = [
   { label: "随机世界事件", tab: "plugins", keywords: "随机 世界 事件" },
   { label: "长故事自动整理（自动 / 询问 / 关闭）", tab: "plugins", keywords: "长故事 整理 压缩 自动" },
   { label: "场景与推荐执行模型", tab: "plugins", keywords: "场景 推荐 模型 快速" },
-  { label: "酒馆兼容 / 预设导入导出 / 世界书转规则书", tab: "plugins", keywords: "酒馆 SillyTavern 预设 世界书 规则书 导入 导出 兼容" },
   { label: "导出所选数据 / 加密密码", tab: "data", keywords: "导出 数据 加密 密码" },
   { label: "导入备份 / 选择分组", tab: "data", keywords: "导入 备份 恢复 分组" },
   { label: "WebDAV 地址 / 账号 / 云端备份 / 保留策略", tab: "data", keywords: "webdav 坚果云 云 同步 保留 备份" },
@@ -45,9 +44,6 @@ const SEARCH_INDEX: Array<{ label: string; tab: AdvTab; keywords: string }> = [
 ];
 
 export function AdvancedSettings({ onBack }: { onBack: () => void }) {
-  const setUiMode = useUIStore((s) => s.setUiMode);
-  const closeSettings = useUIStore((s) => s.closeSettings);
-  const setSimpleRoute = useUIStore((s) => s.setSimpleRoute);
   const readerFont = useUIStore((s) => s.readerFont);
   const setReaderFont = useUIStore((s) => s.setReaderFont);
   const [tab, setTab] = useState<AdvTab>("models");
@@ -149,15 +145,8 @@ export function AdvancedSettings({ onBack }: { onBack: () => void }) {
       </div>
 
       <div className="nx-adv-foot">
-        <button
-          className="nx-btn nx-btn--text"
-          onClick={() => {
-            setUiMode("classic");
-            setSimpleRoute("home");
-            closeSettings();
-          }}
-        >
-          切回经典界面
+        <button className="nx-btn nx-btn--text" onClick={onBack}>
+          返回设置
         </button>
       </div>
     </div>

@@ -755,7 +755,7 @@ function ProviderDetail({
               placeholder='输入 API Key，多个密钥使用逗号分隔'
               style={{
                 width: '100%', color: 'var(--seed-fg)', background: 'var(--seed-input-bg)',
-                fontSize: 'var(--fs-12)', padding: '10px 38px 10px 12px)', borderRadius: 14,
+                fontSize: 'var(--fs-12)', padding: '10px 38px 10px 12px', borderRadius: 11,
                 border: '1px solid var(--seed-border)', outline: 'none',
               }}
             />
@@ -793,7 +793,7 @@ function ProviderDetail({
               placeholder='https://api.example.com/v1'
               style={{
                 width: '100%', color: 'var(--seed-fg)', background: 'var(--seed-input-bg)',
-                fontSize: 'var(--fs-12)', padding: '10px 38px 10px 12px)', borderRadius: 14,
+                fontSize: 'var(--fs-12)', padding: '10px 38px 10px 12px', borderRadius: 11,
                 border: '1px solid var(--seed-border)', outline: 'none',
               }}
             />
