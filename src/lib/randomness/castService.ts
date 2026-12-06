@@ -1,0 +1,53 @@
+// 主要角色后台生成：抽签结果 → 模型合成 → 角色卡（仅生成，落库见 castWiring）。
+// 这里只依赖模型调用，不碰数据库，便于测试。
+
+import type { ApiMessage } from "@/providers/openai";
+import { generateCastCards, type GenerateCastResult } from "./castGenerate.ts";
+import type { SessionDraw } from "./draw.ts";
+
+type StreamFn = (
+  messages: ApiMessage[],
+  model: string,
+  baseUrl: string,
+  apiKey: string,
+  thinkingEnabled: boolean,
+  tools?: undefined,
+  signal?: AbortSignal,
+  params?: Record<string, unknown>,
+) => AsyncGenerator<{ content?: string }>;
+
+export interface ProviderLike {
+  model: string;
+  baseUrl: string;
+  apiKey: string;
+}
+
+export async function generateCastWithProvider(
+  draw: SessionDraw,
+  provider: ProviderLike,
+  stream: StreamFn,
+  signal?: AbortSignal,
+): Promise<GenerateCastResult> {
+  return generateCastCards({
+    draw,
+    complete: async (system, user) => {
+      let raw = "";
+      for await (const chunk of stream(
+        [
+          { role: "system", content: system },
+          { role: "user", content: user },
+        ],
+        provider.model,
+        provider.baseUrl,
+        provider.apiKey,
+        false,
+        undefined,
+        signal,
+        { temperature: 0.9 },
+      )) {
+        raw += chunk.content ?? "";
+      }
+      return raw;
+    },
+  });
+}

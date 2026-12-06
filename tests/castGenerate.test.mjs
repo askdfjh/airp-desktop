@@ -104,6 +104,49 @@ test("坏 JSON 不抛异常", () => {
   assert.ok(result.errors.length > 0);
 });
 
+test("首次只给出部分角色时，会再要一次完整结果", async () => {
+  const draw = drawSession({ seed: "castgen-4" });
+  const n = draw.cast.length;
+  let called = 0;
+  const result = await generateCastCards({
+    draw,
+    complete: async () => {
+      called++;
+      const count = called === 1 ? Math.max(1, n - 2) : n;
+      return JSON.stringify(Array.from({ length: count }, (_, i) => cardJson(i + 1)));
+    },
+  });
+  assert.equal(called, 2);
+  assert.equal(result.cards.length, n);
+});
+
+test("锚点超长时截断，且不破坏占位符", () => {
+  const state = applyStateDiff(emptyState("c1", "老陈"), {
+    address: "一个非常非常长的尊称称呼用于测试截断行为",
+    stance: "高度戒备并反复试探对方的来意与底牌",
+    known: ["一二三四五六七八九十一二三四五六七八九十", "甲乙丙丁戊己庚辛壬癸甲乙丙丁戊己庚辛壬癸"],
+    pending: ["必须查清楚账本最后落在谁手里这件事"],
+  });
+  const block = buildAnchorBlock([state], 60);
+  assert.ok(block.includes("{{user}}"), "占位符被截断破坏");
+  const line = block.split("\n")[1];
+  assert.ok(line.length <= 62, `单行 ${line.length} 字，超出预算`);
+});
+
+test("未决之事最多两条，重复项会被去掉", () => {
+  let state = applyStateDiff(emptyState("c1", "老陈"), { pending: ["A", "B", "C", "A"] });
+  assert.deepEqual(state.pending, ["A", "B", "C"].slice(0, 2));
+  state = applyStateDiff(state, { pending: ["B", "D"] });
+  assert.deepEqual(state.pending, ["B", "D"]);
+});
+
+test("状态数组里的非字符串会被忽略，单条过长会被截断", () => {
+  const long = "长".repeat(80);
+  const result = parseStateDiff(JSON.stringify({ c1: { known: ["有效", 3, null, "  ", long], stance: 5 } }), ["c1"]);
+  assert.deepEqual(result.diffs.c1.known, ["有效", "长".repeat(40)]);
+  assert.equal(result.diffs.c1.stance, undefined);
+});
+
 test("4-gram 能识别复读，放行正常新文本", () => {
   const prev = ["他慢慢把茶盏推过来，说了一句不相干的话，然后等着我接。"];
   assert.ok(maxOverlapRatio(prev[0], prev) > 0.9);

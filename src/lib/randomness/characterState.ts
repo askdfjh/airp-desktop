@@ -27,12 +27,12 @@ function cleanList(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
   return value
     .filter((item): item is string => typeof item === "string")
-    .map((item) => item.trim())
+    .map((item) => item.trim().slice(0, MAX_FIELD))
     .filter(Boolean);
 }
 
 function mergeList(base: string[], incoming: string[], max: number): string[] {
-  const merged = [...incoming, ...base].map((item) => item.trim()).filter(Boolean);
+  const merged = [...incoming, ...base].map((item) => item.trim().slice(0, MAX_FIELD)).filter(Boolean);
   return [...new Set(merged)].slice(0, max);
 }
 

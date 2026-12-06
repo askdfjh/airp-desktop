@@ -15,7 +15,10 @@ import { applyAbsolutePromptInjections, buildRelativePromptMessages, presetInjec
 import { bg } from "@/lib/bg";
 import { useProviderStore } from "@/stores/providerStore";
 import { useSessionStore, ensureSessionHydrated } from "@/stores/sessionStore";
-import { loadMessages, insertMessage, updateMessageContent, updateMessageThinking, updateMessageSceneAnalysis, updateMessageTokenUsage, deleteMessage as deleteMessageDb } from "@/lib/db";
+import { loadMessages, insertMessage, updateMessageContent, updateMessageThinking, updateMessageSceneAnalysis, updateMessageTokenUsage, deleteMessage as deleteMessageDb, loadCharacterStates } from "@/lib/db";
+import { buildAnchorBlock, type CharacterState } from "@/lib/randomness/characterState";
+import { refreshStatesForTurn } from "@/lib/randomness/stateWiring";
+import { shouldRewrite } from "@/lib/randomness/repetition";
 import { getBuiltinTools, executeBuiltinTool } from "@/tools/builtinTools";
 import { useMcpStore } from "@/stores/mcpStore";
 import { callTool as callMcpTool } from "@/lib/mcpClient";
@@ -225,6 +228,8 @@ export function useChat() {
   const activeProvider = providers.find((p) => p.id === activeProviderId);
   const activeWorldBook = useWorldStore((s) => s.activeBook);
   const [sessionCards, setSessionCards] = useState<LoadedExtractedCard[]>([]);
+  const [sessionStates, setSessionStates] = useState<CharacterState[]>([]);
+  const antiRepeatRef = useRef(false);
   // 父卷消息缓存（续集触发式注入用：切换会话时预加载）
   const parentMessagesRef = useRef<Message[]>([]);
   const activeGenPreset = useGenerationStore((s) =>
@@ -298,6 +303,12 @@ export function useChat() {
         }
       })
       .catch((e) => console.error("[db] loadSessionCharacterCards failed:", e));
+    // 角色状态锚点：只记录称呼/态度/已知/未决
+    loadCharacterStates(sid)
+      .then((rows) => {
+        if (!cancelled && isCurrentSession(sid)) setSessionStates(rows);
+      })
+      .catch((e) => console.error("[db] loadCharacterStates failed:", e));
     // 预加载父卷消息（续集触发式注入用）
     const pid = activeSession?.parentId ?? null;
     parentMessagesRef.current = [];
@@ -520,6 +531,19 @@ export function useChat() {
           result.push({ role: "system", content: charCtx });
         }
       }
+      // 角色状态锚点：只注入最近在场的最多两人，避免六人齐上
+      if (!sessionIsBlank && sessionStates.length > 0) {
+        const recentBlob = [...hist.slice(-6).map((m) => m.content), lastUserContent].join("\n");
+        let present = sessionStates.filter((s) => recentBlob.includes(s.name));
+        if (present.length === 0) present = sessionStates.slice(0, 2);
+        const anchor = buildAnchorBlock(present.slice(0, 2));
+        if (anchor) result.push({ role: "system", content: anchor });
+      }
+      // 上一轮被判为复读：本轮追加一条换表达的约束（用完即清）
+      if (antiRepeatRef.current) {
+        result.push({ role: "system", content: "上一段回复与前文措辞重复过多。本轮换一种表达，避免复用相同的句式、比喻和开场方式。" });
+        antiRepeatRef.current = false;
+      }
       // 当前场景 + 角色后台进展：取最近一条带 sceneAnalysis 的消息注入正文模型
       // （场景信息无条件注入保持连贯；后台进展玩家不可见，随 hiddenProgressOn 开关）
       if (!sessionIsBlank || session?.formatEnabled) {
@@ -604,7 +628,7 @@ export function useChat() {
       }
       return applyAbsolutePromptInjections(result, absoluteInjections);
     },
-    [activeSession, activeWorldBook, activeGenPreset, activeInjections, sessionCards],
+    [activeSession, activeWorldBook, activeGenPreset, activeInjections, sessionCards, sessionStates],
   );
 
   // 格式分析（独立请求）：按设置解析执行模型 → analyzeScene → 更新消息内存 + 入库。
@@ -889,6 +913,34 @@ export function useChat() {
 
             await persistMessageWrite(`message:${placeholderMsg.id}`, () => updateMessageContent(placeholderMsg.id, finalContent), "useChat:saveContent");
             if (finalThinking) await persistMessageWrite(`message:${placeholderMsg.id}`, () => updateMessageThinking(placeholderMsg.id, finalThinking), "useChat:saveThinking");
+            // 反重复：与最近两条助手回复的 4-gram 重合过高 → 下一轮追加换表达约束
+            {
+              const prevAssistant = apiMessages
+                .filter((m) => m.role === "assistant")
+                .slice(-2)
+                .map((m) => (typeof m.content === "string" ? m.content : ""));
+              if (prevAssistant.some(Boolean) && shouldRewrite(finalContent, prevAssistant)) {
+                antiRepeatRef.current = true;
+              }
+            }
+            // 每 6 条消息刷新一次角色状态（称呼/态度/已知/未决），失败不影响主流程
+            if (apiMessages.length % 6 === 0) {
+              void refreshStatesForTurn({
+                sessionId,
+                recentText: finalContent,
+                model: activeModel,
+                provider: { baseUrl: activeProvider.baseUrl, apiKey: activeProvider.apiKey },
+              })
+                .then((refreshed) => {
+                  if (refreshed.changed.length === 0 || !isCurrentSession(sessionId)) return;
+                  setSessionStates((prev) => {
+                    const map = new Map(prev.map((s) => [s.cardId, s]));
+                    for (const s of refreshed.changed) map.set(s.cardId, s);
+                    return [...map.values()];
+                  });
+                })
+                .catch((e) => console.error("[state] refresh failed:", e));
+            }
             // token 消耗估算（估算制：↑输入=apiMessages 文本，↓输出=正文+思考）
             const inputTokens = apiMessages.reduce(
               (t, m) => t + estimateTokens(typeof m.content === "string" ? m.content : JSON.stringify(m.content ?? "")),

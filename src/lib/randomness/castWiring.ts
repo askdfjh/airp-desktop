@@ -1,0 +1,59 @@
+// 主要角色落库：写卡 → 绑定会话 → 初始化状态。
+
+import type { CharacterCard } from "@/types";
+import { insertCharacterCard, insertSessionCharacterCard, saveCharacterStates } from "@/lib/db";
+import { emptyState, type CharacterState } from "./characterState.ts";
+import { generateCastWithProvider, type ProviderLike } from "./castService.ts";
+import type { GenerateCastResult } from "./castGenerate.ts";
+import type { SessionDraw } from "./draw.ts";
+import type { ApiMessage } from "@/providers/openai";
+
+type StreamFn = (
+  messages: ApiMessage[],
+  model: string,
+  baseUrl: string,
+  apiKey: string,
+  thinkingEnabled: boolean,
+  tools?: undefined,
+  signal?: AbortSignal,
+  params?: Record<string, unknown>,
+) => AsyncGenerator<{ content?: string }>;
+
+export interface PersistCastResult {
+  cardIds: string[];
+  states: CharacterState[];
+}
+
+export async function persistCast(
+  result: GenerateCastResult,
+  sessionId: string,
+  worldBookId?: string | null,
+): Promise<PersistCastResult> {
+  const cardIds: string[] = [];
+  const states: CharacterState[] = [];
+
+  for (const card of result.cards) {
+    await insertCharacterCard(card);
+    await insertSessionCharacterCard({ sessionId, characterCardId: card.id, worldBookId: worldBookId ?? null });
+    cardIds.push(card.id);
+    states.push(emptyState(card.id, card.name));
+  }
+  if (states.length > 0) await saveCharacterStates(sessionId, states);
+  return { cardIds, states };
+}
+
+/** 一步到位：生成 + 落库（主要角色默认走这里） */
+export async function generateAndPersistCast(params: {
+  draw: SessionDraw;
+  provider: ProviderLike;
+  sessionId: string;
+  worldBookId?: string | null;
+  stream: StreamFn;
+  signal?: AbortSignal;
+}): Promise<{ cards: CharacterCard[]; errors: string[] }> {
+  const result = await generateCastWithProvider(params.draw, params.provider, params.stream, params.signal);
+  if (result.cards.length > 0) {
+    await persistCast(result, params.sessionId, params.worldBookId);
+  }
+  return { cards: result.cards, errors: result.errors };
+}

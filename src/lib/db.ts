@@ -352,6 +352,25 @@ const MIGRATIONS: Migration[] = [
       await tryAlter(d, `ALTER TABLE character_cards ADD COLUMN origin TEXT;`);
     },
   },
+  {
+    version: 7,
+    description: "角色状态：称呼 / 态度 / 已知 / 未决",
+    up: async (d) => {
+      await d.execute(
+        `CREATE TABLE IF NOT EXISTS character_states (
+          sessionId TEXT NOT NULL,
+          cardId TEXT NOT NULL,
+          name TEXT NOT NULL,
+          address TEXT NOT NULL DEFAULT '你',
+          stance TEXT NOT NULL DEFAULT '初次见面',
+          known TEXT NOT NULL DEFAULT '[]',
+          pending TEXT NOT NULL DEFAULT '[]',
+          updatedAt INTEGER NOT NULL,
+          PRIMARY KEY (sessionId, cardId)
+        );`
+      );
+    },
+  },
 ];
 
 /** 只执行比当前 user_version 新的迁移；失败记录日志并提示用户（数据库保持可用）。 */
@@ -1013,6 +1032,7 @@ export async function purgeCharacterCard(id: string): Promise<void> {
     [id, now]
   );
   await getDb().execute("DELETE FROM session_character_cards WHERE characterCardId = $1;", [id]);
+  await getDb().execute("DELETE FROM character_states WHERE cardId = $1;", [id]);
   await getDb().execute("DELETE FROM character_cards WHERE id = $1;", [id]);
   await addSyncTombstone(id, "character_cards");
 }
@@ -1331,6 +1351,52 @@ export async function insertSessionCharacterCard(b: {
     "INSERT INTO session_character_cards (id, sessionId, characterCardId, worldBookId, createdAt) VALUES ($1, $2, $3, $4, $5);",
     [crypto.randomUUID(), b.sessionId, b.characterCardId, b.worldBookId ?? null, Date.now()]
   );
+}
+
+export interface CharacterStateRecord {
+  cardId: string;
+  name: string;
+  address: string;
+  stance: string;
+  known: string[];
+  pending: string[];
+  updatedAt: number;
+}
+
+function safeStringArray(raw?: string | null): string[] {
+  try {
+    const parsed = JSON.parse(raw || "[]");
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function loadCharacterStates(sessionId: string): Promise<CharacterStateRecord[]> {
+  const rows = await getDb().select<{
+    cardId: string; name: string; address: string; stance: string; known: string; pending: string; updatedAt: number;
+  }[]>(
+    "SELECT cardId, name, address, stance, known, pending, updatedAt FROM character_states WHERE sessionId = $1 ORDER BY updatedAt DESC;",
+    [sessionId]
+  );
+  return rows.map((r) => ({
+    cardId: r.cardId,
+    name: r.name,
+    address: r.address,
+    stance: r.stance,
+    known: safeStringArray(r.known),
+    pending: safeStringArray(r.pending),
+    updatedAt: r.updatedAt,
+  }));
+}
+
+export async function saveCharacterStates(sessionId: string, states: readonly CharacterStateRecord[]): Promise<void> {
+  for (const s of states) {
+    await getDb().execute(
+      "INSERT INTO character_states (sessionId, cardId, name, address, stance, known, pending, updatedAt) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT(sessionId, cardId) DO UPDATE SET name = $3, address = $4, stance = $5, known = $6, pending = $7, updatedAt = $8;",
+      [sessionId, s.cardId, s.name, s.address, s.stance, JSON.stringify(s.known), JSON.stringify(s.pending), s.updatedAt]
+    );
+  }
 }
 
 /** 复制提取卡到目标会话（续集基线：C2 复制 C1 的卡，新 id 独立），返回新卡 id。 */
@@ -2360,7 +2426,7 @@ export async function mergeCharacterCards(
   const defaults = {
     name: "", description: "", systemPrompt: "", emoji: "🎭", tags: "[]", isBuiltin: 0, createdAt: 0, updatedAt: 0,
     personality: "", scenario: "", firstMes: "", mesExample: "", worldBookId: null, characterBookEntries: "[]",
-    isExtracted: 0, triggerWords: "[]", deleted: 0, deletedAt: null,
+    isExtracted: 0, triggerWords: "[]", origin: null, deleted: 0, deletedAt: null,
   };
   const validRows = rows.filter((row) =>
     !!row && typeof row === "object" && row.id != null &&
