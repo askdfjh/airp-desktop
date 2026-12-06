@@ -345,6 +345,13 @@ const MIGRATIONS: Migration[] = [
       await tryAlter(d, `ALTER TABLE world_book_entries ADD COLUMN injection TEXT NOT NULL DEFAULT '{}';`);
     },
   },
+  {
+    version: 6,
+    description: "角色卡来源标记：合成卡不被压缩提取覆盖",
+    up: async (d) => {
+      await tryAlter(d, `ALTER TABLE character_cards ADD COLUMN origin TEXT;`);
+    },
+  },
 ];
 
 /** 只执行比当前 user_version 新的迁移；失败记录日志并提示用户（数据库保持可用）。 */
@@ -900,6 +907,7 @@ export interface CharacterCardRow {
   worldBookId?: string | null;
   characterBookEntries?: string | null;
   isExtracted?: number | null;
+  origin?: string | null;
   triggerWords?: string | null;
   deletedAt?: number | null;
 }
@@ -927,6 +935,7 @@ function rowToCharacterCard(r: CharacterCardRow): CharacterCard {
     worldBookId: r.worldBookId ?? undefined,
     characterBookEntries: r.characterBookEntries ? (JSON.parse(r.characterBookEntries) as WorldBookEntry[]) : undefined,
     isExtracted: r.isExtracted === 1 ? true : undefined,
+    origin: r.origin === "synthesized" || r.origin === "extracted" ? r.origin : undefined,
     triggerWords: r.triggerWords ? (JSON.parse(r.triggerWords) as string[]) : undefined,
     deletedAt: r.deletedAt ?? undefined,
     createdAt: r.createdAt,
@@ -936,17 +945,17 @@ function rowToCharacterCard(r: CharacterCardRow): CharacterCard {
 
 export async function insertCharacterCard(c: CharacterCard): Promise<void> {
   await getDb().execute(
-    "INSERT INTO character_cards (id, name, description, systemPrompt, emoji, tags, isBuiltin, createdAt, updatedAt, personality, scenario, firstMes, mesExample, worldBookId, characterBookEntries, isExtracted, triggerWords) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17);",
+    "INSERT INTO character_cards (id, name, description, systemPrompt, emoji, tags, isBuiltin, createdAt, updatedAt, personality, scenario, firstMes, mesExample, worldBookId, characterBookEntries, isExtracted, triggerWords, origin) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18);",
     [
       c.id, c.name, c.description, c.systemPrompt, c.emoji, JSON.stringify(c.tags), c.isBuiltin ? 1 : 0,
       c.createdAt, c.updatedAt, c.personality ?? "", c.scenario ?? "", c.firstMes ?? "", c.mesExample ?? "",
       c.worldBookId ?? null, c.characterBookEntries ? JSON.stringify(c.characterBookEntries) : "[]",
-      c.isExtracted ? 1 : 0, JSON.stringify(c.triggerWords ?? []),
+      c.isExtracted ? 1 : 0, JSON.stringify(c.triggerWords ?? []), c.origin ?? null,
     ]
   );
 }
 
-export async function updateCharacterCard(id: string, fields: { name?: string; description?: string; systemPrompt?: string; emoji?: string; tags?: string[]; updatedAt?: number; personality?: string; scenario?: string; worldBookId?: string | null; characterBookEntries?: WorldBookEntry[]; isExtracted?: boolean; triggerWords?: string[] }): Promise<void> {
+export async function updateCharacterCard(id: string, fields: { name?: string; description?: string; systemPrompt?: string; emoji?: string; tags?: string[]; updatedAt?: number; personality?: string; scenario?: string; worldBookId?: string | null; characterBookEntries?: WorldBookEntry[]; isExtracted?: boolean; origin?: "synthesized" | "extracted"; triggerWords?: string[] }): Promise<void> {
   const sets: string[] = [];
   const values: (string | number | null)[] = [];
   if (fields.name !== undefined) { sets.push("name = $" + (sets.length + 1)); values.push(fields.name); }
@@ -959,6 +968,7 @@ export async function updateCharacterCard(id: string, fields: { name?: string; d
   if (fields.worldBookId !== undefined) { sets.push("worldBookId = $" + (sets.length + 1)); values.push(fields.worldBookId ?? null); }
   if (fields.characterBookEntries !== undefined) { sets.push("characterBookEntries = $" + (sets.length + 1)); values.push(JSON.stringify(fields.characterBookEntries)); }
   if (fields.isExtracted !== undefined) { sets.push("isExtracted = $" + (sets.length + 1)); values.push(fields.isExtracted ? 1 : 0); }
+  if (fields.origin !== undefined) { sets.push("origin = $" + (sets.length + 1)); values.push(fields.origin); }
   if (fields.triggerWords !== undefined) { sets.push("triggerWords = $" + (sets.length + 1)); values.push(JSON.stringify(fields.triggerWords)); }
   const ts = fields.updatedAt ?? Date.now();
   sets.push("updatedAt = $" + (sets.length + 1));
@@ -1301,9 +1311,9 @@ export interface SessionCharacterCardRow {
 /** 加载某会话绑定的全部提取角色卡绑定（含角色卡信息，供注入用）。 */
 export async function loadSessionCharacterCards(
   sessionId: string
-): Promise<(SessionCharacterCardRow & { name: string; triggerWords: string; systemPrompt: string; description: string; tags: string })[]> {
+): Promise<(SessionCharacterCardRow & { name: string; triggerWords: string; systemPrompt: string; description: string; tags: string; origin: string | null })[]> {
   return await getDb().select(
-    `SELECT scc.*, cc.name, cc.triggerWords, cc.systemPrompt, cc.description, cc.tags
+    `SELECT scc.*, cc.name, cc.triggerWords, cc.systemPrompt, cc.description, cc.tags, cc.origin
      FROM session_character_cards scc
      JOIN character_cards cc ON cc.id = scc.characterCardId
      WHERE scc.sessionId = $1 AND cc.deleted = 0
@@ -1335,7 +1345,7 @@ export async function duplicateCharacterCard(cardId: string, sessionId: string, 
   const newId = "ccx_" + now + "_" + Math.random().toString(36).slice(2, 8);
   const json = (v: unknown, fb: string) => (typeof v === "string" ? v : fb);
   await getDb().execute(
-    "INSERT INTO character_cards (id, name, description, systemPrompt, emoji, tags, isBuiltin, createdAt, updatedAt, personality, scenario, worldBookId, characterBookEntries, isExtracted, triggerWords) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15);",
+    "INSERT INTO character_cards (id, name, description, systemPrompt, emoji, tags, isBuiltin, createdAt, updatedAt, personality, scenario, worldBookId, characterBookEntries, isExtracted, triggerWords, origin) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16);",
     [
       newId,
       json(row.name, "角色"),
@@ -1352,6 +1362,7 @@ export async function duplicateCharacterCard(cardId: string, sessionId: string, 
       json(row.characterBookEntries, "[]"),
       1,
       json(row.triggerWords, "[]"),
+      (row.origin as string | null) ?? null,
     ]
   );
   await insertSessionCharacterCard({ sessionId, characterCardId: newId, worldBookId });
@@ -2345,7 +2356,7 @@ export async function mergeCharacterCards(
   const db = getDb();
   await applySyncTombstones(toTombstoneList(tombstones));
   const cutoffs = await loadTombstoneCutoffs();
-  const columns = ["id", "name", "description", "systemPrompt", "emoji", "tags", "isBuiltin", "createdAt", "updatedAt", "personality", "scenario", "firstMes", "mesExample", "worldBookId", "characterBookEntries", "isExtracted", "triggerWords", "deleted", "deletedAt"];
+  const columns = ["id", "name", "description", "systemPrompt", "emoji", "tags", "isBuiltin", "createdAt", "updatedAt", "personality", "scenario", "firstMes", "mesExample", "worldBookId", "characterBookEntries", "isExtracted", "triggerWords", "origin", "deleted", "deletedAt"];
   const defaults = {
     name: "", description: "", systemPrompt: "", emoji: "🎭", tags: "[]", isBuiltin: 0, createdAt: 0, updatedAt: 0,
     personality: "", scenario: "", firstMes: "", mesExample: "", worldBookId: null, characterBookEntries: "[]",

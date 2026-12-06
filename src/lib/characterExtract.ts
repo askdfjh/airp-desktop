@@ -401,11 +401,13 @@ export async function saveExtractedCharacters(
       } catch {
         existingTags = [];
       }
+      // 合成卡的底线与拒绝方式是防附和依据，压缩提取不得覆盖 systemPrompt
+      const keepSyntheticPrompt = existing.origin === "synthesized";
       await updateCharacterCard(existing.characterCardId, {
         description,
         personality: info.personality,
         scenario: info.currentStatus,
-        systemPrompt: buildCharacterCardContent(info),
+        ...(keepSyntheticPrompt ? {} : { systemPrompt: buildCharacterCardContent(info) }),
         tags: [...existingTags.filter((t) => t !== "提取"), "提取"],
         worldBookId,
         isExtracted: true,
@@ -423,6 +425,7 @@ export async function saveExtractedCharacters(
         tags: ["提取"],
         isBuiltin: false,
         isExtracted: true,
+        origin: "extracted",
         triggerWords,
         personality: info.personality,
         scenario: info.currentStatus,

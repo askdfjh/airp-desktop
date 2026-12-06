@@ -210,6 +210,8 @@ export interface CharacterCard {
   characterBookEntries?: WorldBookEntry[];
   // 长对话压缩提取来源标记 + 出场触发词（角色名/别称）
   isExtracted?: boolean;
+  /** 卡的来源：合成卡（底线与拒绝方式不可被压缩流程覆盖）/ 提取卡 */
+  origin?: "synthesized" | "extracted";
   triggerWords?: string[];
   // 回收站：软删除时间（仅回收站列表可见）
   deletedAt?: number;

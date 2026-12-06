@@ -1,0 +1,57 @@
+// 主要角色默认后台批量生成：一次抽签 → 一次合成 → 落成角色卡，不阻塞开场。
+// 模型调用由调用方注入，便于测试与切换供应商。
+
+import type { CharacterCard } from "@/types";
+import { buildCardPrompt, parseCardResponse, toCharacterCard, type CardDraft } from "./cardPrompt.ts";
+import type { SessionDraw } from "./draw.ts";
+
+export interface GenerateCastOptions {
+  draw: SessionDraw;
+  /** 注入的模型调用：返回原始文本 */
+  complete: (system: string, user: string) => Promise<string>;
+  worldBookId?: string | null;
+  attempts?: number;
+}
+
+export interface GenerateCastResult {
+  cards: CharacterCard[];
+  drafts: CardDraft[];
+  errors: string[];
+  attempts: number;
+}
+
+export async function generateCastCards(options: GenerateCastOptions): Promise<GenerateCastResult> {
+  const { draw, complete, worldBookId = null } = options;
+  const maxAttempts = Math.max(1, options.attempts ?? 2);
+  const prompt = buildCardPrompt(draw);
+
+  let best: GenerateCastResult = { cards: [], drafts: [], errors: [], attempts: 0 };
+  let lastError = "";
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    let raw = "";
+    try {
+      raw = await complete(prompt.system, prompt.user);
+    } catch (error) {
+      lastError = `第 ${attempt} 次调用失败：${(error as Error).message}`;
+      best = { cards: [], drafts: [], errors: [lastError], attempts: attempt };
+      continue;
+    }
+
+    const parsed = parseCardResponse(raw, draw.cast.length);
+    if (parsed.cards.length > best.cards.length) {
+      best = {
+        cards: parsed.cards.map((draft) => toCharacterCard(draft, draw, worldBookId)),
+        drafts: parsed.cards,
+        errors: parsed.errors,
+        attempts: attempt,
+      };
+    }
+    if (parsed.cards.length === draw.cast.length && parsed.errors.length === 0) break;
+  }
+
+  if (best.cards.length === 0 && best.errors.length === 0) {
+    best.errors = [lastError || "模型没有产出可用的角色卡"];
+  }
+  return best;
+}

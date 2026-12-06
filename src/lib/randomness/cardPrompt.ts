@@ -177,6 +177,7 @@ export function toCharacterCard(draft: CardDraft, draw: SessionDraw, worldBookId
     emoji: "📖",
     tags: [draw.stage.label],
     isBuiltin: false,
+    origin: "synthesized",
     personality: draft.identity,
     scenario: `${draw.stage.label}，核心资源：${draw.stage.currency}`,
     firstMes: draft.opening,
