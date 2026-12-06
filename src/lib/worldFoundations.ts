@@ -5,6 +5,8 @@ export type WorldBaseId =
   | "future"
   | "otherworld"
   | "infinite"
+  | "apocalypse"
+  | "mythos"
   | "custom";
 
 export interface WorldFoundation {
@@ -57,6 +59,18 @@ export const WORLD_FOUNDATIONS: WorldFoundation[] = [
     description: "副本、任务、轮回、倒计时与通关规则的通用底座。",
     builtinBookId: "wb-builtin-infinite",
     aliases: ["无限", "副本", "轮回", "任务"],
+  },
+  {
+    id: "apocalypse",
+    label: "末世",
+    description: "灾变之后的资源枯竭、秩序崩塌与生存优先的通用底座。",
+    aliases: ["末世", "废土", "灾变", "末日", "丧尸"],
+  },
+  {
+    id: "mythos",
+    label: "怪谈",
+    description: "不可名状之物、规则禁忌、民俗禁忌与认知崩坏的通用底座。",
+    aliases: ["怪谈", "克苏鲁", "灵异", "超自然", "禁忌"],
   },
   {
     id: "custom",
