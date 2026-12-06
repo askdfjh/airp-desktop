@@ -1,0 +1,189 @@
+// 角色卡合成：模型只负责"把抽到的硬参数写成自洽的人"，不负责想设定。
+// 设定来自代码抽取，模型越界即视为失败，避免随机性又交回给训练语料。
+
+import { formatDrawBrief, type SessionDraw } from "./draw.ts";
+import { renderSketch, type Sketch } from "./skeleton.ts";
+import type { CharacterCard } from "@/types";
+
+export interface CardDraft {
+  name: string;
+  identity: string;
+  /** 独立于 {{user}} 的目标 */
+  goal: string;
+  /** 防附和铁律：不可退让的底线 */
+  redLine: string;
+  /** 遇到分歧时的具体做法（拒绝 / 冷处理） */
+  refusalStyle: string;
+  /** 两组"用户试图说服 → 角色拒绝"的示范 */
+  examples: [string, string];
+  /** 100~200 字的微观瞬间开场 */
+  opening: string;
+  quirk: string;
+  triggers: string[];
+}
+
+export interface SynthesisPrompt {
+  system: string;
+  user: string;
+}
+
+/** 套路词与顺从句：命中即重写 */
+export const BANNED_PHRASES: readonly string[] = [
+  "蝼蚁",
+  "强者为尊",
+  "弱肉强食",
+  "眼中闪过一丝",
+  "你说得对",
+  "我完全理解你的感受",
+  "三年之期",
+  "系统提示音",
+];
+
+const SYSTEM = `你是角色卡合成器。只能把用户给出的硬参数写成角色，不得新增身份、技能、背景或关系。
+硬性要求：
+1. 每个角色必须有一个与 {{user}} 无关的独立目标，写清他/她要什么、为此愿意付出什么。
+2. 必须给出不可退让的底线，以及遇到分歧时的具体拒绝方式（拒答、反问、冷处理、转开话题都行，但不能妥协）。
+3. 每个角色写两组示范：{{user}} 试图说服或套近乎，角色明确拒绝或冷处理。禁止写"你说得对""我理解你"这类顺从句。
+4. 角色个人逻辑优先于世界观常规风气；不许所有人都变成同一种"慕强"腔调。
+5. 开场白 100~200 字，只写当下这一瞬间，不回顾前情、不总结、不替 {{user}} 行动。
+6. 禁止使用：${BANNED_PHRASES.join("、")}。
+7. 只输出 JSON 数组，不要解释、不要 Markdown 代码块。`;
+
+function buildUserPrompt(draw: SessionDraw, sketch: Sketch): string {
+  const castList = draw.cast
+    .map((member, index) => `${index + 1}. ${member.slotLabel}`)
+    .join("\n");
+
+  return `【硬参数】
+${formatDrawBrief(draw)}
+
+【当前局势】
+${sketch.worldState}
+暗线：${sketch.secret}
+
+【要写的角色】共 ${draw.cast.length} 个，顺序与下列功能位一致：
+${castList}
+
+【输出格式】严格按此结构输出数组，字段一个都不能少：
+[
+  {
+    "name": "角色名（不要用网文高频名，不要与其它角色同姓）",
+    "identity": "具体身份，必须来自上面的功能位与舞台",
+    "goal": "独立目标，与 {{user}} 无关",
+    "redLine": "不可退让的底线",
+    "refusalStyle": "遇到分歧时的具体做法",
+    "examples": ["{{user}}：……\\n角色：……", "{{user}}：……\\n角色：……"],
+    "opening": "100~200 字的当下瞬间",
+    "quirk": "随身物与相关动作",
+    "triggers": ["触发这个词或地点时该角色才登场"]
+  }
+]`;
+}
+
+export function buildCardPrompt(draw: SessionDraw, sketch: Sketch = renderSketch(draw)): SynthesisPrompt {
+  return { system: SYSTEM, user: buildUserPrompt(draw, sketch) };
+}
+
+function extractJsonArray(raw: string): unknown {
+  const cleaned = raw.replace(/```(?:json)?/gi, "").trim();
+  const start = cleaned.indexOf("[");
+  const end = cleaned.lastIndexOf("]");
+  if (start === -1 || end === -1 || end <= start) throw new Error("响应里没有 JSON 数组");
+  return JSON.parse(cleaned.slice(start, end + 1));
+}
+
+function textOf(value: unknown): string {
+  return typeof value === "string" ? value.trim() : "";
+}
+
+export interface ParseResult {
+  cards: CardDraft[];
+  errors: string[];
+}
+
+export function parseCardResponse(raw: string, expected: number): ParseResult {
+  const errors: string[] = [];
+  let parsed: unknown;
+  try {
+    parsed = extractJsonArray(raw);
+  } catch (error) {
+    return { cards: [], errors: [`JSON 解析失败：${(error as Error).message}`] };
+  }
+  if (!Array.isArray(parsed)) return { cards: [], errors: ["响应不是数组"] };
+  if (parsed.length !== expected) errors.push(`应有 ${expected} 个角色，实际 ${parsed.length} 个`);
+
+  const cards: CardDraft[] = [];
+  parsed.forEach((item, index) => {
+    const record = (item ?? {}) as Record<string, unknown>;
+    const label = `第 ${index + 1} 个角色`;
+    const before = errors.length;
+    const name = textOf(record.name);
+    const identity = textOf(record.identity);
+    const goal = textOf(record.goal);
+    const redLine = textOf(record.redLine);
+    const refusalStyle = textOf(record.refusalStyle);
+    const opening = textOf(record.opening);
+    const quirk = textOf(record.quirk);
+    const examplesRaw = Array.isArray(record.examples) ? record.examples.map(textOf) : [];
+    const triggers = Array.isArray(record.triggers) ? record.triggers.map(textOf).filter(Boolean) : [];
+
+    if (!name) errors.push(`${label} 缺名字`);
+    if (!identity) errors.push(`${label} 缺身份`);
+    if (!goal) errors.push(`${label} 缺独立目标`);
+    if (!redLine) errors.push(`${label} 缺底线`);
+    if (!refusalStyle) errors.push(`${label} 缺拒绝方式`);
+    if (!quirk) errors.push(`${label} 缺怪癖`);
+    if (triggers.length === 0) errors.push(`${label} 缺触发词`);
+    if (examplesRaw.length < 2) errors.push(`${label} 示范不足两组`);
+    if (opening.length < 100 || opening.length > 200) errors.push(`${label} 开场白 ${opening.length} 字，超出 100~200`);
+
+    const blob = [name, identity, goal, redLine, refusalStyle, opening, ...examplesRaw].join("");
+    for (const phrase of BANNED_PHRASES) {
+      if (blob.includes(phrase)) errors.push(`${label} 命中禁用词「${phrase}」`);
+    }
+
+    if (errors.length === before) {
+      cards.push({
+        name,
+        identity,
+        goal,
+        redLine,
+        refusalStyle,
+        examples: [examplesRaw[0] ?? "", examplesRaw[1] ?? ""],
+        opening,
+        quirk,
+        triggers,
+      });
+    }
+  });
+
+  return { cards, errors };
+}
+
+function newId(): string {
+  const c = globalThis.crypto;
+  if (c && typeof c.randomUUID === "function") return c.randomUUID();
+  return `card-${Date.now().toString(36)}-${Math.floor(Math.random() * 1e6).toString(36)}`;
+}
+
+/** 把合成结果映射成应用现有的 CharacterCard，字段一一对应 */
+export function toCharacterCard(draft: CardDraft, draw: SessionDraw, worldBookId?: string | null): CharacterCard {
+  const now = Date.now();
+  return {
+    id: newId(),
+    name: draft.name,
+    description: `${draft.identity}。目标：${draft.goal}`,
+    systemPrompt: `底线：${draft.redLine}\n面对分歧：${draft.refusalStyle}\n角色个人逻辑优先于世界观常规风气，不因 {{user}} 的劝说而妥协。`,
+    emoji: "📖",
+    tags: [draw.stage.label],
+    isBuiltin: false,
+    personality: draft.identity,
+    scenario: `${draw.stage.label}，核心资源：${draw.stage.currency}`,
+    firstMes: draft.opening,
+    mesExample: draft.examples.join("\n\n"),
+    worldBookId: worldBookId ?? null,
+    triggerWords: draft.triggers,
+    createdAt: now,
+    updatedAt: now,
+  };
+}
