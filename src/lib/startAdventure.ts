@@ -23,6 +23,7 @@ import {
 } from "@/lib/worldAudience";
 import { buildOpeningBrief, formatOpeningBrief, openingBriefDirective, pickRandom, randomAudience } from "@/lib/openingRandomizer";
 import { resolveAutoStylePresetId } from "@/lib/styleMatcher";
+import { autoGenerateCast } from "@/lib/randomness/autoCast";
 
 /** 开局参数（规范 UI3-2）：原来由 uiStore 的 selected* 字段读取，改为显式传入 */
 export interface StartAdventureOptions {
@@ -274,6 +275,10 @@ export async function startAdventure(opts: StartAdventureOptions): Promise<strin
   if (openingMessage) {
     ui.setPendingOpeningMessage(openingMessage);
   }
+  // 主要角色默认后台生成：不阻塞第一幕；未配置服务商或生成失败都不影响开局
+  void autoGenerateCast({ sessionId: session.id, worldBaseId: foundation.id }).catch((e) =>
+    console.error("[cast] 后台生成主要角色失败:", e)
+  );
   return session.id;
 }
 

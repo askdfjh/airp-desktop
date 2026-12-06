@@ -6,6 +6,7 @@ import { generateCastWithProvider } from "../src/lib/randomness/castService.ts";
 import { buildStatePrompt, refreshCharacterStates } from "../src/lib/randomness/stateService.ts";
 import { buildAnchorBlock, emptyState } from "../src/lib/randomness/characterState.ts";
 import { shouldRewrite } from "../src/lib/randomness/repetition.ts";
+import { BASE_STAGES } from "../src/lib/randomness/baseStages.ts";
 
 const OPENING = "夜里风穿过回廊，灯芯晃了一下。".repeat(8);
 
@@ -29,6 +30,18 @@ function fakeStream(text) {
     yield { content: text.slice(Math.floor(text.length / 2)) };
   };
 }
+
+test("底座→舞台映射里的每个舞台都能直接开局", () => {
+  for (const [base, stages] of Object.entries(BASE_STAGES)) {
+    assert.ok(stages.length > 0, `${base} 没有可用舞台`);
+    for (const stageId of stages) {
+      const draw = drawSession({ stageId, seed: `${base}-${stageId}` });
+      assert.equal(draw.stage.id, stageId, `${base} 映射的 ${stageId} 抽签失败`);
+      assert.ok(draw.cast.length >= 4 && draw.cast.length <= 6);
+      assert.ok(draw.mechanics.length <= 2);
+    }
+  }
+});
 
 test("整条链路：抽签 → 角色卡 → 多轮状态 → 锚点 → 复读判定", async () => {
   const draw = drawSession({ seed: "pipeline-1" });

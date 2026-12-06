@@ -230,6 +230,29 @@ export function useChat() {
   const [sessionCards, setSessionCards] = useState<LoadedExtractedCard[]>([]);
   const [sessionStates, setSessionStates] = useState<CharacterState[]>([]);
   const antiRepeatRef = useRef(false);
+  // 后台生成主要角色完成后，重新加载角色卡与状态（否则本轮会话看不到新卡）
+  useEffect(() => {
+    const onCastUpdated = (event: Event) => {
+      const detail = (event as CustomEvent<{ sessionId?: string }>).detail;
+      const sid = useSessionStore.getState().activeId;
+      if (!sid) return;
+      if (detail?.sessionId && detail.sessionId !== sid) return;
+      loadSessionCharacterCards(sid)
+        .then((rows) => setSessionCards(rows.map((r) => ({
+          characterCardId: r.characterCardId,
+          name: r.name,
+          triggerWords: r.triggerWords ?? "[]",
+          systemPrompt: r.systemPrompt,
+          description: r.description,
+        }))))
+        .catch((e) => console.error("[db] reload session cards failed:", e));
+      loadCharacterStates(sid)
+        .then((rows) => setSessionStates(rows))
+        .catch((e) => console.error("[db] reload character states failed:", e));
+    };
+    window.addEventListener("narra:cast-updated", onCastUpdated);
+    return () => window.removeEventListener("narra:cast-updated", onCastUpdated);
+  }, []);
   // 父卷消息缓存（续集触发式注入用：切换会话时预加载）
   const parentMessagesRef = useRef<Message[]>([]);
   const activeGenPreset = useGenerationStore((s) =>

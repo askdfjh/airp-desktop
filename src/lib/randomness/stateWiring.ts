@@ -30,7 +30,7 @@ export async function refreshStatesForTurn(params: {
         false,
         undefined,
         undefined,
-        { temperature: 0.3 },
+        { temperature: 0.3, max_tokens: 400 },
       )) {
         raw += chunk.content;
       }

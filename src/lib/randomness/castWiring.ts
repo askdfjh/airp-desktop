@@ -39,6 +39,10 @@ export async function persistCast(
     states.push(emptyState(card.id, card.name));
   }
   if (states.length > 0) await saveCharacterStates(sessionId, states);
+  // 后台生成完成时通知正在打开的会话重新加载角色卡与状态（不依赖轮询）
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent("narra:cast-updated", { detail: { sessionId } }));
+  }
   return { cardIds, states };
 }
 
