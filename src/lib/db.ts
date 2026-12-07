@@ -232,7 +232,7 @@ export async function initDb(): Promise<void> {
     );
   `);
   // 启动时清理历史遗留的孤儿关联数据（部分表没有指向 sessions 的外键）
-  for (const t of ["session_characters", "session_character_cards", "character_arcs", "messages", "favorites"]) {
+  for (const t of ["session_characters", "session_character_cards", "character_arcs", "character_states", "messages", "favorites"]) {
     await db.execute(`DELETE FROM ${t} WHERE sessionId NOT IN (SELECT id FROM sessions);`).catch((e) => {
       logError("[db] orphan cleanup failed: " + t, String(e));
     });
@@ -509,6 +509,16 @@ function parseStringArray(raw: string | null | undefined): string[] | undefined 
   }
 }
 
+/** 解析 JSON；坏值（历史数据/导入/损坏行）降级为 fallback，避免一条坏行让整表加载失败。 */
+function parseJsonSafe<T>(raw: string | null | undefined, fallback: T): T {
+  if (!raw) return fallback;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
 function rowToMessage(r: MessageRow): Message {
   return {
     id: r.id,
@@ -516,11 +526,11 @@ function rowToMessage(r: MessageRow): Message {
     role: r.role as Message["role"],
     content: r.content,
     thinking: r.thinking ?? undefined,
-    images: r.images ? (JSON.parse(r.images) as string[]) : undefined,
+    images: parseJsonSafe<string[] | undefined>(r.images, undefined),
     opening: r.opening === 1 ? true : undefined,
     tools: parseStringArray(r.tools),
     sceneAnalysis: r.sceneAnalysis ?? null,
-    tokenUsage: r.tokenUsage ? (JSON.parse(r.tokenUsage) as { input: number; output: number }) : null,
+    tokenUsage: parseJsonSafe<{ input: number; output: number } | null>(r.tokenUsage, null),
     createdAt: r.createdAt,
   };
 }
@@ -946,7 +956,7 @@ function rowToCharacterCard(r: CharacterCardRow): CharacterCard {
     description: r.description,
     systemPrompt: r.systemPrompt,
     emoji: r.emoji,
-    tags: JSON.parse(r.tags || "[]"),
+    tags: parseJsonSafe<string[]>(r.tags, []),
     isBuiltin: r.isBuiltin === 1,
     personality: r.personality ?? undefined,
     scenario: r.scenario ?? undefined,
@@ -1104,7 +1114,7 @@ export async function loadCharacters(): Promise<Character[]> {
     appearance: r.appearance,
     personality: r.personality,
     background: r.background,
-    tags: JSON.parse(r.tags || "[]"),
+    tags: parseJsonSafe<string[]>(r.tags, []),
     avatar: r.avatar ?? undefined,
     isBuiltin: r.isBuiltin === 1,
     createdAt: r.createdAt,
@@ -1481,7 +1491,7 @@ export async function loadMcpServers(): Promise<McpServer[]> {
     name: r.name,
     url: r.url,
     transportType: r.transportType as McpServer["transportType"],
-    config: JSON.parse(r.config || "{}"),
+    config: parseJsonSafe<Record<string, unknown>>(r.config, {}),
     status: r.status as McpServer["status"],
     createdAt: r.createdAt,
     updatedAt: r.updatedAt,
@@ -1650,7 +1660,7 @@ function mapWorldBook(r: WorldBookRow, entries?: WorldBookEntry[]): WorldBook {
     name: r.name,
     theme: r.theme || "",
     description: r.description || "",
-    tags: JSON.parse(r.tags || "[]"),
+    tags: parseJsonSafe<string[]>(r.tags, []),
     isActive: r.isActive === 1,
     isBuiltin: r.isBuiltin === 1,
     violationWords: JSON.parse(r.violationWords || "[]"),
@@ -2063,6 +2073,32 @@ function sqlColName(c: string): string {
   return SQL_QUOTED_COLS.has(c) ? `"${c}"` : c;
 }
 
+/** 多行 INSERT OR IGNORE 批量写入（每批受变量上限约束）。返回受影响行数。 */
+async function batchInsertIgnore(
+  db: Database,
+  table: string,
+  columns: string[],
+  rows: Record<string, unknown>[],
+): Promise<number> {
+  if (rows.length === 0) return 0;
+  const perBatch = Math.max(1, Math.floor(MAX_SQL_VARS / columns.length));
+  let affected = 0;
+  for (let i = 0; i < rows.length; i += perBatch) {
+    const chunk = rows.slice(i, i + perBatch);
+    const values: unknown[] = [];
+    const tuples = chunk.map((row) => {
+      const ph = columns.map((c) => {
+        values.push(normalizeSettingValue(c, row[c]));
+        return `$${values.length}`;
+      });
+      return `(${ph.join(", ")})`;
+    });
+    const sql = `INSERT OR IGNORE INTO ${table} (${columns.map(sqlColName).join(", ")}) VALUES ${tuples.join(", ")};`;
+    affected += (await db.execute(sql, values)).rowsAffected;
+  }
+  return affected;
+}
+
 /**
  * 兼容导入：按备份行实际存在的列 + 指定默认值动态 INSERT OR IGNORE。
  * 旧备份缺新列（如 sessions.kind / messages.sceneAnalysis 等）时不再因 NOT NULL 失败，
@@ -2204,85 +2240,28 @@ function isTombstoned(map: Map<string, number>, table: string, id: string, ts: n
 /** SQLite 单语句变量上限按 900 保守取值（实际常见上限 999） */
 const MAX_SQL_VARS = 900;
 
-/**
- * 多行 INSERT OR IGNORE 批量写入（每批受变量上限约束）。
- * 返回受影响行数。
- */
-async function batchInsertIgnore(
-  db: Database,
-  table: string,
-  columns: string[],
-  rows: Record<string, unknown>[],
-  defaults: Record<string, unknown> = {},
-): Promise<number> {
-  if (rows.length === 0) return 0;
-  const perBatch = Math.max(1, Math.floor(MAX_SQL_VARS / columns.length));
-  let affected = 0;
-  for (let i = 0; i < rows.length; i += perBatch) {
-    const chunk = rows.slice(i, i + perBatch);
-    const values: unknown[] = [];
-    const tuples = chunk.map((row) => {
-      const ph = columns.map((c) => {
-        const v = row[c];
-        const val = v === undefined || v === null
-          ? (defaults[c] === undefined ? null : normalizeSettingValue(c, defaults[c]))
-          : normalizeSettingValue(c, v);
-        values.push(val);
-        return `$${values.length}`;
-      });
-      return `(${ph.join(", ")})`;
-    });
-    const sql = `INSERT OR IGNORE INTO ${table} (${columns.map(sqlColName).join(", ")}) VALUES ${tuples.join(", ")};`;
-    const r = await db.execute(sql, values);
-    affected += r.rowsAffected;
-  }
-  return affected;
+/** 同步合并统一走 Rust 单事务：表/列白名单、引用校验、按 updatedAt 谁新用谁；返回每张表实际写入的行数。 */
+async function syncMerge(payload: BackupRestorePayload): Promise<Record<string, number>> {
+  const summary = await invoke<{ affected_rows?: number; tables?: Record<string, number> }>(
+    "backup_import_transaction",
+    { payload, mode: "sync" },
+  );
+  return summary?.tables ?? {};
 }
 
-/**
- * 多行 upsert：谁新用谁（excluded.updatedAt > 本地 updatedAt 才覆盖）。
- * 用于同步/恢复中带 updatedAt 的表（sessions/messages/词条/角色卡）。
- */
-async function batchUpsertByUpdatedAt(
-  db: Database,
+const rowUpdatedAt = (row: Record<string, unknown>): number => Number(row.updatedAt ?? row.createdAt ?? 0) || 0;
+
+/** 保留有主键、且未被墓碑删除的行（墓碑只删除不晚于删除时间的数据） */
+function liveSyncRows(
+  rows: Record<string, unknown>[] | undefined,
   table: string,
-  columns: string[],
-  rows: Record<string, unknown>[],
-  defaults: Record<string, unknown> = {},
-): Promise<number> {
-  if (rows.length === 0) return 0;
-  const cols = columns.includes("updatedAt") ? columns : [...columns, "updatedAt"];
-  const perBatch = Math.max(1, Math.floor(MAX_SQL_VARS / cols.length));
-  const setClause = cols
-    .filter((c) => c !== "id")
-    .map((c) => `${sqlColName(c)} = excluded.${sqlColName(c)}`)
-    .join(", ");
-  let affected = 0;
-  for (let i = 0; i < rows.length; i += perBatch) {
-    const chunk = rows.slice(i, i + perBatch);
-    const values: unknown[] = [];
-    const tuples = chunk.map((row) => {
-      const ph = cols.map((c) => {
-        let val: unknown;
-        if (c === "updatedAt") {
-          // 旧备份/旧数据没有 updatedAt：用 createdAt 兜底
-          val = normalizeSettingValue(c, row.updatedAt ?? row.createdAt ?? defaults.updatedAt ?? 0);
-        } else {
-          const v = row[c];
-          val = v === undefined || v === null
-            ? (defaults[c] === undefined ? null : normalizeSettingValue(c, defaults[c]))
-            : normalizeSettingValue(c, v);
-        }
-        values.push(val);
-        return `$${values.length}`;
-      });
-      return `(${ph.join(", ")})`;
-    });
-    const sql = `INSERT INTO ${table} (${cols.map(sqlColName).join(", ")}) VALUES ${tuples.join(", ")} ON CONFLICT(id) DO UPDATE SET ${setClause} WHERE excluded.updatedAt > COALESCE(${table}.updatedAt, 0);`;
-    const r = await db.execute(sql, values);
-    affected += r.rowsAffected;
-  }
-  return affected;
+  cutoffs: Map<string, number>,
+  timestampOf: (row: Record<string, unknown>) => number,
+): Record<string, unknown>[] {
+  return (rows ?? []).filter((row) =>
+    !!row && typeof row === "object" && row.id != null &&
+    !isTombstoned(cutoffs, table, String(row.id), timestampOf(row))
+  );
 }
 
 /** 清理过期墓碑（默认 90 天）：设备离线超过该时长的删除将不再传播。 */
@@ -2323,11 +2302,13 @@ export interface ConversationsSnapshot {
   sessionCharacters: Record<string, unknown>[];
   sessionCharacterCards: Record<string, unknown>[];
   characterArcs: Record<string, unknown>[];
+  /** 角色状态锚点（称呼 / 态度 / 已知 / 未决），随会话一起备份与同步 */
+  characterStates: Record<string, unknown>[];
   /** 删除墓碑（随本组一起同步，合并时先按墓碑删除再 upsert） */
   tombstones?: Record<string, unknown>[];
 }
 
-/** 导出会话与消息等对话数据（原始行，含回收站状态与角色弧光）。 */
+/** 导出会话与消息等对话数据（原始行，含回收站状态、角色弧光与角色状态）。 */
 export async function snapshotConversations(): Promise<ConversationsSnapshot> {
   const q = (sql: string) => getDb().select<Record<string, unknown>[]>(sql);
   return {
@@ -2337,6 +2318,7 @@ export async function snapshotConversations(): Promise<ConversationsSnapshot> {
     sessionCharacters: await q("SELECT * FROM session_characters;"),
     sessionCharacterCards: await q("SELECT * FROM session_character_cards;"),
     characterArcs: await q("SELECT * FROM character_arcs;"),
+    characterStates: await q("SELECT * FROM character_states;"),
     tombstones: await q(
       `SELECT id, tableName, deletedAt FROM sync_tombstones WHERE tableName IN ('sessions','messages','favorites','session_characters','session_character_cards','character_arcs');`
     ),
@@ -2351,112 +2333,68 @@ function toTombstoneList(rows: unknown): SyncTombstone[] {
 }
 
 /**
- * 同步恢复：默认应用墓碑，再按 updatedAt 逐行 upsert（谁新用谁）。
- * 文件备份恢复必须传 applyTombstones: false（实际导入已统一走 Rust 事务命令），
- * 避免旧备份的同步墓碑删除较新的本地数据。
+ * 同步恢复：先应用墓碑，再把 survivors 整组交给 Rust 单事务合并（谁新用谁）。
+ * 文件备份恢复不走这里（见 restoreBackupData），避免旧备份里的同步墓碑删除较新的本地数据。
  */
 export async function restoreConversations(
   snap: ConversationsSnapshot,
   options: { applyTombstones?: boolean } = {},
 ): Promise<void> {
-  const db = getDb();
-
   const applyTombstones = options.applyTombstones ?? true;
   if (applyTombstones) await applySyncTombstones(toTombstoneList(snap.tombstones));
   const cutoffs = applyTombstones ? await loadTombstoneCutoffs() : new Map<string, number>();
-
-  const sessionsCfg = {
-    columns: ["id", "title", "systemPrompt", "providerId", "model", "thinkingEnabled", "createdAt", "updatedAt", "deleted", "deletedAt", "kind", "contextSummary", "summaryUpdatedAt", "summaryCount", "lastSummarizedMessageId", "chainId", "chainIndex", "parentId", "locked", "archive", "contextIndex", "formatEnabled", "sessionEntries", "webSearchOn", "stylePresetId", "genre"],
-    defaults: { title: "会话", systemPrompt: "", providerId: "", model: "", thinkingEnabled: 1, createdAt: 0, updatedAt: 0, deleted: 0, deletedAt: null, kind: "adventure", contextSummary: null, summaryUpdatedAt: null, summaryCount: 0, lastSummarizedMessageId: null, chainId: null, chainIndex: null, parentId: null, locked: 0, archive: null, contextIndex: null, formatEnabled: 0, sessionEntries: "[]", webSearchOn: null, stylePresetId: null, genre: null },
-  };
-  const sessionRows = (snap.sessions ?? []).filter((row) =>
-    !!row && typeof row === "object" && row.id != null &&
-    !isTombstoned(cutoffs, "sessions", String(row.id), Number(row.updatedAt ?? row.createdAt ?? 0) || 0)
-  );
-  await batchUpsertByUpdatedAt(db, "sessions", sessionsCfg.columns, sessionRows, sessionsCfg.defaults);
-
-  const messagesCfg = {
-    columns: ["id", "sessionId", "role", "content", "thinking", "images", "opening", "tools", "sceneAnalysis", "tokenUsage", "createdAt", "updatedAt"],
-    defaults: { sessionId: "", role: "assistant", content: "", thinking: null, images: null, opening: 0, tools: null, sceneAnalysis: null, tokenUsage: null, createdAt: 0, updatedAt: 0 },
-  };
-  const messageRows = (snap.messages ?? []).filter((row) =>
-    !!row && typeof row === "object" && row.id != null &&
-    !isTombstoned(cutoffs, "messages", String(row.id), Number(row.updatedAt ?? row.createdAt ?? 0) || 0)
-  );
-  await batchUpsertByUpdatedAt(db, "messages", messagesCfg.columns, messageRows, messagesCfg.defaults);
-
-  const favoritesCfg = { columns: ["id", "sessionId", "createdAt"], defaults: { sessionId: "", createdAt: 0 } };
-  await batchInsertIgnore(db, "favorites", favoritesCfg.columns, (snap.favorites ?? []).filter((row) =>
-    !!row && typeof row === "object" && row.id != null &&
-    !isTombstoned(cutoffs, "favorites", String(row.id), Number(row.createdAt ?? 0) || 0)
-  ), favoritesCfg.defaults);
-
-  const sessionCharsCfg = { columns: ["id", "sessionId", "characterId", "worldContext", "arcClearedAt", "createdAt"], defaults: { sessionId: "", characterId: "", worldContext: "", arcClearedAt: null, createdAt: 0 } };
-  await batchInsertIgnore(db, "session_characters", sessionCharsCfg.columns, (snap.sessionCharacters ?? []).filter((row) =>
-    !!row && typeof row === "object" && row.id != null &&
-    !isTombstoned(cutoffs, "session_characters", String(row.id), Number(row.createdAt ?? 0) || 0)
-  ), sessionCharsCfg.defaults);
-
-  const sessionCardsCfg = { columns: ["id", "sessionId", "characterCardId", "worldBookId", "createdAt"], defaults: { sessionId: "", characterCardId: "", worldBookId: null, createdAt: 0 } };
-  await batchInsertIgnore(db, "session_character_cards", sessionCardsCfg.columns, (snap.sessionCharacterCards ?? []).filter((row) =>
-    !!row && typeof row === "object" && row.id != null &&
-    !isTombstoned(cutoffs, "session_character_cards", String(row.id), Number(row.createdAt ?? 0) || 0)
-  ), sessionCardsCfg.defaults);
-
-  const arcsCfg = { columns: ["id", "characterId", "sessionId", "worldContext", "event", "description", "turnCount", "createdAt"], defaults: { characterId: "", sessionId: "", worldContext: "", event: "", description: "", turnCount: 0, createdAt: 0 } };
-  await batchInsertIgnore(db, "character_arcs", arcsCfg.columns, (snap.characterArcs ?? []).filter((row) =>
-    !!row && typeof row === "object" && row.id != null &&
-    !isTombstoned(cutoffs, "character_arcs", String(row.id), Number(row.createdAt ?? 0) || 0)
-  ), arcsCfg.defaults);
+  const byUpdatedAt = (table: string, rows?: Record<string, unknown>[]) =>
+    liveSyncRows(rows, table, cutoffs, rowUpdatedAt);
+  const byCreatedAt = (table: string, rows?: Record<string, unknown>[]) =>
+    liveSyncRows(rows, table, cutoffs, (row) => Number(row.createdAt ?? 0) || 0);
+  await syncMerge({
+    database: {},
+    conversations: {
+      sessions: byUpdatedAt("sessions", snap.sessions),
+      messages: byUpdatedAt("messages", snap.messages),
+      favorites: byCreatedAt("favorites", snap.favorites),
+      sessionCharacters: byCreatedAt("session_characters", snap.sessionCharacters),
+      sessionCharacterCards: byCreatedAt("session_character_cards", snap.sessionCharacterCards),
+      characterArcs: byCreatedAt("character_arcs", snap.characterArcs),
+      // 角色状态没有独立墓碑：所属会话已被删除的行随会话一起跳过
+      characterStates: (snap.characterStates ?? []).filter((row) =>
+        !!row && typeof row === "object" && row.sessionId != null &&
+        !isTombstoned(cutoffs, "sessions", String(row.sessionId), Number(row.updatedAt ?? 0) || 0)
+      ),
+    },
+  });
 }
 
-/* ---------- 同步合并导入（WebDAV 云端下载用，INSERT OR IGNORE 不覆盖现有） ---------- */
+/* ---------- 同步合并导入（WebDAV 云端下载用，谁新用谁） ---------- */
 
-/** 合并导入规则书 + 词条（按 updatedAt upsert：谁新用谁；先应用墓碑删除）；返回受影响行数 */
+/** 合并导入规则书 + 词条（先应用墓碑删除）；返回各表写入行数 */
 export async function mergeWorldBooks(snap: {
   worldBooks?: Record<string, unknown>[];
   worldBookEntries?: Record<string, unknown>[];
   tombstones?: Record<string, unknown>[];
 }): Promise<{ books: number; entries: number }> {
-  const db = getDb();
   await applySyncTombstones(toTombstoneList(snap.tombstones));
   const cutoffs = await loadTombstoneCutoffs();
-  const bookColumns = ["id", "name", "theme", "description", "tags", "isActive", "isBuiltin", "violationWords", "worldBaseId", "customOpenings", "createdAt", "updatedAt"];
-  const bookDefaults = { name: "", theme: "", description: "", tags: "[]", isActive: 0, isBuiltin: 0, violationWords: "[]", worldBaseId: "", customOpenings: "[]", createdAt: 0, updatedAt: 0 };
-  const entryColumns = ["id", "bookId", "uid", "category", "title", "key", "keysecondary", "content", "constant", "selective", "order", "position", "insertion_depth", "disable", "linkedCharacterIds", "createdAt", "updatedAt"];
-  const entryDefaults = { bookId: "", uid: 0, category: "", title: "", key: "[]", keysecondary: "[]", content: "", constant: 0, selective: 0, order: 100, position: "system", insertion_depth: 50, disable: 0, linkedCharacterIds: "[]", createdAt: 0, updatedAt: 0 };
-  const bookRows = (snap.worldBooks ?? []).filter((row) =>
-    !!row && typeof row === "object" && row.id != null &&
-    !isTombstoned(cutoffs, "world_books", String(row.id), Number(row.updatedAt ?? row.createdAt ?? 0) || 0)
-  );
-  const entryRows = (snap.worldBookEntries ?? []).filter((row) =>
-    !!row && typeof row === "object" && row.id != null &&
-    !isTombstoned(cutoffs, "world_book_entries", String(row.id), Number(row.updatedAt ?? row.createdAt ?? 0) || 0)
-  );
-  const books = await batchUpsertByUpdatedAt(db, "world_books", bookColumns, bookRows, bookDefaults);
-  const entries = await batchUpsertByUpdatedAt(db, "world_book_entries", entryColumns, entryRows, entryDefaults);
-  return { books, entries };
+  const tables = await syncMerge({
+    database: {
+      worldBooks: liveSyncRows(snap.worldBooks, "world_books", cutoffs, rowUpdatedAt),
+      worldBookEntries: liveSyncRows(snap.worldBookEntries, "world_book_entries", cutoffs, rowUpdatedAt),
+    },
+  });
+  return { books: tables.world_books ?? 0, entries: tables.world_book_entries ?? 0 };
 }
 
-/** 合并导入角色卡（含提取卡，按 updatedAt upsert）；返回受影响行数 */
+/** 合并导入角色卡（含提取卡，先应用墓碑删除）；返回写入行数 */
 export async function mergeCharacterCards(
   rows: Record<string, unknown>[],
   tombstones: Record<string, unknown>[] = [],
 ): Promise<number> {
-  const db = getDb();
   await applySyncTombstones(toTombstoneList(tombstones));
   const cutoffs = await loadTombstoneCutoffs();
-  const columns = ["id", "name", "description", "systemPrompt", "emoji", "tags", "isBuiltin", "createdAt", "updatedAt", "personality", "scenario", "firstMes", "mesExample", "worldBookId", "characterBookEntries", "isExtracted", "triggerWords", "origin", "deleted", "deletedAt"];
-  const defaults = {
-    name: "", description: "", systemPrompt: "", emoji: "🎭", tags: "[]", isBuiltin: 0, createdAt: 0, updatedAt: 0,
-    personality: "", scenario: "", firstMes: "", mesExample: "", worldBookId: null, characterBookEntries: "[]",
-    isExtracted: 0, triggerWords: "[]", origin: null, deleted: 0, deletedAt: null,
-  };
-  const validRows = rows.filter((row) =>
-    !!row && typeof row === "object" && row.id != null &&
-    !isTombstoned(cutoffs, "character_cards", String(row.id), Number(row.updatedAt ?? row.createdAt ?? 0) || 0)
-  );
-  return await batchUpsertByUpdatedAt(db, "character_cards", columns, validRows, defaults);
+  const tables = await syncMerge({
+    database: { characterCards: liveSyncRows(rows, "character_cards", cutoffs, rowUpdatedAt) },
+  });
+  return tables.character_cards ?? 0;
 }
 
 /** 创建分支会话：把 sourceId 会话中 upToMessageId（含）及之前的所有消息复制到新会话（消息重新生成 id），并复制会话角色绑定；返回新会话 id。 */

@@ -120,6 +120,7 @@ const TABLE_SPECS: &[TableSpec] = &[
             "characterBookEntries",
             "isExtracted",
             "triggerWords",
+            "origin",
             "deleted",
             "deletedAt"
         ],
@@ -156,6 +157,8 @@ const TABLE_SPECS: &[TableSpec] = &[
             Int(0),
             "triggerWords",
             Text("[]"),
+            "origin",
+            Null,
             "deleted",
             Int(0),
             "deletedAt",
@@ -537,6 +540,35 @@ const TABLE_SPECS: &[TableSpec] = &[
             Int(0)
         ]
     ),
+    // 角色状态锚点（称呼 / 态度 / 已知 / 未决）：复合主键 (sessionId, cardId)
+    spec!(
+        "characterStates",
+        "character_states",
+        [
+            "sessionId",
+            "cardId",
+            "name",
+            "address",
+            "stance",
+            "known",
+            "pending",
+            "updatedAt"
+        ],
+        [
+            "name",
+            Text(""),
+            "address",
+            Text("你"),
+            "stance",
+            Text("初次见面"),
+            "known",
+            Text("[]"),
+            "pending",
+            Text("[]"),
+            "updatedAt",
+            Int(0)
+        ]
+    ),
 ];
 
 #[derive(Debug, Deserialize, Default)]
@@ -575,6 +607,8 @@ struct ConversationsBackup {
     session_character_cards: Vec<Map<String, Value>>,
     #[serde(default)]
     character_arcs: Vec<Map<String, Value>>,
+    #[serde(default)]
+    character_states: Vec<Map<String, Value>>,
     /// 为兼容旧备份而接收，但恢复命令绝不应用或记录墓碑。
     #[serde(default, rename = "tombstones")]
     _tombstones: Vec<Value>,
@@ -613,6 +647,8 @@ struct NormalizedPayload {
 #[derive(Debug, Default, serde::Serialize)]
 pub(crate) struct BackupImportSummary {
     pub(crate) affected_rows: u64,
+    /// 每张表实际写入（新增或更新）的行数
+    pub(crate) tables: std::collections::BTreeMap<String, u64>,
 }
 
 fn source_rows<'a>(
@@ -640,6 +676,10 @@ fn source_rows<'a>(
             .as_ref()
             .map(|v| &v.session_character_cards),
         "characterArcs" => payload.conversations.as_ref().map(|v| &v.character_arcs),
+        "characterStates" => payload
+            .conversations
+            .as_ref()
+            .map(|v| &v.character_states),
         _ => None,
     }
 }
@@ -697,7 +737,15 @@ fn normalize_value(
                 Err(format!("{column} 不是有效数字"))
             }
         }
-        Value::Number(value) => Ok(DbValue::Float(value.as_f64().unwrap_or_default())),
+        Value::Number(value) => {
+            // 非数值列的数字按 Display 落盘为 TEXT，与 primary_text / validate_references 的
+            // 字符串化保持一致：按 REAL 绑定会在 TEXT 亲和列写出 "123.0"，与校验键 "123" 不一致，
+            // 导致外键校验通过但插入失败、或绕过 ON CONFLICT 合并
+            match value.as_f64() {
+                Some(v) => Ok(DbValue::Text(v.to_string())),
+                None => Err(format!("{column} 不是有效数字")),
+            }
+        }
         Value::String(value) if numeric_column(column) => {
             if let Ok(value) = value.parse::<i64>() {
                 Ok(DbValue::Int(value))
@@ -720,22 +768,64 @@ fn primary_text(value: Option<&Value>) -> Result<String, String> {
     }
 }
 
-fn normalize_payload(payload: &BackupImportPayload) -> Result<NormalizedPayload, String> {
+/// 复合主键用单元分隔符拼成去重键；单列主键就是原值。
+fn row_primary_key(row: &Map<String, Value>, columns: &[&'static str]) -> Result<String, String> {
+    let mut parts = Vec::with_capacity(columns.len());
+    for column in columns {
+        parts.push(primary_text(row.get(*column))?);
+    }
+    Ok(parts.join("\u{1F}"))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ImportMode {
+    /// 备份导入：设置类表整表覆盖；故事/素材类表按主键合并，本地已有行保留。
+    Merge,
+    /// 同步合并：不清表，带 updatedAt 的表谁新用谁，其余保留本地行；
+    /// 引用已不存在的行直接丢弃（云端文件来自另一台设备，父行可能早已删除）。
+    Sync,
+}
+
+/// 单表导入行数上限：防止超大备份在导入期内存放大（解析 + normalize 克隆约 2-3 倍）撑爆移动端
+const MAX_IMPORT_ROWS_PER_TABLE: usize = 200_000;
+/// 全部表合计行数上限
+const MAX_IMPORT_ROWS_TOTAL: usize = 500_000;
+
+fn normalize_payload(
+    payload: &BackupImportPayload,
+    mode: ImportMode,
+) -> Result<NormalizedPayload, String> {
     let mut tables = Vec::new();
+    let mut total_rows = 0usize;
     for spec in TABLE_SPECS {
         let Some(source) = source_rows(payload, spec.key) else {
             continue;
         };
-        let primary_column = if spec.key == "appSettings" {
-            "key"
-        } else {
-            "id"
-        };
+        if source.len() > MAX_IMPORT_ROWS_PER_TABLE {
+            return Err(format!(
+                "{} 行数 {} 超过导入上限 {}，已拒绝导入",
+                spec.table,
+                source.len(),
+                MAX_IMPORT_ROWS_PER_TABLE
+            ));
+        }
+        total_rows += source.len();
+        if total_rows > MAX_IMPORT_ROWS_TOTAL {
+            return Err(format!(
+                "备份总行数超过导入上限 {MAX_IMPORT_ROWS_TOTAL}，已拒绝导入"
+            ));
+        }
         let mut seen = HashSet::new();
         let mut rows = Vec::with_capacity(source.len());
         for (index, source_row) in source.iter().enumerate() {
-            let primary_key = primary_text(source_row.get(primary_column))
-                .map_err(|error| format!("{} 第 {} 行{}", spec.table, index + 1, error))?;
+            let primary_key = match row_primary_key(source_row, primary_columns(spec)) {
+                Ok(primary_key) => primary_key,
+                // 同步文件里的无主键行是坏数据，跳过即可；备份导入必须让用户知道文件有问题
+                Err(_) if mode == ImportMode::Sync => continue,
+                Err(error) => {
+                    return Err(format!("{} 第 {} 行{}", spec.table, index + 1, error))
+                }
+            };
             if !seen.insert(primary_key.clone()) {
                 return Err(format!("{} 存在重复主键 {primary_key}", spec.table));
             }
@@ -752,9 +842,10 @@ fn normalize_payload(payload: &BackupImportPayload) -> Result<NormalizedPayload,
                     .find(|(name, _)| name == column)
                     .map(|(_, value)| *value);
                 let mut raw_value = source_row.get(*column);
+                // 旧数据没有 updatedAt：用 createdAt 兜底，否则同步时永远比不过本地行
                 if *column == "updatedAt"
                     && matches!(raw_value, None | Some(Value::Null))
-                    && matches!(spec.key, "sessions" | "messages")
+                    && spec.columns.contains(&"createdAt")
                 {
                     raw_value = source_row.get("createdAt");
                 }
@@ -779,11 +870,13 @@ fn quote_identifier(identifier: &str) -> String {
     format!("\"{identifier}\"")
 }
 
-fn primary_column(spec: &TableSpec) -> &'static str {
+fn primary_columns(spec: &TableSpec) -> &'static [&'static str] {
     if spec.key == "appSettings" {
-        "key"
+        &["key"]
+    } else if spec.key == "characterStates" {
+        &["sessionId", "cardId"]
     } else {
-        "id"
+        &["id"]
     }
 }
 
@@ -800,6 +893,7 @@ fn is_merge_table(spec: &TableSpec) -> bool {
             | "sessionCharacters"
             | "sessionCharacterCards"
             | "characterArcs"
+            | "characterStates"
     )
 }
 
@@ -825,9 +919,13 @@ async fn collect_ids(
     Ok(rows.into_iter().collect())
 }
 
+/// 校验引用完整性。
+/// 备份导入遇到悬空引用直接报错回滚；同步合并只丢弃悬空的子行——
+/// 云端文件来自另一台设备，对应的父行可能早已删除，不能让整组合并反复失败。
 async fn validate_references(
     tx: &mut Transaction<'_, Sqlite>,
-    payload: &NormalizedPayload,
+    payload: &mut NormalizedPayload,
+    mode: ImportMode,
 ) -> Result<(), String> {
     let parents = ["sessions", "characters", "character_cards", "world_books"];
     let mut ids = HashMap::new();
@@ -842,49 +940,68 @@ async fn validate_references(
             }
         }
     }
-    for table in &payload.tables {
-        for row in &table.rows {
-            let references: &[(&str, &str, bool)] = match table.spec.key {
-                "worldBookEntries" => &[("world_books", "bookId", false)],
-                "messages" | "favorites" => &[("sessions", "sessionId", false)],
-                "sessionCharacters" => &[
-                    ("sessions", "sessionId", false),
-                    ("characters", "characterId", false),
-                ],
-                "sessionCharacterCards" => &[
-                    ("sessions", "sessionId", false),
-                    ("character_cards", "characterCardId", false),
-                ],
-                "characterArcs" => &[
-                    ("sessions", "sessionId", false),
-                    ("characters", "characterId", false),
-                ],
-                _ => &[],
-            };
-            for (parent, column, optional) in references {
-                if let Some(value) = row_text(row, table.spec, column) {
-                    if !ids[parent].contains(&value) {
-                        return Err(format!(
-                            "{} 主键 {} 的 {column} 指向不存在的 {parent}: {value}",
-                            table.spec.table, row.primary_key
-                        ));
-                    }
-                } else if !optional {
-                    return Err(format!(
-                        "{} 主键 {} 缺少 {column}",
-                        table.spec.table, row.primary_key
+    let dangling = |spec: &'static TableSpec, row: &NormalizedRow| -> Option<String> {
+        let references: &[(&str, &str, bool)] = match spec.key {
+            "worldBookEntries" => &[("world_books", "bookId", false)],
+            "messages" | "favorites" => &[("sessions", "sessionId", false)],
+            "characterStates" => &[("sessions", "sessionId", false)],
+            // worldBookId / parentId 由 ALTER TABLE 追加、无外键约束，此处是唯一防线（均可空）
+            "characterCards" => &[("world_books", "worldBookId", true)],
+            "sessions" => &[("sessions", "parentId", true)],
+            "sessionCharacters" => &[
+                ("sessions", "sessionId", false),
+                ("characters", "characterId", false),
+            ],
+            "sessionCharacterCards" => &[
+                ("sessions", "sessionId", false),
+                ("character_cards", "characterCardId", false),
+            ],
+            "characterArcs" => &[
+                ("sessions", "sessionId", false),
+                ("characters", "characterId", false),
+            ],
+            _ => &[],
+        };
+        for (parent, column, optional) in references {
+            if let Some(value) = row_text(row, spec, column) {
+                if !ids[parent].contains(&value) {
+                    return Some(format!(
+                        "{} 主键 {} 的 {column} 指向不存在的 {parent}: {value}",
+                        spec.table, row.primary_key
+                    ));
+                }
+            } else if !optional {
+                return Some(format!(
+                    "{} 主键 {} 缺少 {column}",
+                    spec.table, row.primary_key
+                ));
+            }
+        }
+        if spec.key == "sessionCharacterCards" {
+            if let Some(value) = row_text(row, spec, "worldBookId") {
+                if !ids["world_books"].contains(&value) {
+                    return Some(format!(
+                        "session_character_cards 主键 {} 的 worldBookId 不存在: {value}",
+                        row.primary_key
                     ));
                 }
             }
-            if table.spec.key == "sessionCharacterCards" {
-                if let Some(value) = row_text(row, table.spec, "worldBookId") {
-                    if !ids["world_books"].contains(&value) {
-                        return Err(format!(
-                            "session_character_cards 主键 {} 的 worldBookId 不存在: {value}",
-                            row.primary_key
-                        ));
-                    }
-                }
+        }
+        None
+    };
+    for table in &mut payload.tables {
+        let spec = table.spec;
+        if mode == ImportMode::Sync {
+            let rows = std::mem::take(&mut table.rows);
+            table.rows = rows
+                .into_iter()
+                .filter(|row| dangling(spec, row).is_none())
+                .collect();
+            continue;
+        }
+        for row in &table.rows {
+            if let Some(error) = dangling(spec, row) {
+                return Err(error);
             }
         }
     }
@@ -906,9 +1023,10 @@ async fn clear_table(tx: &mut Transaction<'_, Sqlite>, spec: &TableSpec) -> Resu
 async fn insert_rows(
     tx: &mut Transaction<'_, Sqlite>,
     table: &NormalizedTable<'_>,
+    mode: ImportMode,
 ) -> Result<u64, String> {
     let spec = table.spec;
-    let primary = primary_column(spec);
+    let has_updated_at = spec.columns.contains(&"updatedAt");
     let per_batch = (MAX_SQL_VARS / spec.columns.len()).max(1);
     let mut affected = 0;
     for chunk in table.rows.chunks(per_batch) {
@@ -947,14 +1065,25 @@ async fn insert_rows(
             }
             query.push(")");
         }
-        query.push(format!(" ON CONFLICT({}) DO ", quote_identifier(primary)));
-        if is_merge_table(spec) {
+        let conflict_target = primary_columns(spec)
+            .iter()
+            .map(|column| quote_identifier(column))
+            .collect::<Vec<_>>()
+            .join(", ");
+        query.push(format!(" ON CONFLICT({conflict_target}) DO "));
+        // 备份导入：内容类表本地行优先。同步合并：没有 updatedAt 的关联表无法比较新旧，同样保留本地行。
+        let keep_local = if mode == ImportMode::Merge {
+            is_merge_table(spec)
+        } else {
+            !has_updated_at
+        };
+        if keep_local {
             query.push("NOTHING;");
         } else {
             let assignments = spec
                 .columns
                 .iter()
-                .filter(|column| **column != primary)
+                .filter(|column| !primary_columns(spec).contains(column))
                 .map(|column| {
                     format!(
                         "{} = excluded.{}",
@@ -964,7 +1093,14 @@ async fn insert_rows(
                 })
                 .collect::<Vec<_>>()
                 .join(", ");
-            query.push(format!("UPDATE SET {assignments};"));
+            query.push(format!("UPDATE SET {assignments}"));
+            if mode == ImportMode::Sync {
+                query.push(format!(
+                    " WHERE excluded.\"updatedAt\" > COALESCE({}.\"updatedAt\", 0)",
+                    quote_identifier(spec.table)
+                ));
+            }
+            query.push(";");
         }
         let result = query
             .build()
@@ -978,7 +1114,8 @@ async fn insert_rows(
 
 async fn apply_in_transaction(
     tx: &mut Transaction<'_, Sqlite>,
-    payload: &NormalizedPayload,
+    payload: &mut NormalizedPayload,
+    mode: ImportMode,
 ) -> Result<BackupImportSummary, String> {
     let foreign_keys: i64 = sqlx::query_scalar("PRAGMA foreign_keys;")
         .fetch_one(&mut **tx)
@@ -987,31 +1124,36 @@ async fn apply_in_transaction(
     if foreign_keys != 1 {
         return Err("数据库连接未启用外键约束，已终止导入".to_string());
     }
-    validate_references(tx, payload).await?;
-    let mut affected_rows = 0;
+    validate_references(tx, payload, mode).await?;
+    let mut summary = BackupImportSummary::default();
     for table in &payload.tables {
-        if !is_merge_table(table.spec) {
+        if mode == ImportMode::Merge && !is_merge_table(table.spec) {
             // 设置类表保持原「整表覆盖」语义；同事务清空再写入，失败可完整回滚。
             clear_table(tx, table.spec).await?;
         }
         if !table.rows.is_empty() {
-            affected_rows += insert_rows(tx, table).await?;
+            let affected = insert_rows(tx, table, mode).await?;
+            summary.affected_rows += affected;
+            summary
+                .tables
+                .insert(table.spec.table.to_string(), affected);
         }
     }
-    Ok(BackupImportSummary { affected_rows })
+    Ok(summary)
 }
 
 pub(crate) async fn import_backup(
     pool: &Pool<Sqlite>,
     payload: BackupImportPayload,
+    mode: ImportMode,
 ) -> Result<BackupImportSummary, String> {
     // 所有结构和值校验均在事务前完成；事务内再校验引用，然后一次性提交。
-    let normalized = normalize_payload(&payload)?;
+    let mut normalized = normalize_payload(&payload, mode)?;
     let mut tx = pool
         .begin()
         .await
         .map_err(|error| format!("开启导入事务失败: {error}"))?;
-    match apply_in_transaction(&mut tx, &normalized).await {
+    match apply_in_transaction(&mut tx, &mut normalized, mode).await {
         Ok(summary) => {
             tx.commit()
                 .await
@@ -1025,11 +1167,18 @@ pub(crate) async fn import_backup(
     }
 }
 
+/// mode 省略或为 "merge"：备份导入（默认）；"sync"：WebDAV 同步合并。
 #[tauri::command]
 pub(crate) async fn backup_import_transaction(
     db_instances: State<'_, DbInstances>,
     payload: BackupImportPayload,
+    mode: Option<String>,
 ) -> Result<BackupImportSummary, String> {
+    let mode = match mode.as_deref() {
+        None | Some("merge") => ImportMode::Merge,
+        Some("sync") => ImportMode::Sync,
+        Some(other) => return Err(format!("不支持的导入模式: {other}")),
+    };
     let pool = {
         let instances = db_instances.0.read().await;
         match instances.get(DB_KEY) {
@@ -1037,7 +1186,7 @@ pub(crate) async fn backup_import_transaction(
             None => return Err("数据库尚未初始化，请重启应用后重试".to_string()),
         }
     };
-    import_backup(&pool, payload).await
+    import_backup(&pool, payload, mode).await
 }
 
 #[cfg(test)]
@@ -1058,7 +1207,9 @@ mod tests {
             .unwrap();
         sqlx::query("CREATE TABLE mcp_servers (id TEXT PRIMARY KEY, name TEXT NOT NULL, url TEXT NOT NULL, transportType TEXT NOT NULL DEFAULT 'http', config TEXT NOT NULL DEFAULT '{}', status TEXT NOT NULL DEFAULT 'disconnected', createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL);")
             .execute(&pool).await.unwrap();
-        sqlx::query("CREATE TABLE character_cards (id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', systemPrompt TEXT NOT NULL DEFAULT '', emoji TEXT NOT NULL DEFAULT '', tags TEXT NOT NULL DEFAULT '[]', isBuiltin INTEGER NOT NULL DEFAULT 0, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL, personality TEXT DEFAULT '', scenario TEXT DEFAULT '', firstMes TEXT DEFAULT '', mesExample TEXT DEFAULT '', worldBookId TEXT, characterBookEntries TEXT DEFAULT '[]', isExtracted INTEGER NOT NULL DEFAULT 0, triggerWords TEXT DEFAULT '[]', deleted INTEGER NOT NULL DEFAULT 0, deletedAt INTEGER);")
+        sqlx::query("CREATE TABLE character_cards (id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', systemPrompt TEXT NOT NULL DEFAULT '', emoji TEXT NOT NULL DEFAULT '', tags TEXT NOT NULL DEFAULT '[]', isBuiltin INTEGER NOT NULL DEFAULT 0, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL, personality TEXT DEFAULT '', scenario TEXT DEFAULT '', firstMes TEXT DEFAULT '', mesExample TEXT DEFAULT '', worldBookId TEXT, characterBookEntries TEXT DEFAULT '[]', isExtracted INTEGER NOT NULL DEFAULT 0, triggerWords TEXT DEFAULT '[]', origin TEXT, deleted INTEGER NOT NULL DEFAULT 0, deletedAt INTEGER);")
+            .execute(&pool).await.unwrap();
+        sqlx::query("CREATE TABLE character_states (sessionId TEXT NOT NULL, cardId TEXT NOT NULL, name TEXT NOT NULL, address TEXT NOT NULL DEFAULT '你', stance TEXT NOT NULL DEFAULT '初次见面', known TEXT NOT NULL DEFAULT '[]', pending TEXT NOT NULL DEFAULT '[]', updatedAt INTEGER NOT NULL, PRIMARY KEY(sessionId, cardId));")
             .execute(&pool).await.unwrap();
         sqlx::query("CREATE TABLE characters (id TEXT PRIMARY KEY, name TEXT NOT NULL, appearance TEXT NOT NULL DEFAULT '', personality TEXT NOT NULL DEFAULT '', background TEXT NOT NULL DEFAULT '', tags TEXT NOT NULL DEFAULT '[]', avatar TEXT, isBuiltin INTEGER NOT NULL DEFAULT 0, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL);")
             .execute(&pool).await.unwrap();
@@ -1079,12 +1230,116 @@ mod tests {
         serde_json::from_value(value).unwrap()
     }
 
+    /// 备份文件导入（默认模式）
+    async fn import(pool: &Pool<Sqlite>, payload: BackupImportPayload) -> Result<BackupImportSummary, String> {
+        import_backup(pool, payload, ImportMode::Merge).await
+    }
+
+    /// WebDAV 同步合并
+    async fn sync(pool: &Pool<Sqlite>, payload: BackupImportPayload) -> Result<BackupImportSummary, String> {
+        import_backup(pool, payload, ImportMode::Sync).await
+    }
+
+    #[tokio::test]
+    async fn sync_mode_keeps_newer_local_row_and_adds_remote_row() {
+        let pool = pool().await;
+        sqlx::query("INSERT INTO sessions (id,title,createdAt,updatedAt) VALUES ('s1','本地较新',1,200);")
+            .execute(&pool).await.unwrap();
+        sync(&pool, payload(json!({
+            "conversations": {
+                "sessions": [
+                    {"id":"s1","title":"云端较旧","createdAt":1,"updatedAt":100},
+                    {"id":"s2","title":"云端新增","createdAt":5,"updatedAt":5}
+                ]
+            }
+        }))).await.unwrap();
+        let local: String = sqlx::query_scalar("SELECT title FROM sessions WHERE id='s1'")
+            .fetch_one(&pool).await.unwrap();
+        let remote: String = sqlx::query_scalar("SELECT title FROM sessions WHERE id='s2'")
+            .fetch_one(&pool).await.unwrap();
+        assert_eq!((local.as_str(), remote.as_str()), ("本地较新", "云端新增"));
+    }
+
+    #[tokio::test]
+    async fn sync_mode_drops_orphans_and_commits_the_rest() {
+        let pool = pool().await;
+        sync(&pool, payload(json!({
+            "conversations": {
+                "sessions": [{"id":"s1","title":"会话"}],
+                "messages": [
+                    {"id":"m1","sessionId":"s1","role":"user","content":"正常"},
+                    {"id":"m2","sessionId":"deleted-elsewhere","role":"user","content":"孤儿"}
+                ],
+                "characterStates": [{"sessionId":"s1","cardId":"c1","name":"角色"}]
+            }
+        }))).await.unwrap();
+        let messages: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM messages")
+            .fetch_one(&pool).await.unwrap();
+        let states: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM character_states")
+            .fetch_one(&pool).await.unwrap();
+        assert_eq!((messages, states), (1, 1));
+    }
+
+    #[tokio::test]
+    async fn backup_import_keeps_local_character_state() {
+        let pool = pool().await;
+        sqlx::query("INSERT INTO sessions (id,title,createdAt,updatedAt) VALUES ('s1','会话',1,1); INSERT INTO character_states (sessionId,cardId,name,stance,updatedAt) VALUES ('s1','c1','本地','旧识',9);")
+            .execute(&pool).await.unwrap();
+        import(&pool, payload(json!({
+            "conversations": {
+                "sessions": [{"id":"s1","title":"会话"}],
+                "characterStates": [{"sessionId":"s1","cardId":"c1","name":"备份","stance":"初见"}]
+            }
+        }))).await.unwrap();
+        let stance: String = sqlx::query_scalar("SELECT stance FROM character_states WHERE sessionId='s1' AND cardId='c1'")
+            .fetch_one(&pool).await.unwrap();
+        assert_eq!(stance, "旧识");
+    }
+
+    #[tokio::test]
+    async fn number_in_text_column_round_trips_as_text() {
+        let pool = pool().await;
+        import(&pool, payload(json!({
+            "database": {
+                "worldBooks": [{"id":"7","name":"规则书"}],
+                "characterCards": [{"id":"c1","name":"卡"}]
+            },
+            "conversations": {
+                "sessions": [{"id":"s1"}],
+                "sessionCharacterCards": [{"id":"bind","sessionId":"s1","characterCardId":"c1","worldBookId":7}],
+                "characterStates": [{"sessionId":"s1","cardId":"c1"}]
+            }
+        }))).await.unwrap();
+        let (value, kind): (String, String) = sqlx::query_as(
+            "SELECT worldBookId, typeof(worldBookId) FROM session_character_cards WHERE id='bind'",
+        )
+        .fetch_one(&pool).await.unwrap();
+        assert_eq!((value.as_str(), kind.as_str()), ("7", "text"));
+    }
+
+    #[tokio::test]
+    async fn dangling_optional_reference_rejected_in_backup_import() {
+        let pool = pool().await;
+        let result = import(&pool, payload(json!({
+            "conversations": {"sessions": [{"id":"s1","parentId":"ghost"}]}
+        })))
+        .await;
+        assert!(result.is_err());
+    }
+
+    #[tokio::test]
+    async fn oversized_table_is_rejected() {
+        let rows: Vec<Value> = (0..200_001).map(|i| json!({"id": format!("r{i}") })).collect();
+        let result = import(&pool().await, payload(json!({"database": {"characters": rows}}))).await;
+        assert!(result.is_err());
+    }
+
     #[tokio::test]
     async fn merge_tables_keep_local_rows_and_session_bindings() {
         let pool = pool().await;
         sqlx::query("INSERT INTO character_cards (id,name,systemPrompt,createdAt,updatedAt) VALUES ('c1','本地卡','',1,1); INSERT INTO session_character_cards (id,sessionId,characterCardId,createdAt) VALUES ('bind','s1','c1',1); INSERT INTO world_books (id,name,createdAt,updatedAt) VALUES ('w1','本地书',1,1); INSERT INTO world_book_entries (id,bookId,uid,title,content,createdAt,updatedAt) VALUES ('e1','w1',1,'本地词条','x',1,1); INSERT INTO characters (id,name,createdAt,updatedAt) VALUES ('ch1','本地角色',1,1);")
             .execute(&pool).await.unwrap();
-        import_backup(&pool, payload(json!({
+        import(&pool, payload(json!({
             "database": {
                 "characterCards": [{"id":"c1","name":"备份卡"}, {"id":"c2","name":"新卡"}],
                 "worldBooks": [{"id":"w1","name":"备份书"}, {"id":"w2","name":"新书"}],
@@ -1124,7 +1379,7 @@ mod tests {
         let pool = pool().await;
         sqlx::query("INSERT INTO app_settings (key,value) VALUES ('theme','old'); CREATE TRIGGER reject_mcp BEFORE INSERT ON mcp_servers BEGIN SELECT RAISE(ABORT, 'blocked'); END;")
             .execute(&pool).await.unwrap();
-        let result = import_backup(
+        let result = import(
             &pool,
             payload(json!({
                 "database": {
@@ -1147,7 +1402,7 @@ mod tests {
         let pool = pool().await;
         sqlx::query("INSERT INTO sessions (id,title,createdAt,updatedAt) VALUES ('s1','本地新会话',200,200);")
             .execute(&pool).await.unwrap();
-        import_backup(&pool, payload(json!({
+        import(&pool, payload(json!({
             "conversations": {
                 "sessions": [{"id":"s1","title":"旧备份","createdAt":100,"updatedAt":100}, {"id":"s2","title":"备份新会话"}],
                 "tombstones": [{"id":"s1","tableName":"sessions","deletedAt":999}]
@@ -1168,7 +1423,7 @@ mod tests {
     #[tokio::test]
     async fn unknown_columns_are_ignored_and_unknown_tables_rejected() {
         let pool = pool().await;
-        import_backup(&pool, payload(json!({
+        import(&pool, payload(json!({
             "database": {"characterCards": [{"id":"c1","name":"安全卡","name); DROP TABLE character_cards; --":"ignored"}]}
         }))).await.unwrap();
         let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM character_cards")
@@ -1186,7 +1441,7 @@ mod tests {
         let pool = pool().await;
         sqlx::query("INSERT INTO app_settings (key,value) VALUES ('theme','old'), ('sync_config','local-secret'); INSERT INTO mcp_servers (id,name,url,createdAt,updatedAt) VALUES ('old','old','',1,1);")
             .execute(&pool).await.unwrap();
-        import_backup(&pool, payload(json!({
+        import(&pool, payload(json!({
             "database": {
                 "appSettings": [{"key":"theme","value":"new"}, {"key":"sync_config","value":"backup-secret"}],
                 "mcpServers": [{"id":"new","name":"new"}]
@@ -1215,7 +1470,7 @@ mod tests {
         let pool = pool().await;
         sqlx::query("CREATE TRIGGER reject_message BEFORE INSERT ON messages BEGIN SELECT RAISE(ABORT, 'blocked'); END;")
             .execute(&pool).await.unwrap();
-        let result = import_backup(
+        let result = import(
             &pool,
             payload(json!({
                 "conversations": {
@@ -1236,7 +1491,7 @@ mod tests {
     #[tokio::test]
     async fn missing_parent_reference_rolls_back() {
         let pool = pool().await;
-        let result = import_backup(&pool, payload(json!({
+        let result = import(&pool, payload(json!({
             "database": {"worldBookEntries": [{"id":"orphan","bookId":"missing","title":"坏词条"}]}
         }))).await;
         assert!(result.is_err());

@@ -241,9 +241,16 @@ export async function encryptBackup(data: SettingsBackup, password: string): Pro
 
 /** 解密备份并校验结构；密码错误会抛出可读错误。 */
 export async function decryptBackup(env: EncryptedBackupEnvelope, password: string): Promise<SettingsBackup> {
+  // 迭代次数来自不可信的备份文件：恶意文件可把 iterations 设为极大值，
+  // 让每次解密尝试占用数分钟 CPU 且不可取消。超出支持范围直接拒绝导入（在校验前，避免被误报为密码错误）
+  const MAX_PBKDF2_ITERATIONS = 1_000_000;
+  const iterations = env.iterations ?? PBKDF2_ITERATIONS;
+  if (!Number.isFinite(iterations) || iterations < 1 || iterations > MAX_PBKDF2_ITERATIONS) {
+    throw new Error("备份文件加密参数异常（迭代次数超出支持范围），已拒绝导入");
+  }
   let plain: ArrayBuffer;
   try {
-    const key = await deriveBackupKey(password, base64ToBytes(env.salt), env.iterations || PBKDF2_ITERATIONS);
+    const key = await deriveBackupKey(password, base64ToBytes(env.salt), iterations);
     plain = await crypto.subtle.decrypt(
       { name: "AES-GCM", iv: base64ToBytes(env.iv) as BufferSource },
       key,
@@ -353,15 +360,16 @@ export function backupContentEquals(a: SettingsBackup, b: SettingsBackup, groups
   return true;
 }
 
-/** 导入前快照留档：写入 $APPDATA/backups/pre-import-<时间戳>.json，仅保留最近 5 份。写文件失败必须阻断导入。 */
-async function writePreImportSnapshot(data: SettingsBackup): Promise<void> {
+/** 导入前快照留档：写入 $APPDATA/backups/pre-import-<时间戳>.json，仅保留最近 5 份。写文件失败必须阻断导入。返回快照文件名。 */
+async function writePreImportSnapshot(data: SettingsBackup): Promise<string> {
   const { appDataDir } = await import("@tauri-apps/api/path");
   const { mkdir, writeTextFile, readDir, remove } = await import("@tauri-apps/plugin-fs");
   const base = (await appDataDir()).replace(/[\\/]+$/, "");
   const dir = `${base}/backups`;
   await mkdir(dir, { recursive: true });
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-  await writeTextFile(`${dir}/pre-import-${stamp}.json`, JSON.stringify(data, null, 2));
+  const name = `pre-import-${stamp}.json`;
+  await writeTextFile(`${dir}/${name}`, JSON.stringify(data, null, 2));
   // 保留策略清理失败不影响已经成功落盘的安全快照。
   try {
     const names = (await readDir(dir))
@@ -375,6 +383,7 @@ async function writePreImportSnapshot(data: SettingsBackup): Promise<void> {
   } catch (e) {
     console.warn("[backup] old snapshot cleanup failed:", e);
   }
+  return name;
 }
 
 async function writeLocalStorage(writes: { key: string; value: string | null }[]): Promise<void> {
@@ -418,7 +427,13 @@ export async function importAllData(data: SettingsBackup, groups?: BackupGroupKe
 
   await commitBackupImport(plan, {
     snapshot: rollback,
-    writeSnapshot: (snapshot) => writePreImportSnapshot(snapshot as SettingsBackup),
+    writeSnapshot: async (snapshot) => {
+      const name = await writePreImportSnapshot(snapshot as SettingsBackup);
+      // 快照为明文 JSON：勾选 providers 组时含 API 密钥，必须让用户知情
+      if (selectedSet.has("providers") && name) {
+        useUIStore.getState().notify(`导入前快照已明文保存（含 API 密钥）：backups/${name}`);
+      }
+    },
     commitDatabase: async (validated) => {
       await restoreBackupData({
         database: validated.database as Partial<SettingsDbSnapshot>,

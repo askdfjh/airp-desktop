@@ -30,7 +30,15 @@ const CONVERSATION_KEYS = [
   "sessionCharacters",
   "sessionCharacterCards",
   "characterArcs",
+  "characterStates",
 ] as const;
+
+/** 角色状态是复合主键 (sessionId, cardId)，其余表用 id（appSettings 用 key） */
+function primaryColumnsOf(table: string): string[] {
+  if (table === "appSettings") return ["key"];
+  if (table === "characterStates") return ["sessionId", "cardId"];
+  return ["id"];
+}
 
 export interface LocalStorageWrite {
   key: string;
@@ -60,23 +68,26 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function validateRows(table: string, value: unknown): Record<string, unknown>[] {
   if (!Array.isArray(value)) throw new Error(`备份数据格式错误：${table} 不是数组`);
-  const idColumn = table === "appSettings" ? "key" : "id";
+  const idColumns = primaryColumnsOf(table);
   const ids = new Set<string>();
   return value.map((row, index) => {
     if (!isRecord(row)) throw new Error(`备份数据已损坏：${table} 第 ${index + 1} 行不是对象`);
-    const rawId = row[idColumn];
-    if ((typeof rawId !== "string" && typeof rawId !== "number") || String(rawId).length === 0) {
-      throw new Error(`备份数据已损坏：${table} 第 ${index + 1} 行缺少 ${idColumn}`);
-    }
-    const id = String(rawId);
-    if (ids.has(id)) throw new Error(`备份数据已损坏：${table} 存在重复主键 ${id}`);
+    const parts = idColumns.map((idColumn) => {
+      const rawId = row[idColumn];
+      if ((typeof rawId !== "string" && typeof rawId !== "number") || String(rawId).length === 0) {
+        throw new Error(`备份数据已损坏：${table} 第 ${index + 1} 行缺少 ${idColumn}`);
+      }
+      return String(rawId);
+    });
+    const id = parts.join("\u0000");
+    if (ids.has(id)) throw new Error(`备份数据已损坏：${table} 存在重复主键 ${parts.join(" / ")}`);
     ids.add(id);
     return row;
   });
 }
 
 /**
- * 会话备份永不携带墓碑进入恢复命令；同步路径仍单独使用 restoreConversations 的墓碑语义。
+ * 会话备份永不携带墓碑进入恢复命令；同步路径仍单独走 restoreConversations 的墓碑语义。
  * 保留参数以明确表达调用契约，避免以后误把导出快照原样交给恢复命令。
  */
 export function conversationImportPayload(snapshot: unknown, applyTombstones: boolean): Record<string, unknown> {

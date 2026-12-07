@@ -52,6 +52,27 @@ test("墓碑开关：文件备份关闭，同步契约仍可显式开启", () =>
   assert.deepEqual(conversationImportPayload(snapshot, true).tombstones, snapshot.tombstones);
 });
 
+test("角色状态随会话备份导入，复合主键 (sessionId, cardId) 缺一或重复即报错", () => {
+  const ok = conversationImportPayload(
+    { characterStates: [{ sessionId: "s1", cardId: "c1", name: "角色" }] },
+    false,
+  );
+  assert.equal(ok.characterStates.length, 1);
+  // 同一角色出现在两个会话里是合法的
+  conversationImportPayload(
+    { characterStates: [{ sessionId: "s1", cardId: "c1" }, { sessionId: "s2", cardId: "c1" }] },
+    false,
+  );
+  assert.throws(
+    () => conversationImportPayload({ characterStates: [{ sessionId: "s1" }] }, false),
+    /缺少 cardId/,
+  );
+  assert.throws(
+    () => conversationImportPayload({ characterStates: [{ sessionId: "s1", cardId: "c1" }, { sessionId: "s1", cardId: "c1" }] }, false),
+    /重复主键/,
+  );
+});
+
 test("完整预校验失败时不写快照、不提交数据库、不写 localStorage", async () => {
   let called = false;
   assert.throws(() => plan({

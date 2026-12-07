@@ -105,6 +105,7 @@ export function computeGroupUpdatedAt(group: SyncGroup, data: unknown): number {
     maxTimestamp(d.sessionCharacters, "createdAt"),
     maxTimestamp(d.sessionCharacterCards, "createdAt"),
     maxTimestamp(d.characterArcs, "createdAt"),
+    maxTimestamp(d.characterStates, "updatedAt"),
     maxTimestamp(d.tombstones, "deletedAt"),
   );
 }
@@ -115,7 +116,12 @@ export function buildSyncFile(group: SyncGroup, data: unknown): SyncFile {
 
 /** 解析并校验云端文件（spec / group / updatedAt / data） */
 export function parseSyncFile(raw: string): SyncFile {
-  const parsed: unknown = JSON.parse(raw);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new Error("云端文件不是有效 JSON（地址可能指向了网页而不是同步文件）");
+  }
   if (!parsed || typeof parsed !== "object") throw new Error("云端文件不是有效 JSON");
   const f = parsed as Partial<SyncFile>;
   if (f.spec !== SYNC_SPEC || !SYNC_GROUPS.includes(f.group as SyncGroup) || typeof f.updatedAt !== "number" || f.data === undefined || f.data === null) {

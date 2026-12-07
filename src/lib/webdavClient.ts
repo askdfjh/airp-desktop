@@ -308,7 +308,12 @@ export async function downloadCloudBackup(cfg: SyncConfig, name: string): Promis
   const res = await wd("GET", backupFileUrl(cfg, name), cfg);
   if (res.status === 404) throw new Error("云端文件不存在（可能已被删除）");
   if (![200, 201].includes(res.status)) throw new Error(authError(res.status));
-  const parsed: unknown = JSON.parse(res.body);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(res.body);
+  } catch {
+    throw new Error("云端文件不是有效 JSON（服务器可能返回了登录页，请检查地址和账号）");
+  }
   if (!validateSettingsBackup(parsed)) throw new Error("云端备份文件格式无效或版本不匹配");
   return parsed;
 }
