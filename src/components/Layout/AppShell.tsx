@@ -124,7 +124,7 @@ export function AppShell() {
   const createAnim = useAnimatedVisibility(!!createMode, 300);
   const connectAnim = useAnimatedVisibility(connectOpen, 300);
   const needConnectAnim = useAnimatedVisibility(needConnectOpen, 240);
-  const showConnectBanner = dbReady === true && providerCount === 0 && connectSkipped && !connectOpen;
+  const showConnectBanner = dbReady === true && providerCount === 0 && connectSkipped && !connectOpen && !settingsOpen && simpleRoute !== "chat";
 
   // 应用启动：初始化 SQLite 并加载历史会话
   useEffect(() => {

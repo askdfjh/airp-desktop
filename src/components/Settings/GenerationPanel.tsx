@@ -54,7 +54,7 @@ export function GenerationPanel() {
 
   // 阅读字体是「输出观感」的一部分，从设置外壳的工具栏挪到这里
   const fontRow = (
-    <div className="seed-settings-card" style={{ padding: "14px 18px" }}>
+    <div className="nx-set-card">
       <div className="nx-set-row nx-set-row--wrap">
         <span className="nx-set-label">正文字体</span>
         <div className="nx-set-seg">

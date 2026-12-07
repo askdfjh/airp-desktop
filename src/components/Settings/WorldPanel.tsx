@@ -212,7 +212,7 @@ export function WorldPanel({ simple = false }: { simple?: boolean }) {
                     return (
                       <div key={book.id}
                         onClick={() => selectBook(book.id)}
-                        style={{ position: "relative", padding: 12, borderRadius: 16, cursor: "pointer", background: isSelected ? "var(--seed-accent-bg)" : "var(--seed-surface)", border: "1px solid " + (isSelected ? "var(--seed-accent-border)" : "var(--seed-border)"), boxShadow: isSelected ? "inset 3px 0 0 0 var(--seed-accent)" : "none", transition: "all 0.12s ease", display: "flex", flexDirection: "column", gap: 6 }}>
+                        className={"nx-pick" + (isSelected ? " on" : "")}>
                         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
                           <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
                             <div style={{ width: 28, height: 28, borderRadius: 8, background: "var(--seed-surface)", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
@@ -261,7 +261,7 @@ export function WorldPanel({ simple = false }: { simple?: boolean }) {
                     return (
                       <div key={book.id}
                         onClick={() => selectBook(book.id)}
-                        style={{ position: "relative", padding: 12, borderRadius: 16, cursor: "pointer", background: isSelected ? "var(--seed-accent-bg)" : "var(--seed-surface)", border: "1px solid " + (isSelected ? "var(--seed-accent-border)" : "var(--seed-border)"), boxShadow: isSelected ? "inset 3px 0 0 0 var(--seed-accent)" : "none", transition: "all 0.12s ease", display: "flex", flexDirection: "column", gap: 6 }}>
+                        className={"nx-pick" + (isSelected ? " on" : "")}>
                         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
                           <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
                             <div style={{ width: 28, height: 28, borderRadius: 8, background: "var(--seed-surface)", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
@@ -359,7 +359,7 @@ export function WorldPanel({ simple = false }: { simple?: boolean }) {
       {/* Right: Detail & Entries */}
       <div style={{ flex: 1, display: "flex", flexDirection: "column", gap: 16, minWidth: 0, minHeight: isNarrow ? 300 : 0, overflowY: "auto" }}>
         {viewTab === "trash" ? (
-          <div className="seed-empty-state" style={{ flex: 1, background: "var(--seed-surface)", borderRadius: 18, border: "1px solid var(--seed-border)" }}>
+          <div className="seed-empty-state nx-card nx-card--fill" style={{ flex: 1 }}>
             <div className="seed-empty-icon">
               <Trash2 size={28} style={{ color: "var(--seed-accent)" }} />
             </div>
@@ -367,7 +367,7 @@ export function WorldPanel({ simple = false }: { simple?: boolean }) {
             <div className="seed-empty-sub">从左侧选择已删除的{simple ? "世界" : "规则书"}进行恢复，或彻底删除（30 天后自动清理）</div>
           </div>
         ) : !selectedBook ? (
-          <div className="seed-empty-state" style={{ flex: 1, background: "var(--seed-surface)", borderRadius: 18, border: "1px solid var(--seed-border)" }}>
+          <div className="seed-empty-state nx-card nx-card--fill" style={{ flex: 1 }}>
             <div className="seed-empty-icon">
               <Globe size={28} style={{ color: "var(--seed-accent)" }} />
             </div>
@@ -377,7 +377,7 @@ export function WorldPanel({ simple = false }: { simple?: boolean }) {
         ) : (
           <>
             {/* Book Info Section */}
-            <div style={{ padding: 18, borderRadius: 18, background: "var(--seed-surface)", border: "1px solid var(--seed-border)" }}>
+            <div className="nx-card">
               <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, marginBottom: 12 }}>
                 <div style={{ display: "flex", alignItems: "center", gap: 12, flex: 1, minWidth: 0 }}>
                   <div style={{ width: 44, height: 44, borderRadius: 12, background: "var(--seed-accent-bg)", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
@@ -430,7 +430,7 @@ export function WorldPanel({ simple = false }: { simple?: boolean }) {
             </div>
 
             {/* Entries Section */}
-            <div style={{ padding: 18, borderRadius: 18, background: "var(--seed-surface)", border: "1px solid var(--seed-border)" }}>
+            <div className="nx-card">
               <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12 }}>
                 <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                   <FileText size={16} style={{ color: "var(--seed-accent)" }} />

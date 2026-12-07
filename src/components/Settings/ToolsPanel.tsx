@@ -1,14 +1,17 @@
 import { useState, useEffect } from "react";
-import { Search, Wifi, ExternalLink } from "lucide-react";
+import { ExternalLink } from "lucide-react";
 import { getAppSetting, setAppSetting } from "@/lib/db";
 import { useUIStore } from "@/stores/uiStore";
 import { SEARCH_PROVIDERS, type SearchProvider } from "@/tools/search";
-import { ComplianceNotice } from "./ComplianceNotice";
 import { openExternalUrl } from "@/lib/friendlyError";
 import { McpPanel } from "./McpPanel";
 
 const PROVIDER_KEYS: SearchProvider[] = ["duckduckgo", "serper", "bing", "brave", "tavily"];
 
+/**
+ * 联网与工具：一张卡、一组行。开关在右上，服务选择是一行选项，
+ * 密钥是「名称 + 控件」一行、说明跟在下面，不再嵌套灰卡片。
+ */
 export function ToolsPanel() {
   const [provider, setProvider] = useState<SearchProvider>("duckduckgo");
   const [apiKey, setApiKey] = useState("");
@@ -47,77 +50,71 @@ export function ToolsPanel() {
   const cfg = SEARCH_PROVIDERS[provider];
 
   return (
-    <div style={{ maxWidth: 640, width: "100%", display: "flex", flexDirection: "column", gap: 16, flex: 1, minHeight: 0, overflowY: "auto", margin: "0 auto" }}>
-      <div style={{ padding: 18, borderRadius: 18, background: "var(--seed-surface)", border: "1px solid var(--seed-border)" }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 16 }}>
-          <div style={{ width: 40, height: 40, borderRadius: "50%", background: "var(--seed-accent-bg)", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
-            <Search size={18} style={{ color: "var(--seed-accent)" }} />
-          </div>
-          <div style={{ flex: 1 }}>
-            <div style={{ fontSize: "var(--fs-14)", fontWeight: 600, color: "var(--seed-fg)" }}>联网搜索</div>
-            <div style={{ fontSize: "var(--fs-11)", color: "var(--seed-muted)", marginTop: 2 }}>让 AI 可以在对话中搜索互联网获取最新信息</div>
-          </div>
-          <button onClick={toggleEnabled}
-            style={{ width: 44, height: 24, borderRadius: 12, border: "none", padding: 0, cursor: "pointer", flexShrink: 0, background: enabled ? "var(--seed-accent)" : "var(--seed-border)", position: "relative", transition: "background 0.2s ease" }}>
-            <div style={{ position: "absolute", top: 2, left: enabled ? "calc(100% - 22px)" : "2px", width: 20, height: 20, borderRadius: "50%", background: "#fff", boxShadow: "0 1px 3px rgba(0,0,0,0.2)", transition: "left 0.2s ease" }} />
+    <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+      <div className="nx-set-card">
+        <div className="nx-set-row">
+          <span className="nx-set-row-b">
+            <span className="nx-set-t">联网搜索</span>
+            <span className="nx-set-d">让 AI 在对话中搜索互联网获取最新信息</span>
+          </span>
+          <button
+            className={"nx-switch" + (enabled ? " on" : "")}
+            onClick={() => void toggleEnabled()}
+            aria-pressed={enabled}
+            aria-label="联网搜索"
+          >
+            <span className="nx-switch-dot" />
           </button>
         </div>
 
         {enabled && (
-          <>
-            <ComplianceNotice>
-              联网搜索会把你的搜索问题发送给所选搜索服务。请避免提交他人隐私、未公开资料、敏感账号信息或你无权公开的内容。
-            </ComplianceNotice>
-
-            {/* Provider selector */}
-            <div style={{ marginTop: 14, marginBottom: 14 }}>
-              <label style={{ fontSize: "var(--fs-11)", fontWeight: 500, color: "var(--seed-muted)", display: "block", marginBottom: 6 }}>搜索服务</label>
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(88px, 1fr))", gap: 6 }}>
-                {PROVIDER_KEYS.map((k) => {
-                  const p = SEARCH_PROVIDERS[k];
-                  const isActive = provider === k;
-                  return (
-                    <button key={k} onClick={() => changeProvider(k)}
-                      style={{ padding: "8px 4px", borderRadius: 12, cursor: "pointer", fontSize: "var(--fs-11)", fontWeight: 500, textAlign: "center", background: isActive ? "var(--seed-accent-bg)" : "var(--seed-hover-bg)", border: isActive ? "1px solid var(--seed-accent-border)" : "1px solid var(--seed-border)", color: isActive ? "var(--seed-accent)" : "var(--seed-muted)", transition: "all 0.12s" }}>
-                      <Wifi size={12} style={{ display: "block", margin: "0 auto 3px", color: isActive ? "var(--seed-accent)" : "var(--seed-muted)" }} />
-                      {p.name}
-                    </button>
-                  );
-                })}
-              </div>
+          <div className="nx-set-row nx-set-row--wrap">
+            <span className="nx-set-label">搜索服务</span>
+            <div className="nx-set-seg">
+              {PROVIDER_KEYS.map((k) => (
+                <button key={k} className={provider === k ? "on" : ""} onClick={() => void changeProvider(k)}>
+                  {SEARCH_PROVIDERS[k].name}
+                </button>
+              ))}
             </div>
-
-            {/* API Key */}
-            {provider !== "duckduckgo" && (
-              <div>
-                <label style={{ fontSize: "var(--fs-11)", fontWeight: 500, color: "var(--seed-muted)", display: "block", marginBottom: 6 }}>
-                  {cfg.keyLabel}
-                </label>
-                <div style={{ display: "flex", gap: 6 }}>
-                  <input value={apiKey} onChange={(e) => changeApiKey(e.target.value)}
-                    placeholder={cfg.keyPlaceholder}
-                    style={{ flex: 1, padding: "9px 12px", borderRadius: 12, background: "var(--seed-input-bg)", border: "1px solid var(--seed-border)", color: "var(--seed-fg)", fontSize: "var(--fs-12)", fontFamily: "inherit", outline: "none" }} />
-                  <a href={cfg.signupUrl} onClick={(e) => { e.preventDefault(); void openExternalUrl(cfg.signupUrl); }}
-                    style={{ display: "flex", alignItems: "center", gap: 4, padding: "0 12px", borderRadius: 12, fontSize: "var(--fs-11)", color: "var(--seed-accent)", textDecoration: "none", border: "1px solid var(--seed-accent-border)", background: "var(--seed-accent-bg)", whiteSpace: "nowrap" }}>
-                    <ExternalLink size={11} /> 注册
-                  </a>
-                </div>
-                <div style={{ fontSize: "var(--fs-10)", color: "var(--seed-muted)", marginTop: 4 }}>{cfg.docs}</div>
-              </div>
-            )}
-
-            {provider === "duckduckgo" && (
-              <div style={{ padding: "8px 12px", borderRadius: 12, background: "var(--seed-hover-bg)", border: "1px solid var(--seed-border)", fontSize: "var(--fs-11)", color: "var(--seed-muted)" }}>
-                DuckDuckGo 无需 API Key，直接可用。结果质量和数量有限，建议使用专用搜索 API 以获得更好的搜索结果。
-              </div>
-            )}
-          </>
+          </div>
         )}
 
-        {/* How it works - integrated as muted text inside card */}
-        <div style={{ fontSize: "var(--fs-11)", color: "var(--seed-muted)", lineHeight: 1.5, marginTop: enabled ? 16 : 0, paddingTop: enabled ? 12 : 0, borderTop: enabled ? "1px solid var(--seed-border)" : "none" }}>
-          <strong style={{ color: "var(--seed-muted)" }}>工作原理：</strong>AI 判断需要搜索时自动调用 web_search 工具，将搜索结果整合到回复中。支持 5 种搜索引擎，可在上方切换。
-        </div>
+        {enabled && provider !== "duckduckgo" && (
+          <div className="nx-set-row">
+            <span className="nx-set-row-b">
+              <span className="nx-set-t">{cfg.keyLabel}</span>
+            </span>
+            <div className="nx-set-field">
+              <input
+                className="nx-input"
+                value={apiKey}
+                onChange={(e) => void changeApiKey(e.target.value)}
+                placeholder={cfg.keyPlaceholder}
+                aria-label={cfg.keyLabel}
+              />
+              <a
+                className="nx-btn nx-btn--ghost"
+                href={cfg.signupUrl}
+                onClick={(e) => {
+                  e.preventDefault();
+                  void openExternalUrl(cfg.signupUrl);
+                }}
+              >
+                <ExternalLink size={14} /> 注册
+              </a>
+            </div>
+          </div>
+        )}
+
+        {enabled && provider === "duckduckgo" && (
+          <p className="nx-set-note">DuckDuckGo 无需 API Key，直接可用。结果质量和数量有限，建议换用专用搜索 API。</p>
+        )}
+        {enabled && provider !== "duckduckgo" && <p className="nx-set-note">{cfg.docs}</p>}
+
+        <p className="nx-set-note">
+          AI 判断需要搜索时自动调用 web_search 工具，把结果整合进回复。搜索问题会发送给所选服务，避免提交他人隐私或未公开内容。
+        </p>
       </div>
 
       {/* MCP 服务（外部工具） */}

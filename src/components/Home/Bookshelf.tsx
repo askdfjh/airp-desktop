@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronRight, MessageSquare, MoreHorizontal, Search, Sparkles, Star, Trash2, Undo2, X } from "lucide-react";
 import { useSessionStore } from "@/stores/sessionStore";
 import { useUIStore } from "@/stores/uiStore";
-import { useProviderStore } from "@/stores/providerStore";
 import { loadMessages } from "@/lib/db";
 import { groupSessions, type StoryGroup } from "@/lib/storyGroups";
 import { deriveChapterInfo } from "@/lib/chapterInfo";
@@ -51,10 +50,7 @@ export function Bookshelf() {
   const setSimpleRoute = useUIStore((s) => s.setSimpleRoute);
   const setLibraryTab = useUIStore((s) => s.setLibraryTab);
   const openSettings = useUIStore((s) => s.openSettings);
-  const connectSkipped = useUIStore((s) => s.connectSkipped);
-  const openConnect = useUIStore((s) => s.openConnect);
   const shelfSearchRequest = useUIStore((s) => s.shelfSearchRequest);
-  const providerCount = useProviderStore((s) => s.providers.length);
 
   const [searchOpen, setSearchOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
@@ -215,15 +211,6 @@ export function Bookshelf() {
           </button>
         </div>
       </div>
-
-      {providerCount === 0 && connectSkipped && (
-        <div className="nx-connectbanner">
-          <span>还没连接 AI，故事暂时写不了。</span>
-          <button className="nx-connectbanner-btn" onClick={() => openConnect({ from: "later" })}>
-            去连接
-          </button>
-        </div>
-      )}
 
       {searchOpen && (
         <div className="nx-searchbar">

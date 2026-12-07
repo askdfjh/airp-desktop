@@ -1,6 +1,5 @@
 import { useState } from "react";
-import { ChevronDown, ChevronRight, ExternalLink, Gift, Scale, ShieldAlert } from "lucide-react";
-import { ComplianceNotice } from "./ComplianceNotice";
+import { ChevronDown, ChevronRight, ExternalLink } from "lucide-react";
 import { RuntimeLogPanel } from "./RuntimeLogPanel";
 import { openExternalUrl } from "@/lib/friendlyError";
 import { useUIStore } from "@/stores/uiStore";
@@ -15,159 +14,129 @@ const legalRiskItems = [
 ];
 
 const references = [
-  { label: "《生成式人工智能服务管理暂行办法》", href: "https://www.cac.gov.cn/2023-07/13/c_1690898327029107.htm" },
-  { label: "《中华人民共和国个人信息保护法》", href: "https://www.npc.gov.cn/npc/c30834/202108/a8c4e3672c74491a80b53a172bb753fe.shtml" },
-  { label: "《中华人民共和国著作权法》", href: "https://www.npc.gov.cn/npc/c2/c30834/202011/t20201111_308842.html" },
-  { label: "《中华人民共和国网络安全法》", href: "https://www.npc.gov.cn/zgrdw/npc/xinwen/2016-11/07/content_2001605.htm" },
+  { label: "生成式人工智能服务管理暂行办法", href: "https://www.cac.gov.cn/2023-07/13/c_1690898327029107.htm" },
+  { label: "个人信息保护法", href: "https://www.npc.gov.cn/npc/c30834/202108/a8c4e3672c74491a80b53a172bb753fe.shtml" },
+  { label: "著作权法", href: "https://www.npc.gov.cn/npc/c2/c30834/202011/t20201111_308842.html" },
+  { label: "网络安全法", href: "https://www.npc.gov.cn/zgrdw/npc/xinwen/2016-11/07/content_2001605.htm" },
 ];
 
+/**
+ * 关于：说明性内容按行排，不再一屏三块同款卡片；
+ * 法条与日志收在行内，展开才出现。
+ */
 export function AboutPanel() {
   const [showLogs, setShowLogs] = useState(false);
   const uiMode = useUIStore((s) => s.uiMode);
   const setUiMode = useUIStore((s) => s.setUiMode);
   const closeSettings = useUIStore((s) => s.closeSettings);
   const setSimpleRoute = useUIStore((s) => s.setSimpleRoute);
+
   return (
-    <div style={{ maxWidth: 760, width: "100%", margin: "0 auto", display: "flex", flexDirection: "column", gap: 14 }}>
-      <div style={{ padding: 22, borderRadius: 22, background: "var(--seed-surface)", border: "1px solid var(--seed-border)" }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
-          <div style={{ width: 46, height: 46, borderRadius: 18, background: "var(--seed-accent-bg)", display: "flex", alignItems: "center", justifyContent: "center", color: "var(--seed-accent)", flexShrink: 0 }}>
-            <Scale size={22} />
-          </div>
-          <div style={{ minWidth: 0 }}>
-            <div style={{ fontSize: 18, fontWeight: 700, color: "var(--seed-fg)", marginBottom: 3 }}>关于灵叙 Narra</div>
-            <div style={{ fontSize: 12, lineHeight: 1.7, color: "var(--seed-muted)" }}>
-              本软件是本地运行的文字创作与排版优化工具，支持桌面端与移动端共用数据结构与界面能力。
+    <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+      <div className="nx-set-card">
+        <div className="nx-set-row">
+          <span className="nx-set-row-b">
+            <span className="nx-set-t">关于灵叙 Narra</span>
+            <span className="nx-set-d">本地运行的文字创作与排版工具，桌面端与移动端共用一套数据结构和界面。</span>
+          </span>
+        </div>
+
+        {uiMode === "classic" && (
+          <div className="nx-set-row">
+            <span className="nx-set-row-b">
+              <span className="nx-set-t">简洁界面</span>
+              <span className="nx-set-d">常用操作收进书架、新故事与简洁设置，原有功能都在高级设置里。</span>
+            </span>
+            <div className="nx-set-btns">
+              <button
+                className="nx-btn nx-btn--ghost"
+                onClick={() => {
+                  setUiMode("simple");
+                  setSimpleRoute("home");
+                  closeSettings();
+                }}
+              >
+                切到简洁界面
+              </button>
             </div>
           </div>
-        </div>
-      </div>
+        )}
 
-      {/* 规范 UI5-7：经典界面里只保留一个"试试新的简洁界面"入口，立即切换 */}
-      {uiMode === "classic" && (
-        <div style={{ padding: "12px 14px", borderRadius: 16, background: "var(--seed-surface)", border: "1px dashed var(--seed-accent-border)", display: "flex", alignItems: "center", gap: 12 }}>
-          <div style={{ flex: 1, minWidth: 0 }}>
-            <div style={{ fontSize: 13, fontWeight: 600, color: "var(--seed-fg)" }}>简洁界面</div>
-            <div style={{ fontSize: 11, lineHeight: 1.6, color: "var(--seed-muted)", marginTop: 2 }}>
-              新界面把常用操作收进书架、新故事和简洁设置，原有功能都还在高级设置里。
-            </div>
-          </div>
-          <button
-            className="nx-btn nx-btn--ghost"
-            onClick={() => {
-              setUiMode("simple");
-              setSimpleRoute("home");
-              closeSettings();
-            }}
-          >
-            试试新的简洁界面
-          </button>
-        </div>
-      )}
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 12 }}>
-        <div style={{ padding: 16, borderRadius: 18, background: "var(--seed-surface)", border: "1px solid var(--seed-border)" }}>
-          <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8, color: "var(--info)" }}>
-            <Scale size={15} />
-            <span style={{ fontSize: 13, fontWeight: 650, color: "var(--seed-fg)" }}>内置内容说明</span>
-          </div>
-          <div style={{ fontSize: 12, lineHeight: 1.7, color: "var(--seed-muted)" }}>
-            软件内置的预设内容（设定模板、角色示例、提示模板等）仅供演示与功能参考，不代表任何现实立场或专业意见；具体使用与创作内容由使用者自行负责。
-          </div>
+        <div className="nx-set-row">
+          <span className="nx-set-row-b">
+            <span className="nx-set-t">内置内容说明</span>
+            <span className="nx-set-d">内置预设（设定模板、角色示例、提示模板）仅供演示与参考，不代表现实立场；创作内容由你自行负责。</span>
+          </span>
         </div>
 
-        <div style={{ padding: 16, borderRadius: 18, background: "var(--seed-surface)", border: "1px solid var(--seed-border)" }}>
-          <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8, color: "var(--success)" }}>
-            <Gift size={15} />
-            <span style={{ fontSize: 13, fontWeight: 650, color: "var(--seed-fg)" }}>软件本体免费</span>
-          </div>
-          <div style={{ fontSize: 12, lineHeight: 1.7, color: "var(--seed-muted)" }}>
-            本软件本体供免费使用；你自行配置的模型 API、搜索 API、WebDAV 云盘、MCP 服务或网络流量，可能由对应第三方服务按其规则收费。
-          </div>
+        <div className="nx-set-row">
+          <span className="nx-set-row-b">
+            <span className="nx-set-t">软件本体免费</span>
+            <span className="nx-set-d">软件本体免费使用；你自行配置的模型 API、搜索 API、WebDAV、MCP 与流量由对应第三方按其规则收费。</span>
+          </span>
         </div>
 
-        <div style={{ padding: 16, borderRadius: 18, background: "var(--seed-surface)", border: "1px solid var(--seed-border)" }}>
-          <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8, color: "var(--warning)" }}>
-            <ShieldAlert size={15} />
-            <span style={{ fontSize: 13, fontWeight: 650, color: "var(--seed-fg)" }}>外联能力需留意</span>
+        <div className="nx-set-row">
+          <span className="nx-set-row-b">
+            <span className="nx-set-t">外联能力需留意</span>
+            <span className="nx-set-d">不启用第三方模型、搜索、云同步或 MCP 时数据保存在本机；启用后按外部服务的隐私政策与计费规则判断。</span>
+          </span>
+        </div>
+
+        <div className="nx-set-row">
+          <span className="nx-set-row-b">
+            <span className="nx-set-t">运行日志</span>
+            <span className="nx-set-d">出问题时把日志导出给开发者，文件保存在本机。</span>
+          </span>
+          <div className="nx-set-btns">
+            <button className="nx-btn nx-btn--ghost" onClick={() => setShowLogs((v) => !v)}>
+              {showLogs ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+              {showLogs ? "收起" : "查看"}
+            </button>
           </div>
-          <div style={{ fontSize: 12, lineHeight: 1.7, color: "var(--seed-muted)" }}>
-            不启用第三方模型、搜索、云同步或 MCP 时，主要数据保存在本机；启用后，请按外部服务的隐私政策、服务条款和计费规则判断是否适合使用。
-          </div>
         </div>
-      </div>
-
-      <div style={{ marginTop: 6, padding: "12px 14px", borderRadius: 16, background: "color-mix(in srgb, var(--seed-surface) 54%, transparent)", border: "1px solid color-mix(in srgb, var(--seed-border) 58%, transparent)", opacity: 0.86 }}>
-        <div style={{ fontSize: "var(--fs-11)", fontWeight: 550, color: "color-mix(in srgb, var(--seed-muted) 86%, transparent)", marginBottom: 10 }}>使用时需要特别注意</div>
-        <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-          {legalRiskItems.map((item, idx) => (
-            <div key={item} style={{ display: "flex", gap: 10, alignItems: "flex-start" }}>
-              <span style={{ width: 16, height: 16, borderRadius: 999, background: "transparent", border: "1px solid color-mix(in srgb, var(--seed-border) 50%, transparent)", color: "color-mix(in srgb, var(--seed-muted) 72%, transparent)", display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: "var(--fs-9)", flexShrink: 0 }}>
-                {idx + 1}
-              </span>
-              <span style={{ fontSize: "var(--fs-10)", lineHeight: 1.65, color: "color-mix(in srgb, var(--seed-muted) 80%, transparent)" }}>{item}</span>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      <div style={{ padding: "10px 12px", borderRadius: 16, background: "transparent", border: "1px solid color-mix(in srgb, var(--seed-border) 45%, transparent)", opacity: 0.72 }}>
-        <div style={{ fontSize: "var(--fs-10)", fontWeight: 520, color: "color-mix(in srgb, var(--seed-muted) 86%, transparent)", marginBottom: 8 }}>参考法规</div>
-        <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-          {references.map((ref) => (
-            <a
-              key={ref.href}
-              href={ref.href}
-              onClick={(e) => {
-                e.preventDefault();
-                void openExternalUrl(ref.href);
-              }}
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                gap: 6,
-                padding: "4px 8px",
-                borderRadius: 999,
-                border: "1px solid var(--seed-border)",
-                background: "transparent",
-                color: "color-mix(in srgb, var(--seed-muted) 82%, transparent)",
-                textDecoration: "none",
-                fontSize: "var(--fs-9)",
-              }}
-            >
-              {ref.label}
-              <ExternalLink size={10} />
-            </a>
-          ))}
-        </div>
-      </div>
-
-      <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 4 }}>
-        <button
-          onClick={() => setShowLogs((v) => !v)}
-          style={{
-            display: "inline-flex",
-            alignItems: "center",
-            gap: 6,
-            padding: "6px 12px",
-            borderRadius: 12,
-            border: "1px solid var(--seed-border)",
-            background: "var(--seed-surface)",
-            color: "var(--seed-fg)",
-            fontSize: 13,
-            fontWeight: 550,
-            cursor: "pointer",
-          }}
-        >
-          {showLogs ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-          运行日志
-        </button>
       </div>
 
       {showLogs && <RuntimeLogPanel />}
 
-      <ComplianceNotice title="中国法律风险提示">
-        下列内容仅作使用提醒，不构成法律意见；如果用途涉及经营、公开发布、收费服务或处理敏感数据，请先自行核验合规要求。
-      </ComplianceNotice>
+      <div className="nx-set-card">
+        <div className="nx-set-row nx-set-row--static">
+          <span className="nx-set-row-b">
+            <span className="nx-set-t">使用时需要特别注意</span>
+          </span>
+        </div>
+        {legalRiskItems.map((item, idx) => (
+          <div key={item} className="nx-set-row nx-set-row--static">
+            <span className="nx-set-d" style={{ lineHeight: 1.75 }}>
+              <span style={{ color: "var(--nr-ink-2)", marginRight: 8 }}>{idx + 1}</span>
+              {item}
+            </span>
+          </div>
+        ))}
+      </div>
+
+      <div className="nx-set-card">
+        <div className="nx-set-row nx-set-row--wrap">
+          <span className="nx-set-label">参考法规</span>
+          <div className="nx-set-btns">
+            {references.map((ref) => (
+              <a
+                key={ref.href}
+                className="nx-btn nx-btn--ghost"
+                href={ref.href}
+                onClick={(e) => {
+                  e.preventDefault();
+                  void openExternalUrl(ref.href);
+                }}
+              >
+                {ref.label}
+                <ExternalLink size={12} />
+              </a>
+            ))}
+          </div>
+        </div>
+        <p className="nx-set-note">以上仅作使用提醒，不构成法律意见；涉及经营、公开发布或敏感数据时请先自行核验合规要求。</p>
+      </div>
     </div>
   );
 }

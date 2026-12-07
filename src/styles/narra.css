@@ -714,22 +714,24 @@ body {
   color: var(--seed-fg);
 }
 .nx-chips { display: flex; gap: 8px; margin: 0 0 16px; }
-.nx-genre-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+/* 题材做成一行行的小标签，不再是一排排大空盒子 */
+.nx-genre-grid { display: flex; flex-wrap: wrap; gap: 8px; }
 .nx-genre {
-  display: flex;
-  flex-direction: column;
+  flex: 0 0 auto;
+  display: inline-flex;
+  flex-direction: row;
   align-items: center;
   justify-content: center;
   gap: 4px;
-  min-height: 46px;
-  padding: 12px 10px;
+  min-height: 0;
+  padding: 8px 15px;
   border: 1px solid var(--nr-line);
-  border-radius: 12px;
+  border-radius: 10px;
   background: transparent;
   color: var(--nr-ink-2);
   text-align: center;
   cursor: pointer;
-  transition: all 150ms ease;
+  transition: background 150ms ease, border-color 150ms ease, color 150ms ease;
 }
 .nx-genre:hover { border-color: var(--nr-accent-border, var(--nr-accent)); }
 .nx-genre.on {
@@ -960,6 +962,36 @@ body {
 .nr-detail-list b { font-size: 12.5px; font-weight: 600; color: var(--seed-fg); }
 .nr-detail-list span { font-size: 11.5px; line-height: 1.6; color: var(--nr-ink-3); }
 .nx-lib .nx-topbar { height: 56px; padding: 0 8px 0 4px; border-bottom: 0; background: transparent; }
+/* 素材页的分段：收成行内标签，不要一条占满整幅的大胶囊 */
+.nx-lib .nx-tabs {
+  display: inline-flex;
+  gap: 22px;
+  margin: 2px 20px 8px;
+  padding: 0;
+  border: 0;
+  border-bottom: 1px solid var(--nr-line-soft);
+  border-radius: 0;
+  background: transparent;
+  flex: 0 0 auto;
+}
+.nx-lib .nx-tab {
+  flex: 0 0 auto;
+  height: 36px;
+  padding: 0 1px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--nr-ink-3);
+  font-size: 13px;
+  margin-bottom: -1px;
+}
+.nx-lib .nx-tab.on {
+  background: transparent;
+  color: var(--nr-ink);
+  border-bottom-color: var(--nr-accent);
+  font-weight: 600;
+}
 .nx-tabs {
   flex: 0 0 auto;
   display: flex;
@@ -995,7 +1027,7 @@ body {
 /* 设置是主区域的同级页面：底部导航保持可用 */
 .nr-main .nx-settings { position: absolute; inset: 0; z-index: 40; }
 [data-platform="desktop"] .nr-main .nx-settings { padding-top: 40px; }
-.nr-main .nx-settings .nx-set-wrap { max-width: 720px; padding-bottom: calc(30px + env(safe-area-inset-bottom)); }
+.nr-main .nx-settings .nx-set-wrap { max-width: 720px; padding-bottom: calc(96px + env(safe-area-inset-bottom)); }
 .nr-set-head {
   display: flex;
   align-items: flex-end;
@@ -1063,7 +1095,8 @@ body {
 .nx-set-row--btn { cursor: pointer; transition: background 140ms ease; }
 .nx-set-row--btn:hover, .nx-set-row[role="button"]:hover { background: var(--nr-surface-2); }
 .nx-set-row--active { background: color-mix(in srgb, var(--nr-accent) 5%, transparent); box-shadow: inset 3px 0 0 var(--nr-accent); }
-.nx-set-row--static { cursor: default; }
+.nx-set-row--static { cursor: default; min-height: 0; padding-top: 11px; padding-bottom: 11px; }
+.nx-set-row--static .nx-set-d { line-height: 1.7; }
 .nx-set-row--wrap { flex-wrap: wrap; }
 .nx-set-row-b { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .nx-set-t {
@@ -1122,6 +1155,41 @@ body {
 .nx-set-chev { color: var(--nr-ink-3); flex: 0 0 auto; }
 .nx-set-ope { flex: 0 0 auto; height: 34px; padding: 0 12px; font-size: 12px; border-radius: 9px; }
 .nx-set-btns { display: flex; flex-wrap: wrap; gap: 8px; flex: 0 0 auto; }
+.nx-set-row--wrap { row-gap: 10px; }
+/* 说明较长的行：按钮整体换到下一行靠右，别把卡片撑出屏外 */
+.nx-set-row--wrap .nx-set-btns { flex: 1 1 100%; justify-content: flex-end; }
+/* 勾选类清单：一行一项、发丝分隔，不再每项一个圆角方块 */
+.nx-checklist { display: grid; grid-template-columns: 1fr 1fr; gap: 0 26px; margin: 0 0 14px; }
+.nx-checklist--one { grid-template-columns: 1fr; }
+.nx-checkrow {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  min-height: 40px;
+  padding: 0 2px;
+  border: 0;
+  border-bottom: 1px solid var(--nr-line-soft);
+  background: transparent;
+  color: var(--nr-ink-2);
+  font-family: inherit;
+  font-size: 12.5px;
+  line-height: 1.45;
+  text-align: left;
+  cursor: pointer;
+}
+.nx-checkrow:hover { color: var(--nr-ink); }
+.nx-checkmark {
+  width: 15px;
+  height: 15px;
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--nr-line);
+  border-radius: 4px;
+}
+.nx-checkrow.on .nx-checkmark { background: var(--nr-accent); border-color: var(--nr-accent); }
 .nx-set-btns .nx-btn { height: 38px; padding: 0 13px; font-size: 12.5px; border-radius: 10px; }
 .nx-set-advcard { margin-top: 18px; border-style: dashed; }
 .nx-set-foot { display: flex; justify-content: center; padding: 22px 0 4px; }
@@ -1213,14 +1281,15 @@ body {
 .nx-adv-search > svg { color: var(--nr-ink-3); flex: 0 0 auto; }
 .nx-adv-search input { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: transparent; color: var(--seed-fg); font-family: inherit; font-size: 13px; }
 .nx-adv-results { max-width: 700px; margin: 8px auto 0; border: 1px solid var(--nr-line-soft); border-radius: 14px; overflow: hidden; background: var(--nr-surface); }
-.nx-adv-tabs { max-width: 700px; margin: 0 auto; display: flex; gap: 6px; overflow-x: auto; padding-bottom: 3px; scrollbar-width: none; }
+.nx-adv-tabs { display: flex; gap: 18px; margin: 0; overflow-x: auto; padding: 0; scrollbar-width: none; }
 .nx-adv-tabs::-webkit-scrollbar { display: none; }
 .nx-adv-tab {
   flex: 0 0 auto;
-  height: 32px;
-  padding: 0 12px;
-  border: 1px solid var(--nr-line);
-  border-radius: 9px;
+  height: 34px;
+  padding: 0 1px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
   background: transparent;
   color: var(--nr-ink-2);
   font-family: inherit;
@@ -1228,7 +1297,7 @@ body {
   white-space: nowrap;
   cursor: pointer;
 }
-.nx-adv-tab.on { border-color: transparent; background: var(--nr-accent-soft); color: var(--nr-accent); font-weight: 600; }
+.nx-adv-tab.on { background: transparent; color: var(--nr-ink); border-bottom-color: var(--nr-accent); font-weight: 600; }
 .nx-adv-result {
   display: flex;
   align-items: center;
@@ -1900,12 +1969,55 @@ body {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 2px 8px;
-  border-radius: 7px;
-  background: var(--nr-surface-2);
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
   color: var(--nr-ink-3);
   font-size: 10.5px;
   font-weight: 500;
+}
+
+/* 左列表的「选择项」：透明底 + 悬停浅底，选中才上色；不再每一行都是一张卡片 */
+.nx-pick {
+  padding: 9px 11px;
+  border: 1px solid transparent;
+  border-radius: 11px;
+  background: transparent;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+.nx-pick:hover { background: var(--nr-surface-2); }
+.nx-pick.on {
+  background: var(--nr-accent-soft, var(--seed-accent-bg));
+  border-color: var(--nr-accent-line, var(--seed-accent-border));
+}
+.nx-pick-t { font-family: var(--nr-serif); font-size: 14px; font-weight: 600; color: var(--nr-ink); }
+.nx-pick-ico {
+  width: 26px; height: 26px; flex: 0 0 auto;
+  display: inline-flex; align-items: center; justify-content: center;
+  border-radius: 8px; background: var(--nr-surface-2); color: var(--nr-ink-3);
+}
+/* 详情区：一块卡，内部用小标题 + 分隔线，不再灰块套灰块 */
+.nx-card {
+  padding: 16px;
+  border: 1px solid var(--nr-line-soft);
+  border-radius: 14px;
+  background: var(--nr-surface);
+}
+.nx-card--fill { display: flex; flex-direction: column; min-height: 0; }
+.nx-card-h {
+  display: flex; align-items: center; gap: 8px;
+  margin: 0 0 10px;
+  font-family: var(--nr-serif); font-size: 14px; font-weight: 600; color: var(--nr-ink);
+}
+.nx-sub {
+  padding: 10px 0;
+  border: 0;
+  border-top: 1px solid var(--nr-line-soft);
+  background: transparent;
 }
 .seed-empty-state { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 44px 16px; text-align: center; }
 .seed-empty-icon { color: var(--nr-ink-3); opacity: 0.65; }
@@ -2004,8 +2116,7 @@ body {
 
 /* 高级设置里用到的几个容器 */
 .nx-adv-toolbar {
-  max-width: 700px;
-  margin: 0 auto 10px;
+  margin: 0 20px 10px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -2015,6 +2126,34 @@ body {
 .nx-adv-fontrow { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .nx-adv-fontlabel { font-size: 11.5px; color: var(--nr-ink-3); }
 .nx-adv-tabhint { padding: 2px 20px 10px; font-size: 11.5px; line-height: 1.6; color: var(--nr-ink-3); }
+/* 首次进入的一句说明：跟在标签栏下面、左对齐，不占独立一层，也不用绿色胶囊按钮 */
+.nx-adv-note-once {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: auto;
+  max-width: none;
+  margin: 0 20px 8px;
+  padding: 0;
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: var(--nr-ink-3);
+}
+.nx-adv-note-once > span { flex: 0 1 auto; min-width: 0; }
+.nx-adv-note-ok {
+  flex: 0 0 auto;
+  height: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--nr-accent);
+  font-size: 11.5px;
+  font-family: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
 
 /* 焦点 / 减少动态 */
 :focus-visible { outline: 2px solid var(--nr-accent); outline-offset: 2px; }
@@ -2026,6 +2165,75 @@ body {
     scroll-behavior: auto !important;
   }
 }
+
+/* ---------- 12. 页面骨架收口：未连接提示 + 行式排版 ---------- */
+/*
+ * 提示条原来是 .nr-app（横向 flex）的直接子元素，会变成一整列占满屏高、
+ * 把页面挤到右边。改成浮在底部的胶囊，不参与任何页面的头部层级。
+ */
+.nx-connectbanner {
+  position: fixed;
+  left: 50%;
+  bottom: calc(84px + env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  z-index: 300;
+  margin: 0;
+  max-width: min(520px, calc(100vw - 32px));
+  padding: 10px 10px 10px 16px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--nr-surface) 92%, transparent);
+  box-shadow: var(--nr-shadow-pop);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  animation: nr-screen-in 220ms ease both;
+}
+.nx-connectbanner-btn {
+  height: 32px;
+  padding: 0 14px;
+  border-radius: 999px;
+  font-size: 12px;
+}
+[data-platform="desktop"] .nx-connectbanner { bottom: 26px; }
+
+/* 设置里同一类「说明 / 提示」：文字跟在行下，不再套一层灰卡片 */
+.nx-set-body { padding: 2px 16px 16px; }
+.nx-set-note {
+  margin: 0;
+  padding: 0 16px 14px;
+  font-size: 11.5px;
+  line-height: 1.7;
+  color: var(--nr-ink-3);
+}
+.nx-set-row--note { align-items: flex-start; }
+/* 长标签的选项（如「自动（有快速模型就用）」）：竖排一行一个，右对齐 */
+.nx-set-seg--col { flex-direction: column; align-items: stretch; gap: 6px; }
+.nx-set-seg--col button { height: 36px; text-align: center; }
+/* 行内的输入 + 按钮 */
+.nx-set-field { display: flex; align-items: center; gap: 8px; flex: 1 1 260px; min-width: 0; }
+.nx-set-field .nx-input { flex: 1; min-width: 0; height: 40px; }
+.nx-set-field .nx-btn { flex: 0 0 auto; height: 40px; }
+/* 大段文字（注入的约束说明）：折行在行内，不另起卡片 */
+.nx-set-quote {
+  margin: 0;
+  padding: 0 16px 14px;
+  font-size: 11.5px;
+  line-height: 1.75;
+  color: var(--nr-ink-3);
+}
+
+/* 连接页：一屏一张卡、卡里按「左说明 / 右控件」排列 */
+.nx-cx-lead { margin: 0 0 18px; font-size: 12.5px; line-height: 1.7; color: var(--nr-ink-3); }
+.nx-cx-h {
+  margin: 0 0 8px;
+  font-family: var(--nr-serif);
+  font-size: 26px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--seed-fg);
+}
+.nx-cx-foot { display: flex; flex-direction: column; gap: 10px; margin-top: 18px; }
+.nx-cx-foot .nx-btn { height: 46px; }
+.nx-cx-checklist { margin: 2px 0 0; }
 
 /* 窄屏微调 */
 @media (max-width: 560px) {
@@ -2043,6 +2251,8 @@ body {
   .nx-set-seg button { flex: 1 1 auto; min-width: 0; height: 40px; }
   .nx-set-btns { width: 100%; }
   .nx-set-btns .nx-btn { flex: 1 1 46%; justify-content: center; }
+  .nx-cx-h { font-size: 22px; }
+  .nx-set-seg--col button { height: 38px; }
   .nx-chat-body { padding: 10px 18px 32px; }
   .nx-composer { padding: 6px 10px calc(10px + env(safe-area-inset-bottom)); }
   .nx-panel-mask { align-items: flex-end; justify-content: center; }

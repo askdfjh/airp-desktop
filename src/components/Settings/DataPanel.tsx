@@ -379,12 +379,13 @@ export function DataPanel() {
           </div>
         </div>
 
-        <div style={{ flex: 1, overflowY: "auto", display: "flex", flexDirection: "column", gap: 6, marginBottom: 14 }}>
+        <div className="nx-checklist nx-checklist--one" style={{ flex: 1, overflowY: "auto", marginBottom: 14 }}>
           {importDialogGroups.map((key) => {
             const checked = importGroups.has(key);
             const count = summarizeGroups(importTarget.data, [key])[0] ?? BACKUP_GROUP_LABELS[key];
             return (
               <button
+                className={"nx-checkrow" + (checked ? " on" : "")}
                 key={key}
                 onClick={() => setImportGroups((prev) => {
                   const next = new Set(prev);
@@ -392,25 +393,8 @@ export function DataPanel() {
                   else next.add(key);
                   return next;
                 })}
-                style={{
-                  display: "flex", alignItems: "center", gap: 10,
-                  padding: "9px 12px", borderRadius: 12, cursor: "pointer",
-                  textAlign: "left", fontSize: "var(--fs-11)", lineHeight: 1.35,
-                  color: "var(--seed-fg)",
-                  background: checked ? "var(--seed-accent-bg)" : "var(--seed-hover-bg)",
-                  border: checked ? "1px solid var(--seed-accent-border)" : "1px solid var(--seed-border)",
-                  transition: "all 0.12s",
-                }}
               >
-                <span style={{
-                  width: 16, height: 16, borderRadius: 4, flexShrink: 0,
-                  display: "flex", alignItems: "center", justifyContent: "center",
-                  background: checked ? "var(--seed-accent)" : "transparent",
-                  border: "1px solid " + (checked ? "var(--seed-accent)" : "var(--seed-border)"),
-                  transition: "all 0.12s",
-                }}>
-                  {checked && <Check size={11} style={{ color: "#fff" }} />}
-                </span>
+                <span className="nx-checkmark">{checked && <Check size={11} style={{ color: "#fff" }} />}</span>
                 <span style={{ flex: 1, minWidth: 0 }}>{count}</span>
               </button>
             );
@@ -446,21 +430,16 @@ export function DataPanel() {
   );
 
   return (
-    <div style={{ maxWidth: 640, width: "100%", display: "flex", flexDirection: "column", gap: 16, flex: 1, minHeight: 0, overflowY: "auto", margin: "0 auto" }}>
+    <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
       {/* 导出 */}
-      <div style={{ padding: 18, borderRadius: 18, background: "var(--seed-surface)", border: "1px solid var(--seed-border)" }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 14 }}>
-          <div style={{ width: 40, height: 40, borderRadius: "50%", background: "var(--seed-accent-bg)", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
-            <Download size={18} style={{ color: "var(--seed-accent)" }} />
-          </div>
-          <div style={{ flex: 1 }}>
-            <div style={{ fontSize: "var(--fs-14)", fontWeight: 600, color: "var(--seed-fg)" }}>导出数据</div>
-            <div style={{ fontSize: "var(--fs-11)", color: "var(--seed-muted)", marginTop: 2 }}>
-               勾选要导出的内容（设置、规则书、对话记录），保存为 JSON 文件，可用于全量备份或迁移到其他设备
-            </div>
-          </div>
+      <div className="nx-set-card">
+        <div className="nx-set-row">
+          <span className="nx-set-row-b">
+            <span className="nx-set-t">导出数据</span>
+            <span className="nx-set-d">勾选要导出的内容（设置、规则书、对话记录），保存为 JSON，可用于全量备份或迁移设备。</span>
+          </span>
         </div>
-
+        <div className="nx-set-body">
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 8 }}>
           <span style={{ fontSize: "var(--fs-11)", fontWeight: 500, color: "var(--seed-muted)" }}>
             选择导出内容（{selectedGroups.size}/{ALL_BACKUP_GROUPS.length}）
@@ -481,32 +460,12 @@ export function DataPanel() {
           </div>
         </div>
 
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6, marginBottom: 14 }}>
+        <div className="nx-checklist">
           {ALL_BACKUP_GROUPS.map((key) => {
             const checked = selectedGroups.has(key);
             return (
-              <button
-                key={key}
-                onClick={() => toggleGroup(key)}
-                style={{
-                  display: "inline-flex", alignItems: "center", gap: 8,
-                  padding: "8px 10px", borderRadius: 12, cursor: "pointer",
-                  textAlign: "left", fontSize: "var(--fs-11)", lineHeight: 1.35,
-                  color: "var(--seed-fg)",
-                  background: checked ? "var(--seed-accent-bg)" : "var(--seed-hover-bg)",
-                  border: checked ? "1px solid var(--seed-accent-border)" : "1px solid var(--seed-border)",
-                  transition: "all 0.12s",
-                }}
-              >
-                <span style={{
-                  width: 16, height: 16, borderRadius: 4, flexShrink: 0,
-                  display: "flex", alignItems: "center", justifyContent: "center",
-                  background: checked ? "var(--seed-accent)" : "transparent",
-                  border: "1px solid " + (checked ? "var(--seed-accent)" : "var(--seed-border)"),
-                  transition: "all 0.12s",
-                }}>
-                  {checked && <Check size={11} style={{ color: "#fff" }} />}
-                </span>
+              <button key={key} className={"nx-checkrow" + (checked ? " on" : "")} onClick={() => toggleGroup(key)}>
+                <span className="nx-checkmark">{checked && <Check size={11} style={{ color: "#fff" }} />}</span>
                 {BACKUP_GROUP_LABELS[key]}
               </button>
             );
@@ -566,22 +525,18 @@ export function DataPanel() {
           <Bug size={14} />
           导出诊断信息
         </button>
+        </div>
       </div>
 
       {/* 导入 */}
-      <div style={{ padding: 18, borderRadius: 18, background: "var(--seed-surface)", border: "1px solid var(--seed-border)" }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 12 }}>
-          <div style={{ width: 40, height: 40, borderRadius: "50%", background: "var(--seed-accent-bg)", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
-            <Upload size={18} style={{ color: "var(--seed-accent)" }} />
-          </div>
-          <div style={{ flex: 1 }}>
-            <div style={{ fontSize: "var(--fs-14)", fontWeight: 600, color: "var(--seed-fg)" }}>导入数据</div>
-            <div style={{ fontSize: "var(--fs-11)", color: "var(--seed-muted)", marginTop: 2 }}>
-               导入前可查看备份包含的内容并勾选；设置类内容覆盖现有配置，规则书 / 角色卡 / 会话以合并方式导入（已存在的保留，不覆盖）
-            </div>
-          </div>
+      <div className="nx-set-card">
+        <div className="nx-set-row">
+          <span className="nx-set-row-b">
+            <span className="nx-set-t">导入数据</span>
+            <span className="nx-set-d">导入前可查看备份包含的内容并勾选；设置类覆盖现有配置，规则书、角色卡与会话按合并方式导入。</span>
+          </span>
         </div>
-
+        <div className="nx-set-body">
         {importError && (
           <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "10px 12px", borderRadius: 12, background: "color-mix(in srgb, #ef4444 8%, transparent)", border: "1px solid color-mix(in srgb, #ef4444 30%, transparent)", marginBottom: 14 }}>
             <ShieldAlert size={14} style={{ color: "#ef4444", flexShrink: 0 }} />
@@ -644,27 +599,21 @@ export function DataPanel() {
           {busy === "import" ? <Loader2 size={14} className="seed-spin" /> : <Upload size={14} />}
           选择备份文件并导入
         </button>
+        </div>
       </div>
 
       {/* 云端备份（WebDAV） */}
-      <div style={{ padding: 18, borderRadius: 18, background: "var(--seed-surface)", border: "1px solid var(--seed-border)" }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 14 }}>
-          <div style={{ width: 40, height: 40, borderRadius: "50%", background: "var(--seed-accent-bg)", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
-            <CloudUpload size={18} style={{ color: "var(--seed-accent)" }} />
-          </div>
-          <div style={{ flex: 1 }}>
-            <div style={{ fontSize: "var(--fs-14)", fontWeight: 600, color: "var(--seed-fg)" }}>云端备份（WebDAV）</div>
-            <div style={{ fontSize: "var(--fs-11)", color: "var(--seed-muted)", marginTop: 2 }}>
-              上传备份到云端（每次按时间保留，不覆盖旧备份）；导入时先查看每个备份包含的内容，再勾选导入
-            </div>
-          </div>
+      <div className="nx-set-card">
+        <div className="nx-set-row">
+          <span className="nx-set-row-b">
+            <span className="nx-set-t">云端备份（WebDAV）</span>
+            <span className="nx-set-d">上传备份到云端（每次按时间保留，不覆盖旧备份）；导入时先查看内容再勾选。</span>
+          </span>
         </div>
-
-        <div style={{ marginBottom: 12 }}>
-          <ComplianceNotice>
+        <div className="nx-set-body">
+        <ComplianceNotice>
              云端备份会把所选数据上传到你的 WebDAV 服务，其中可能包含对话、角色、规则书、模型配置或密钥。请确认云盘账号安全，并避免同步无权保存或传播的数据。
-          </ComplianceNotice>
-        </div>
+        </ComplianceNotice>
 
         <div style={{ display: "flex", flexDirection: "column", gap: 8, marginBottom: 12 }}>
           {syncInput("url", "WebDAV 地址（如 https://dav.jianguoyun.com/dav/）")}
@@ -843,6 +792,7 @@ export function DataPanel() {
             )}
           </div>
         )}
+      </div>
       </div>
 
       {/* 导入确认弹窗：安卓端挂到 body 以覆盖全屏遮罩；桌面端内联渲染 */}

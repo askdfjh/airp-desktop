@@ -1,10 +1,9 @@
 import { useState } from "react";
-import { Server, Plus, Trash2, Play, Square, RefreshCw, ExternalLink, ChevronDown, ChevronRight } from "lucide-react";
+import { Plus, Trash2, Play, Square, RefreshCw, ChevronDown, ChevronRight } from "lucide-react";
 import { useMcpStore } from "@/stores/mcpStore";
 import { useUIStore } from "@/stores/uiStore";
 import { healthCheck, listTools } from "@/lib/mcpClient";
 import type { McpTool } from "@/types";
-import { ComplianceNotice } from "./ComplianceNotice";
 
 interface McpPanelProps {
   onClose?: () => void;
@@ -118,41 +117,37 @@ export function McpPanel(_props: McpPanelProps) {
   };
 
   return (
-    <div style={{ padding: 18, borderRadius: 18, background: "var(--seed-hover-bg)", border: "1px solid var(--seed-border)", display: "flex", flexDirection: "column", gap: 12 }}>
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-          <Server size={16} style={{ color: "var(--seed-accent)" }} />
-          <span style={{ fontSize: "var(--fs-15)", fontWeight: 600, color: "var(--seed-fg)" }}>HTTP 工具服务器</span>
-          <span className="seed-tag-pill" style={{ fontSize: "var(--fs-10)", padding: "1px 7px" }}>{servers.length}</span>
-        </div>
-        {servers.length > 0 && (
-          <button onClick={() => setShowForm(!showForm)} className="seed-btn-secondary" style={{ padding: "6px 14px", fontSize: "var(--fs-11)" }}>
-            <Plus size={12} /> 添加服务器
+    <div className="nx-set-card">
+      <div className="nx-set-row">
+        <span className="nx-set-row-b">
+          <span className="nx-set-t">
+            HTTP 工具服务器
+            {servers.length > 0 && <span className="nx-set-custom">{servers.length}</span>}
+          </span>
+          <span className="nx-set-d">添加后 AI 可在对话中调用外部工具与数据服务（自定义 REST 接口，非标准 MCP 协议）。</span>
+        </span>
+        <div className="nx-set-btns">
+          <button className="nx-btn nx-btn--ghost" onClick={() => setShowForm(!showForm)}>
+            <Plus size={13} /> 添加
           </button>
-        )}
+        </div>
       </div>
-
-      <div style={{ fontSize: "var(--fs-11)", color: "var(--seed-muted)", lineHeight: 1.5, maxWidth: 560 }}>
-        添加 HTTP 工具服务器后，AI 可在对话中调用外部工具与数据服务（自定义 REST 接口，非标准 MCP 协议）。
-      </div>
-
-      <ComplianceNotice>
-        MCP 服务器可能读写文件、访问网络或调用本机/远程能力。请只连接可信服务器，并确认工具用途符合中国法律法规和第三方服务规则。
-      </ComplianceNotice>
 
       {showForm && (
-        <div style={{ padding: 14, background: "var(--seed-surface)", borderRadius: 16, border: "1px solid var(--seed-border)", display: "flex", flexDirection: "column", gap: 8 }}>
-          <div style={{ display: "flex", gap: 8 }}>
+        <div className="nx-set-body" style={{ paddingTop: 12 }}>
+          <div className="nx-set-field" style={{ marginBottom: 8 }}>
             <input
+              className="nx-input"
               value={formName}
               onChange={(e) => setFormName(e.target.value)}
               placeholder="服务器名称（如：文件管理）"
-              style={{ flex: 1, padding: "9px 12px", borderRadius: 12, background: "var(--seed-input-bg)", border: "1px solid var(--seed-border)", color: "var(--seed-fg)", fontSize: "var(--fs-12)", fontFamily: "inherit", outline: "none" }}
+              aria-label="服务器名称"
             />
             <select
+              className="nx-input"
               value={formTransport}
               onChange={(e) => setFormTransport(e.target.value as "http" | "sse" | "stdio")}
-              style={{ padding: "9px 10px", borderRadius: 12, background: "var(--seed-input-bg)", border: "1px solid var(--seed-border)", color: "var(--seed-fg)", fontSize: "var(--fs-12)", fontFamily: "inherit", outline: "none" }}
+              aria-label="传输方式"
             >
               <option value="http">HTTP</option>
               <option value="sse">SSE</option>
@@ -160,157 +155,118 @@ export function McpPanel(_props: McpPanelProps) {
             </select>
           </div>
           <input
+            className="nx-input"
             value={formUrl}
             onChange={(e) => setFormUrl(e.target.value)}
             placeholder="服务器地址（如：http://localhost:3000）"
-            style={{ width: "100%", padding: "9px 12px", borderRadius: 12, background: "var(--seed-input-bg)", border: "1px solid var(--seed-border)", color: "var(--seed-fg)", fontSize: "var(--fs-12)", fontFamily: "inherit", outline: "none" }}
+            aria-label="服务器地址"
+            style={{ width: "100%", marginBottom: 8 }}
           />
           <textarea
+            className="nx-input"
             value={formHeaders}
             onChange={(e) => setFormHeaders(e.target.value)}
             placeholder="Headers（JSON 格式，可选）"
-            style={{ width: "100%", padding: "9px 12px", borderRadius: 12, background: "var(--seed-input-bg)", border: "1px solid var(--seed-border)", color: "var(--seed-fg)", fontSize: "var(--fs-11)", minHeight: 50, resize: "vertical", outline: "none", fontFamily: "ui-monospace, monospace" }}
+            aria-label="Headers"
+            style={{ width: "100%", minHeight: 56, padding: 10, resize: "vertical", fontFamily: "ui-monospace, monospace", marginBottom: 8 }}
           />
-          <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
-            <button onClick={() => { setShowForm(false); setFormName(""); setFormUrl(""); setFormHeaders(""); }} className="seed-btn-secondary" style={{ padding: "6px 14px", fontSize: "var(--fs-12)" }}>
+          <div className="nx-set-btns" style={{ justifyContent: "flex-end" }}>
+            <button
+              className="nx-btn nx-btn--ghost"
+              onClick={() => { setShowForm(false); setFormName(""); setFormUrl(""); setFormHeaders(""); }}
+            >
               取消
             </button>
-            <button onClick={handleAdd} disabled={!formName.trim() || !formUrl.trim()} className="seed-btn-primary" style={{ padding: "6px 16px", fontSize: "var(--fs-12)" }}>
+            <button className="nx-btn nx-btn--primary" onClick={() => void handleAdd()} disabled={!formName.trim() || !formUrl.trim()}>
               添加
             </button>
           </div>
         </div>
       )}
 
-      <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-        {servers.length === 0 && (
-          <div className="seed-empty-state" style={{ flex: 1, background: "var(--seed-surface)", borderRadius: 18, border: "1px solid var(--seed-border)" }}>
-            <div className="seed-empty-icon">
-              <Server size={28} style={{ color: "var(--seed-accent)" }} />
-            </div>
-            <div className="seed-empty-title">还没有工具服务器</div>
-            <div className="seed-empty-sub">连接外部工具服务，扩展 AI 的能力边界</div>
-            <button className="seed-btn-primary" onClick={() => setShowForm(true)}>
-              <Plus size={13} /> 添加工具服务器
-            </button>
-          </div>
-        )}
+      {servers.length === 0 && (
+        <div className="nx-set-row nx-set-row--static">
+          <span className="nx-set-row-b">
+            <span className="nx-set-d">还没有工具服务器。连接外部工具服务可以扩展 AI 能做的事。</span>
+          </span>
+        </div>
+      )}
 
-        {servers.map((server) => {
-          const isActive = activeServerIds.includes(server.id);
-          const isExpanded = expandedServer === server.id;
-          const tools = serverTools[server.id] || [];
-          const testingThis = testing === server.id;
-          const testOk = testResults[server.id];
+      {servers.map((server) => {
+        const isActive = activeServerIds.includes(server.id);
+        const isExpanded = expandedServer === server.id;
+        const tools = serverTools[server.id] || [];
+        const testingThis = testing === server.id;
+        const testOk = testResults[server.id];
 
-          return (
-            <div key={server.id} style={{ padding: 14, background: "var(--seed-surface)", borderRadius: 16, border: isActive ? "1px solid var(--seed-accent-border)" : "1px solid var(--seed-border)", transition: "border-color 0.15s ease" }}>
-              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 8 }}>
-                <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
-                  <button onClick={() => toggleServerExpand(server.id)} className="cp"
-                    style={{ width: 18, height: 18, padding: 0, borderRadius: 4, background: "transparent", border: "none", color: "var(--seed-muted)", display: "flex", alignItems: "center", justifyContent: "center" }}>
+        return (
+          <div key={server.id}>
+            <div className="nx-set-row">
+              <span className="nx-set-row-b">
+                <span className="nx-set-t">
+                  <button
+                    className="nx-iconbtn"
+                    style={{ width: 20, height: 20 }}
+                    onClick={() => toggleServerExpand(server.id)}
+                    aria-label={isExpanded ? "收起工具" : "查看工具"}
+                  >
                     {isExpanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
                   </button>
-                  <span style={{ fontSize: "var(--fs-13)", fontWeight: 600, color: "var(--seed-fg)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                    {server.name}
+                  {server.name}
+                  <span className="nx-set-custom">{server.transportType.toUpperCase()}</span>
+                  {server.status === "connected" && <span className="nx-set-dot on" />}
+                  {server.status === "error" && <span className="nx-set-dot" style={{ background: "#ef4444" }} />}
+                </span>
+                <span className="nx-set-d" style={{ fontFamily: "ui-monospace, monospace", wordBreak: "break-all" }}>{server.url}</span>
+                {testResults[server.id] !== undefined && (
+                  <span className="nx-set-d" style={{ color: testOk ? "#22c55e" : "#ef4444" }}>
+                    {testOk ? "连接成功" : "连接失败"}
                   </span>
-                  <span style={{ fontSize: "var(--fs-10)", padding: "1px 5px", borderRadius: 3, background: "var(--seed-hover-bg)", color: "var(--seed-muted)" }}>
-                    {server.transportType.toUpperCase()}
-                  </span>
-                  {server.status === "connected" && <span style={{ fontSize: "var(--fs-10)", color: "var(--success)" }}>●</span>}
-                  {server.status === "error" && <span style={{ fontSize: "var(--fs-10)", color: "var(--danger)" }}>●</span>}
-                  {server.status === "disconnected" && <span style={{ fontSize: "var(--fs-10)", color: "var(--seed-muted)" }}>○</span>}
-                </div>
-                <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
-                  <button
-                    onClick={() => toggleActive(server.id)}
-                    className="cp"
-                    style={{
-                      display: "flex", alignItems: "center", gap: 3,
-                      padding: "3px 10px", borderRadius: 5,
-                      fontSize: "var(--fs-10)", fontWeight: 500,
-                      background: isActive ? "var(--seed-accent-bg)" : "transparent",
-                      color: isActive ? "var(--seed-accent)" : "var(--seed-muted)",
-                      border: isActive ? "1px solid var(--seed-accent-border)" : "1px solid var(--seed-border)",
-                      transition: "all 0.15s ease",
-                    }}
-                  >
-                    {isActive ? <Square size={9} /> : <Play size={9} />}
-                    {isActive ? "已启用" : "启用"}
-                  </button>
-                  <button
-                    onClick={() => handleTest(server.id)}
-                    className="cp"
-                    title="测试连接"
-                    style={{ width: 24, height: 24, borderRadius: 5, background: "transparent", color: "var(--seed-muted)", border: "1px solid var(--seed-border)", display: "flex", alignItems: "center", justifyContent: "center" }}
-                  >
-                    <RefreshCw size={11} style={{ animation: testingThis ? "spin 1s linear infinite" : "none" }} />
-                  </button>
-                  <button
-                    onClick={() => removeServer(server.id)}
-                    className="cp"
-                    title="删除"
-                    style={{ width: 24, height: 24, borderRadius: 5, background: "transparent", color: "var(--seed-muted)", border: "1px solid var(--seed-border)", display: "flex", alignItems: "center", justifyContent: "center" }}
-                    onMouseEnter={(e) => { e.currentTarget.style.color = "var(--danger)"; }}
-                    onMouseLeave={(e) => { e.currentTarget.style.color = "var(--seed-muted)"; }}
-                  >
-                    <Trash2 size={11} />
-                  </button>
-                </div>
+                )}
+                {server.status === "error" && toolErrors[server.id] && (
+                  <span className="nx-set-d" style={{ color: "#ef4444", wordBreak: "break-all" }}>拉取工具失败：{toolErrors[server.id]}</span>
+                )}
+              </span>
+              <div className="nx-set-btns">
+                <button className="nx-btn nx-btn--ghost" onClick={() => void toggleActive(server.id)}>
+                  {isActive ? <Square size={12} /> : <Play size={12} />}
+                  {isActive ? "已启用" : "启用"}
+                </button>
+                <button className="nx-btn nx-btn--ghost" onClick={() => void handleTest(server.id)} aria-label="测试连接" style={{ width: 38, padding: 0, justifyContent: "center" }}>
+                  <RefreshCw size={13} style={{ animation: testingThis ? "spin 1s linear infinite" : "none" }} />
+                </button>
+                <button className="nx-btn nx-btn--ghost" onClick={() => void removeServer(server.id)} aria-label="删除" style={{ width: 38, padding: 0, justifyContent: "center" }}>
+                  <Trash2 size={13} />
+                </button>
               </div>
-
-              <div style={{ fontSize: "var(--fs-11)", color: "var(--seed-muted)", display: "flex", alignItems: "center", gap: 4, marginBottom: 6, overflow: "hidden", textOverflow: "ellipsis" }}>
-                <ExternalLink size={9} />
-                <span style={{ fontFamily: "ui-monospace, monospace" }}>{server.url}</span>
-              </div>
-
-              {testResults[server.id] !== undefined && (
-                <div style={{ fontSize: "var(--fs-10)", color: testOk ? "var(--success)" : "var(--danger)", marginBottom: 6 }}>
-                  {testOk ? "✓ 连接成功" : "✗ 连接失败"}
-                </div>
-              )}
-
-              {server.status === "error" && toolErrors[server.id] && (
-                <div style={{ fontSize: "var(--fs-10)", color: "var(--danger)", marginBottom: 6, lineHeight: 1.4, wordBreak: "break-all" }}>
-                  拉取工具失败：{toolErrors[server.id]}
-                </div>
-              )}
-
-              {isExpanded && (
-                <div style={{ padding: "8px", background: "var(--seed-hover-bg)", borderRadius: 6, marginTop: 4 }}>
-                  <div style={{ fontSize: "var(--fs-11)", fontWeight: 600, color: "var(--seed-muted)", marginBottom: 6 }}>
-                    可用工具 ({tools.length})
-                  </div>
-                  {tools.length === 0 ? (
-                    <div style={{ fontSize: "var(--fs-11)", color: "var(--seed-muted)" }}>
-                      {testingThis ? "加载中..." : "暂无可用工具"}
-                    </div>
-                  ) : (
-                    <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                      {tools.map((tool) => (
-                        <div key={tool.name} style={{ padding: "6px 8px", background: "var(--seed-surface)", borderRadius: 5, border: "1px solid var(--seed-border)" }}>
-                          <div style={{ fontSize: "var(--fs-11)", fontWeight: 600, color: "var(--seed-fg)", fontFamily: "ui-monospace, monospace", marginBottom: 2 }}>
-                            {resolveTool(tool.name)?.toolName ?? tool.name}
-                          </div>
-                          {tool.description && (
-                            <div style={{ fontSize: "var(--fs-10)", color: "var(--seed-muted)", lineHeight: 1.3 }}>
-                              {tool.description}
-                            </div>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
             </div>
-          );
-        })}
-      </div>
 
-      <div style={{ fontSize: "var(--fs-10)", color: "var(--seed-muted)", opacity: 0.8, lineHeight: 1.5, textAlign: "center" }}>
-        提示：启用后 AI 可在对话中自动调用可用工具，需要模型支持 Function Calling
-      </div>
+            {isExpanded && (
+              <div className="nx-set-body">
+                <div className="nx-set-d" style={{ marginBottom: 6 }}>可用工具（{tools.length}）</div>
+                {tools.length === 0 ? (
+                  <div className="nx-set-d">{testingThis ? "加载中…" : "暂无可用工具"}</div>
+                ) : (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                    {tools.map((tool) => (
+                      <div key={tool.name} className="nx-set-d">
+                        <div style={{ fontFamily: "ui-monospace, monospace", color: "var(--nr-ink-2)" }}>
+                          {resolveTool(tool.name)?.toolName ?? tool.name}
+                        </div>
+                        {tool.description && <div>{tool.description}</div>}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        );
+      })}
+
+      <p className="nx-set-note">
+        只连接可信服务器：工具可能读写文件、访问网络或调用本机与远程能力，请确认用途符合法律法规与第三方服务规则。需要模型支持 Function Calling。
+      </p>
     </div>
   );
 }

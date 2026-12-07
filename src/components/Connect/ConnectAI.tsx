@@ -281,47 +281,50 @@ export function ConnectAI({ request, onFinished, onCancel }: Props) {
         {topbar}
         <div className="nx-connect-scroll">
           <div className="nx-connect-wrap nx-connect-wrap--form">
-            <ol className="nx-steps">
-              <li>
-                <b>打开官网，注册并创建一个密钥</b>
-                {isCustom ? (
-                  <p>
-                    中转服务没有统一官网，把服务商给你的接口地址填到下面（通常以 /v1 结尾）。
-                  </p>
-                ) : (
-                  <p>
-                    {preset?.keyHint ? `密钥是${preset.keyHint}。` : ""}
-                    {preset?.needsGlobalNetwork ? "（需要能访问海外网络）" : ""}
-                  </p>
-                )}
-                <div className="nx-field">
-                  {isCustom ? (
-                    <input
-                      className="nx-input"
-                      value={baseUrl}
-                      onChange={(e) => setBaseUrl(e.target.value)}
-                      placeholder="https://api.example.com/v1"
-                      autoComplete="off"
-                      spellCheck={false}
-                    />
-                  ) : preset?.keyUrl ? (
-                    <>
-                      <input className="nx-input nx-input--readonly" value={preset.keyUrl} readOnly />
-                      <button className="nx-btn nx-btn--ghost" onClick={() => void openExternalUrl(preset.keyUrl!)}>
-                        <ExternalLink size={15} /> 打开 {displayName(picked!)} 官网
-                      </button>
-                    </>
-                  ) : (
-                    <p className="nx-prov-d">在服务商控制台创建密钥后，粘贴到下一步。</p>
-                  )}
+            <div className="nx-set-card" style={{ marginTop: 4 }}>
+              {!isCustom && preset?.keyUrl && (
+                <div className="nx-set-row">
+                  <span className="nx-set-row-b">
+                    <span className="nx-set-t">打开官网创建一个密钥</span>
+                  </span>
+                  <button className="nx-btn nx-btn--ghost" onClick={() => void openExternalUrl(preset.keyUrl!)}>
+                    <ExternalLink size={15} /> 官网
+                  </button>
                 </div>
-              </li>
-              <li>
-                <b>把密钥粘贴到这里</b>
-                <p>
-                  {request.rekey ? "重新粘贴一次密钥。" : ""}只保存在你自己的电脑上。
+              )}
+              {!isCustom && preset?.keyUrl && (
+                <p className="nx-set-note">
+                  {preset.keyHint ? `密钥是${preset.keyHint}。` : ""}
+                  {preset.needsGlobalNetwork ? "（需要能访问海外网络）" : ""}
                 </p>
-                <div className="nx-field">
+              )}
+
+              {isCustom && (
+                <>
+                  <div className="nx-set-row">
+                    <span className="nx-set-row-b">
+                      <span className="nx-set-t">接口地址</span>
+                    </span>
+                    <div className="nx-set-field">
+                      <input
+                        className="nx-input"
+                        value={baseUrl}
+                        onChange={(e) => setBaseUrl(e.target.value)}
+                        placeholder="https://api.example.com/v1"
+                        autoComplete="off"
+                        spellCheck={false}
+                      />
+                    </div>
+                  </div>
+                  <p className="nx-set-note">中转服务没有统一官网，填服务商给你的地址，通常以 /v1 结尾。</p>
+                </>
+              )}
+
+              <div className="nx-set-row">
+                <span className="nx-set-row-b">
+                  <span className="nx-set-t">密钥</span>
+                </span>
+                <div className="nx-set-field">
                   <input
                     ref={keyInputRef}
                     className="nx-input"
@@ -336,64 +339,74 @@ export function ConnectAI({ request, onFinished, onCancel }: Props) {
                     粘贴
                   </button>
                 </div>
-                {error && (
-                  <div className="nx-errline">
-                    <div>
-                      <div>{error.title}</div>
-                      {error.detail && <div className="nx-errline-detail">{error.detail}</div>}
-                      {error.raw && (
-                        <button className="nx-btn nx-btn--text nx-errline-more" onClick={() => setRawOpen(true)}>
-                          查看详情
-                        </button>
-                      )}
-                    </div>
+              </div>
+              <p className="nx-set-note">
+                {request.rekey ? "重新粘贴一次密钥。" : ""}只保存在你自己的电脑上，连接大约 1 分钟。
+              </p>
+
+              {error && (
+                <div className="nx-errline" style={{ margin: "0 16px 14px" }}>
+                  <div>
+                    <div>{error.title}</div>
+                    {error.detail && <div className="nx-errline-detail">{error.detail}</div>}
+                    {error.raw && (
+                      <button className="nx-btn nx-btn--text nx-errline-more" onClick={() => setRawOpen(true)}>
+                        查看详情
+                      </button>
+                    )}
                   </div>
-                )}
-                {manualOpen && (
-                  <div className="nx-manual">
-                    <p className="nx-prov-d">这个服务没有返回模型列表。填一下它支持的模型名称，中转站的说明里一般会写，比如 deepseek-chat。</p>
-                    <div className="nx-field">
+                </div>
+              )}
+
+              {manualOpen && (
+                <>
+                  <div className="nx-set-row">
+                    <span className="nx-set-row-b">
+                      <span className="nx-set-t">模型名称</span>
+                    </span>
+                    <div className="nx-set-field">
                       <input
                         className="nx-input"
                         value={manualModel}
                         onChange={(e) => setManualModel(e.target.value)}
-                        placeholder="模型名称，比如 deepseek-chat"
+                        placeholder="比如 deepseek-chat"
                         autoComplete="off"
                         spellCheck={false}
                       />
                       <button className="nx-btn nx-btn--primary" disabled={connecting || !manualModel.trim()} onClick={() => void doConnect(manualModel)}>
-                        用这个模型连接
+                        连接
                       </button>
                     </div>
                   </div>
-                )}
-              </li>
-              <li>
-                <b>点下面的按钮，剩下的我们来</b>
-                <button className="nx-btn nx-btn--primary nx-btn--wide nx-btn--lg" disabled={connecting} onClick={() => void doConnect()}>
-                  {connecting ? "正在连接…" : "完成连接"}
-                </button>
-                {connecting && (
-                  <ul className="nx-checklist">
-                    {STEP_ORDER.map((s) => {
-                      const st = steps[s];
-                      return (
-                        <li key={s} className={st === "done" ? "done" : undefined}>
-                          {st === "done" ? (
-                            <Check size={15} className="nx-checklist-ok" />
-                          ) : st === "running" ? (
-                            <span className="nx-spin" />
-                          ) : (
-                            <span className="nx-checklist-dot" />
-                          )}
-                          {STEP_LABELS[s]}
-                        </li>
-                      );
-                    })}
-                  </ul>
-                )}
-              </li>
-            </ol>
+                  <p className="nx-set-note">这个服务没有返回模型列表，填一下它支持的模型名称。</p>
+                </>
+              )}
+            </div>
+
+            <div className="nx-cx-foot">
+              <button className="nx-btn nx-btn--primary" disabled={connecting} onClick={() => void doConnect()}>
+                {connecting ? "正在连接…" : "完成连接"}
+              </button>
+              {connecting && (
+                <ul className="nx-checklist nx-cx-checklist">
+                  {STEP_ORDER.map((s) => {
+                    const st = steps[s];
+                    return (
+                      <li key={s} className={st === "done" ? "done" : undefined}>
+                        {st === "done" ? (
+                          <Check size={15} className="nx-checklist-ok" />
+                        ) : st === "running" ? (
+                          <span className="nx-spin" />
+                        ) : (
+                          <span className="nx-checklist-dot" />
+                        )}
+                        {STEP_LABELS[s]}
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
           </div>
         </div>
         {rawOpen && error && (
@@ -419,20 +432,21 @@ export function ConnectAI({ request, onFinished, onCancel }: Props) {
       {topbar}
       <div className="nx-connect-scroll">
         <div className="nx-connect-wrap nx-connect-wrap--form">
-          <div className="nx-okcard">
-            <div className="nx-okcard-t">
-              <Check size={18} className="nx-okcard-ok" /> 已连接 {success?.name}
+          <div className="nx-set-card" style={{ marginTop: 4 }}>
+            <div className="nx-set-row">
+              <span className="nx-set-row-b">
+                <span className="nx-set-t">
+                  <Check size={16} className="nx-okcard-ok" /> 已连接 {success?.name}
+                </span>
+                <span className="nx-set-d">
+                  写故事用 {success?.model}
+                  {success?.fastModel ? `，后台整理场景用更快的 ${success.fastModel}` : ""}，以后不用管。
+                </span>
+              </span>
             </div>
-            <p>
-              写故事用 <b>{success?.model}</b>
-              {success?.fastModel ? (
-                <>
-                  ，后台整理场景用更快的 <b>{success.fastModel}</b>
-                </>
-              ) : null}
-              ，这些都已自动选好，以后不用管。
-            </p>
-            <button className="nx-btn nx-btn--primary nx-btn--wide nx-btn--lg" onClick={onFinished}>
+          </div>
+          <div className="nx-cx-foot">
+            <button className="nx-btn nx-btn--primary" onClick={onFinished}>
               {primaryLabel}
             </button>
           </div>

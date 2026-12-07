@@ -455,12 +455,6 @@ function ModelsSection() {
                     color: isSelected ? 'var(--seed-accent)' : 'var(--seed-fg)',
                     overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
                   }}>{pName}</div>
-                  {!item.isAdded && (
-                    <div style={{
-                      fontSize: 'var(--fs-10)', color: 'var(--seed-muted)',
-                      marginTop: 2,
-                    }}>点击添加</div>
-                  )}
                 </div>
                 {item.isAdded && item.provider ? (
                   <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
@@ -503,14 +497,12 @@ function ModelsSection() {
       {/* Right Detail Panel */}
       <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', minHeight: isNarrow ? 300 : 0 }}>
         {!selectedProvider ? (
-          <div className="seed-empty-state" style={{
-            flex: 1, background: 'var(--seed-surface)', borderRadius: 16, border: '1px solid var(--seed-border)',
-          }}>
+          <div className="seed-empty-state" style={{ flex: 1 }}>
             <div className="seed-empty-icon">
-              <Server size={28} style={{ color: 'var(--seed-accent)' }} />
+              <Server size={26} />
             </div>
-            <div className="seed-empty-title">选择一个 Provider</div>
-            <div className="seed-empty-sub">点击左侧列表项即可添加或选择</div>
+            <div className="seed-empty-title">选择一个平台</div>
+            <div className="seed-empty-sub">点左侧列表里的平台就能添加，或从上方的「添加自定义」填中转地址。</div>
           </div>
         ) : (
           <ProviderDetail
@@ -1404,7 +1396,7 @@ export function ProviderConfigPanel({
           className={chromeless ? "nx-adv-content" : undefined}
           style={{ padding: chromeless ? "4px 20px 24px" : "16px 24px 24px", flex: 1, minHeight: 0, overflowY: "auto", overflowX: "hidden" }}
         >
-          <div key={activeTab} className="anim-content-in" style={{ width: "100%", maxWidth: chromeless ? 760 : activeTab === "models" ? 1040 : 760, margin: "0 auto", display: "flex", flexDirection: "column", gap: 12 }}>
+          <div key={activeTab} className="anim-content-in" style={{ width: "100%", maxWidth: chromeless ? (activeTab === "models" ? "none" : 820) : activeTab === "models" ? 1040 : 760, margin: chromeless ? 0 : "0 auto", display: "flex", flexDirection: "column", gap: 12 }}>
             <SectionContent activeTab={activeTab} />
             <ComplianceNotice>
               请仅在符合中国法律法规、平台规则且你有权使用的内容与数据上启用外联功能（第三方模型、网页搜索、MCP、云同步和文件导入）。

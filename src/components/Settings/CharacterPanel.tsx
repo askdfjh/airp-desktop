@@ -323,7 +323,7 @@ export function CharacterPanel({ simple = false }: { simple?: boolean }) {
                     return (
                       <div key={c.id}
                         onClick={() => { toggleChar(c.id); }}
-                        style={{ padding: 12, borderRadius: 16, cursor: "pointer", background: isSelected ? "var(--seed-accent-bg)" : "var(--seed-surface)", border: "1px solid " + (isSelected ? "var(--seed-accent-border)" : "var(--seed-border)"), boxShadow: isSelected ? "inset 3px 0 0 0 var(--seed-accent)" : "none", transition: "all 0.12s ease", display: "flex", flexDirection: "column", gap: 6 }}>
+                        className={"nx-pick" + (isSelected ? " on" : "")}>
                         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
                           <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
                             <div style={{ width: 28, height: 28, borderRadius: "50%", background: "var(--seed-surface)", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
@@ -351,7 +351,7 @@ export function CharacterPanel({ simple = false }: { simple?: boolean }) {
                     return (
                       <div key={c.id}
                         onClick={() => { toggleChar(c.id); }}
-                        style={{ padding: 12, borderRadius: 16, cursor: "pointer", background: isSelected ? "var(--seed-accent-bg)" : "var(--seed-surface)", border: "1px solid " + (isSelected ? "var(--seed-accent-border)" : "var(--seed-border)"), boxShadow: isSelected ? "inset 3px 0 0 0 var(--seed-accent)" : "none", transition: "all 0.12s ease", display: "flex", flexDirection: "column", gap: 6 }}>
+                        className={"nx-pick" + (isSelected ? " on" : "")}>
                         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
                           <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
                             <div style={{ width: 28, height: 28, borderRadius: "50%", background: "var(--seed-surface)", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
@@ -498,7 +498,7 @@ export function CharacterPanel({ simple = false }: { simple?: boolean }) {
       {/* Right: Character detail */}
       <div style={{ flex: 1, display: "flex", flexDirection: "column", gap: 16, minWidth: 0, minHeight: isNarrow ? 300 : 0, overflowY: "auto" }}>
         {viewTab === "extracted" ? (
-          <div className="seed-empty-state" style={{ flex: 1, background: "var(--seed-surface)", borderRadius: 18, border: "1px solid var(--seed-border)" }}>
+          <div className="seed-empty-state nx-card nx-card--fill" style={{ flex: 1 }}>
             <div className="seed-empty-icon">
               <Sparkles size={28} style={{ color: "var(--seed-accent)" }} />
             </div>
@@ -506,7 +506,7 @@ export function CharacterPanel({ simple = false }: { simple?: boolean }) {
             <div className="seed-empty-sub">长对话整理时自动提取的 NPC 角色，出场时自动注入；「转为普通卡」移入角色库</div>
           </div>
         ) : viewTab === "trash" ? (
-          <div className="seed-empty-state" style={{ flex: 1, background: "var(--seed-surface)", borderRadius: 18, border: "1px solid var(--seed-border)" }}>
+          <div className="seed-empty-state nx-card nx-card--fill" style={{ flex: 1 }}>
             <div className="seed-empty-icon">
               <Trash2 size={28} style={{ color: "var(--seed-accent)" }} />
             </div>
@@ -514,7 +514,7 @@ export function CharacterPanel({ simple = false }: { simple?: boolean }) {
             <div className="seed-empty-sub">从左侧选择已删除的角色卡进行恢复，或彻底删除（30 天后自动清理）</div>
           </div>
         ) : !selected ? (
-          <div className="seed-empty-state" style={{ flex: 1, background: "var(--seed-surface)", borderRadius: 18, border: "1px solid var(--seed-border)" }}>
+          <div className="seed-empty-state nx-card nx-card--fill" style={{ flex: 1 }}>
             <div className="seed-empty-icon">
               <Users size={28} style={{ color: "var(--seed-accent)" }} />
             </div>
@@ -524,7 +524,7 @@ export function CharacterPanel({ simple = false }: { simple?: boolean }) {
         ) : (
           <>
             {/* Character info */}
-            <div style={{ padding: 18, borderRadius: 18, background: "var(--seed-surface)", border: "1px solid var(--seed-border)" }}>
+            <div className="nx-card">
               <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12 }}>
                 <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
                   <div style={{ width: 44, height: 44, borderRadius: "50%", background: "var(--seed-accent-bg)", display: "flex", alignItems: "center", justifyContent: "center" }}>
@@ -576,7 +576,7 @@ export function CharacterPanel({ simple = false }: { simple?: boolean }) {
             </div>
 
             {/* World context + arcs */}
-            <div style={{ padding: 18, borderRadius: 18, background: "var(--seed-surface)", border: "1px solid var(--seed-border)", flex: 1, display: "flex", flexDirection: "column", minHeight: 200 }}>
+            <div className="nx-card nx-card--fill" style={{ minHeight: 200 }}>
               <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12 }}>
                 <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                   <Sparkles size={14} style={{ color: "var(--seed-accent)" }} />
