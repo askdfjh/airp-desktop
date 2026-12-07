@@ -4,12 +4,13 @@ import { useWorldStore } from "@/stores/worldStore";
 import { useGenerationStore } from "@/stores/generationStore";
 import { useUIStore } from "@/stores/uiStore";
 import { usePromptInjectionStore } from "@/stores/promptInjectionStore";
-import { loadMessages, loadSessionCharacterCards } from "@/lib/db";
-import { buildWorldContext } from "@/lib/worldBookEngine";
-import { buildNarrativeGuard, buildProgressionGuard } from "@/lib/narrativeGuard";
-import { parseSceneAnalysis, buildAnalyzePrompt } from "@/lib/sceneAnalyzer";
-import { parseSceneReply } from "@/lib/sceneTemplate";
+import { loadMessages, loadSessionCharacterCards, loadCharacterStates } from "@/lib/db";
+import { buildAnalyzePrompt } from "@/lib/sceneAnalyzer";
 import { estimateTokens } from "@/lib/characterExtract";
+import { buildApiMessageList, toolsOnForSession, UNLABELED_SYSTEM_SOURCE } from "@/lib/apiMessageBuilder";
+import { resolveGenerationPreset } from "@/lib/generationPreset";
+import { generationParamsOf } from "@/lib/simpleSettingsMap";
+import type { ApiMessage } from "@/providers/openai";
 import type { Message } from "@/types";
 
 /** 检测文本中的重复模式（单字连续重复 / 短语高频重复） */
@@ -35,7 +36,10 @@ function detectRepetition(text: string): string[] {
   return hits.slice(0, 8);
 }
 
-/** 模拟 useChat.buildApiMessages 的当前注入逻辑，逐段标注来源（诊断用，不含密钥） */
+/**
+ * 当前会话下一次正文请求的预览。直接调用聊天主链路同一条组装逻辑（lib/apiMessageBuilder），
+ * 不再手工模拟——否则预览会和真实发送的内容悄悄不一致。不含密钥。
+ */
 export async function buildRequestPreview(): Promise<{
   systems: { source: string; chars: number; content: string }[];
   history: { role: string; cleaned: boolean; chars: number; content: string }[];
@@ -46,186 +50,90 @@ export async function buildRequestPreview(): Promise<{
   const ss = useSessionStore.getState();
   const ps = useProviderStore.getState();
   const ui = useUIStore.getState();
+  const gen = useGenerationStore.getState();
   const session = ss.activeId ? ss.sessions.find((s) => s.id === ss.activeId) : null;
   const provider = ps.providers.find((p) => p.id === ps.activeProviderId) ?? null;
-  const systems: { source: string; chars: number; content: string }[] = [];
-  const isBlank = (session?.kind ?? "adventure") === "blank";
   const hist: Message[] = session ? await loadMessages(session.id) : [];
+  // 最后一条是用户消息时，预览「重发这一条」；否则预览「接着再发一条新消息」
+  const resend = hist.length > 0 && hist[hist.length - 1].role === "user";
+  const historySource = resend ? hist.slice(0, -1) : hist;
+  const lastUserContent = resend ? String(hist[hist.length - 1].content ?? "") : "(用户最新消息)";
+  const isBlank = (session?.kind ?? "adventure") === "blank";
 
+  const labeled: { source: string; content: string }[] = [];
+  let messages: ApiMessage[] = [];
   if (session) {
-    // 提示词注入（模拟过滤：applied && 绑定当前模型）
     const injections = usePromptInjectionStore
       .getState()
       .items.filter((i) => i.applied && (!i.modelIds?.length || i.modelIds.includes(ps.activeModel || "")))
-      .map((i) => i.text);
-    if (!isBlank && injections.length > 0) {
-      systems.push({ source: "提示词注入", chars: injections.join("\n\n").length, content: injections.join("\n\n") });
-    }
-
-    // basePrompt + 风格 + 正文约束 + 护栏
-    let sceneTemplate = !isBlank
-      ? `\n\n【输出要求】直接输出故事正文本身。不要输出章节名、场景信息、对话推荐等任何区块标签，不要添加任何格式说明或前后缀。`
-      : "";
-    if (!isBlank) {
-      const guards: string[] = [];
-      if (ui.narrativeGuardOn) guards.push(buildNarrativeGuard());
-      if (ui.progressionGuardOn) guards.push(buildProgressionGuard());
-      if (guards.length > 0) sceneTemplate += "\n\n" + guards.join("\n\n");
-    }
-    const gen = useGenerationStore.getState();
-    const preset = gen.presets.find((p) => p.id === gen.activePresetId) || null;
-    const styleInstr = !isBlank && preset?.outputStyle?.trim()
-      ? `\n\n【输出风格】${preset.outputStyle.trim()}`
-      : "";
-    const basePrompt = session.systemPrompt || "";
-    if (basePrompt || styleInstr || sceneTemplate) {
-      systems.push({
-        source: "基础提示词（basePrompt+风格+正文约束+护栏）",
-        chars: (basePrompt + styleInstr + sceneTemplate).length,
-        content: basePrompt + styleInstr + sceneTemplate,
-      });
-    }
-
-    // 旧压缩摘要（兼容）
-    if (!isBlank && session.contextSummary) {
-      systems.push({
-        source: "故事脉络摘要（旧压缩）",
-        chars: session.contextSummary.length,
-        content: `【故事脉络摘要】\n${session.contextSummary}`,
-      });
-    }
-
-    // 续集档案 + 父卷 + 触发/兜底
-    if (session.archive) {
-      const parent = session.parentId ? ss.sessions.find((s) => s.id === session.parentId) : undefined;
-      let joined = `【剧情档案】\n${session.archive}`;
-      if (parent?.archive) joined += `\n\n【上卷档案】\n${parent.archive}`;
-      const parentMsgs = parent ? await loadMessages(parent.id) : [];
-      if (parent?.contextIndex && parentMsgs.length > 0) {
-        let index: Record<string, string[]> = {};
-        try {
-          index = JSON.parse(parent.contextIndex);
-        } catch {
-          index = {};
-        }
-        const recentText = [...hist.slice(-2).map((m) => m.content), "(用户最新消息)"].join("\n");
-        const seen = new Set<string>();
-        const matched: Message[] = [];
-        for (const kw of Object.keys(index)) {
-          if (recentText.includes(kw)) {
-            for (const mid of index[kw]) {
-              if (!seen.has(mid)) {
-                seen.add(mid);
-                const msg = parentMsgs.find((m) => m.id === mid);
-                if (msg && msg.role !== "system" && msg.content) matched.push(msg);
-              }
-            }
-          }
-        }
-        for (let i = parentMsgs.length - 1; i >= 0 && matched.length < 6; i--) {
-          const m = parentMsgs[i];
-          if (m.role !== "system" && m.content && !seen.has(m.id)) {
-            seen.add(m.id);
-            matched.push(m);
-          }
-        }
-        const clean = (m: Message, max: number) => (parseSceneReply(m.content).body || m.content).slice(0, max);
-        const trigger = matched.slice(0, 3);
-        if (trigger.length > 0) {
-          joined += `\n\n【旧卷片段·相关回忆】\n` + trigger.map((m) => `${m.role === "user" ? "主角" : "AI"}：${clean(m, 600)}`).join("\n");
-        }
-        const fallback = matched.slice(3, 6);
-        if (fallback.length > 0) {
-          joined += `\n\n【旧卷片段·最近进展】\n` + fallback.map((m) => `${m.role === "user" ? "主角" : "AI"}：${clean(m, 400)}`).join("\n");
-        }
-        if (joined.length > 4500) joined = joined.slice(0, 4500);
-      }
-      systems.push({ source: "剧情档案（含父卷/触发/兜底）", chars: joined.length, content: joined });
-    }
-
-    // 规则书
-    const book = useWorldStore.getState().activeBook;
-    if (!isBlank && book) {
-      const recentContext = [...hist.slice(-2).map((m) => m.content), "(用户最新消息)"].join("\n");
-      const world = buildWorldContext(book, recentContext);
-      if (world.text) {
-        systems.push({ source: `规则书（${book.name}，命中 ${world.matchedEntryIds.length} 条 + 常驻 ${world.constantCount} 条）`, chars: world.text.length, content: world.text });
-      }
-      for (const injection of world.injections) {
-        systems.push({ source: `规则书深度注入（深度 ${injection.depth}，顺序 ${injection.order}）`, chars: injection.content.length, content: injection.content });
-      }
-    }
-
-    // 角色卡注入（模拟触发）
-    if (!isBlank) {
-      const cards = await loadSessionCharacterCards(session.id);
-      if (cards.length > 0) {
-        const recentText = [...hist.slice(-2).map((m) => m.content), "(用户最新消息)"].join("\n");
-        const lines: string[] = [];
-        for (const c of cards) {
-          const words = JSON.parse(c.triggerWords || "[]") as string[];
-          if (words.some((w) => recentText.includes(w))) {
-            lines.push(`【角色·${c.name}】\n${c.systemPrompt}`);
-          }
-        }
-        if (lines.length > 0) {
-          systems.push({ source: `角色卡注入（${lines.length} 张命中，共绑定 ${cards.length} 张）`, chars: lines.join("\n").length, content: lines.join("\n") });
-        } else {
-          systems.push({ source: "角色卡（无触发命中，未注入）", chars: 0, content: "" });
-        }
-      }
-    }
-
-    // 场景 + 后台进展
-    let prevAnalysis: ReturnType<typeof parseSceneAnalysis> | null = null;
-    for (let i = hist.length - 1; i >= 0; i--) {
-      const sa = hist[i]?.sceneAnalysis;
-      if (sa) {
-        prevAnalysis = parseSceneAnalysis(sa);
-        break;
-      }
-    }
-    if (prevAnalysis) {
-      const parts: string[] = [];
-      const sceneBits = [prevAnalysis.location, prevAnalysis.time, prevAnalysis.characters].filter(Boolean);
-      if (sceneBits.length > 0) {
-        parts.push(`【当前场景】${sceneBits.join(" · ")}${prevAnalysis.cause ? `（起因：${prevAnalysis.cause}）` : ""}`);
-      }
-      if (ui.hiddenProgressOn && prevAnalysis.hiddenProgress) {
-        parts.push(`【角色后台进展·玩家不可见】${prevAnalysis.hiddenProgress}`);
-      }
-      if (parts.length > 0) {
-        systems.push({ source: "当前场景 + 角色后台进展", chars: parts.join("\n").length, content: parts.join("\n") });
-      }
-    }
+      .map((i) => i.text.trim())
+      .filter(Boolean);
+    const [cardRows, characterStates, parentMessages] = await Promise.all([
+      loadSessionCharacterCards(session.id),
+      loadCharacterStates(session.id),
+      session.parentId ? loadMessages(session.parentId) : Promise.resolve([] as Message[]),
+    ]);
+    messages = buildApiMessageList({
+      sessionId: session.id,
+      history: historySource,
+      lastUserContent,
+      toolHint: toolsOnForSession(session.id),
+      fallbackSession: session,
+      activeWorldBook: useWorldStore.getState().activeBook,
+      activeGenPreset: gen.activePresetId === "none" ? undefined : gen.presets.find((p) => p.id === gen.activePresetId) || gen.presets[0],
+      activeInjections: injections,
+      sessionCards: cardRows.map((r) => ({
+        characterCardId: r.characterCardId,
+        name: r.name,
+        triggerWords: r.triggerWords ?? "[]",
+        systemPrompt: r.systemPrompt,
+        description: r.description,
+      })),
+      sessionStates: characterStates,
+      parentMessages,
+      onSystem: (source, content) => labeled.push({ source, content }),
+    });
   }
 
-  // 历史消息（清洗标注）
-  const history = hist.map((m) => {
-    let cleaned = false;
-    let content = m.content;
-    if (m.role === "assistant" && !m.toolCalls && content.includes("【正文】")) {
-      const body = parseSceneReply(content).body;
-      if (body && body !== content.trim()) {
-        cleaned = true;
-        content = body;
-      }
-    }
-    return { role: m.role, cleaned, chars: content.length, content };
-  });
+  // 回复长度指令会追加在首条 system 末尾，所以按「以此段开头」匹配来源
+  const systems = messages
+    .filter((m) => m.role === "system" && typeof m.content === "string")
+    .map((m) => {
+      const content = m.content as string;
+      const source = labeled.find((l) => content.startsWith(l.content))?.source ?? UNLABELED_SYSTEM_SOURCE;
+      return { source, chars: content.length, content };
+    });
 
-  // 采样参数（当前文风）
-  const gen = useGenerationStore.getState();
-  const preset = gen.presets.find((p) => p.id === gen.activePresetId) || null;
+  // 历史消息：与数据库原文逐条比对，内容被清洗过（剥标签等）的标出来
+  const history: { role: string; cleaned: boolean; chars: number; content: string }[] = [];
+  let cursor = 0;
+  for (const m of messages) {
+    if (m.role === "system") continue;
+    const content = typeof m.content === "string" ? m.content : JSON.stringify(m.content);
+    const original = historySource[cursor];
+    const cleaned = !!original && original.content !== content;
+    if (original) cursor += 1;
+    history.push({ role: m.role, cleaned, chars: content.length, content });
+  }
+
+  // 采样参数：与正文请求同源（故事绑定文风时读故事预设，未绑定才回落全局）
   const params: Record<string, unknown> = {
     model: ps.activeModel || "",
     provider: provider?.name || "",
     baseUrl: provider?.baseUrl || "",
     fastModel: provider?.fastModel || "",
     thinkingEnabled: session?.thinkingEnabled ?? true,
-    temperature: preset?.temperature ?? undefined,
-    top_p: preset?.topP ?? undefined,
-    max_tokens: preset?.maxTokens ?? undefined,
+    ...generationParamsOf({
+      uiMode: ui.uiMode,
+      creativity: ui.creativity,
+      replyLength: ui.replyLength,
+      preset: resolveGenerationPreset({
+        session,
+        presets: gen.presets,
+        activePreset: gen.activePresetId === "none" ? undefined : gen.presets.find((p) => p.id === gen.activePresetId) || gen.presets[0],
+      }),
+      isBlank,
+    }),
   };
 
   const totalChars = systems.reduce((t, s) => t + s.chars, 0) + history.reduce((t, h) => t + h.chars, 0);

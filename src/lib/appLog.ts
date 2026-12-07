@@ -54,10 +54,19 @@ function formatLine(e: RuntimeLogEntry): string {
 
 function safeStringify(v: unknown): string {
   try {
-    return JSON.stringify(v);
+    // Error 的 message / stack 是不可枚举属性，直接序列化只会得到 "{}"
+    return JSON.stringify(v, (_key, value: unknown) =>
+      value instanceof Error ? { name: value.name, message: value.message, stack: value.stack } : value,
+    );
   } catch {
     return String(v);
   }
+}
+
+/** 部分调用方把 Error 直接当 msg 传进来；类型上按字符串收口 */
+function messageText(msg: unknown): string {
+  if (msg instanceof Error) return `${msg.name}: ${msg.message}`;
+  return String(msg);
 }
 
 /** 把一批日志追加到 LOG 文件；行数用内存计数维护，超过上限时才读取并截断 */
@@ -115,7 +124,7 @@ function scheduleFlush(): void {
 }
 
 function record(level: LogLevel, tag: string, msg: string, meta?: unknown): void {
-  const entry: RuntimeLogEntry = { ts: Date.now(), level, tag, msg, meta };
+  const entry: RuntimeLogEntry = { ts: Date.now(), level, tag, msg: messageText(msg), meta };
   memLogs.push(entry);
   if (memLogs.length > MAX_MEM) memLogs = memLogs.slice(-MAX_MEM);
   pending.push(entry);

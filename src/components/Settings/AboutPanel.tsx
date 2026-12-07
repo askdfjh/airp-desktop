@@ -2,6 +2,7 @@ import { useState } from "react";
 import { ChevronDown, ChevronRight, ExternalLink, Gift, Scale, ShieldAlert } from "lucide-react";
 import { ComplianceNotice } from "./ComplianceNotice";
 import { RuntimeLogPanel } from "./RuntimeLogPanel";
+import { openExternalUrl } from "@/lib/friendlyError";
 import { useUIStore } from "@/stores/uiStore";
 
 const legalRiskItems = [
@@ -116,8 +117,10 @@ export function AboutPanel() {
             <a
               key={ref.href}
               href={ref.href}
-              target="_blank"
-              rel="noreferrer"
+              onClick={(e) => {
+                e.preventDefault();
+                void openExternalUrl(ref.href);
+              }}
               style={{
                 display: "inline-flex",
                 alignItems: "center",

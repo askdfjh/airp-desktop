@@ -3,20 +3,17 @@ import type { Message, AttachedFile, ToolDefinition, ToolCall, ProviderConfig } 
 import { chatStream } from "@/providers/openai";
 import type { ApiMessage } from "@/providers/openai";
 import { analyzeScene, parseSceneAnalysis, buildAnalyzePrompt } from "@/lib/sceneAnalyzer";
-import { parseSceneReply } from "@/lib/sceneTemplate";
-import { buildNarrativeGuard, buildProgressionGuard } from "@/lib/narrativeGuard";
 import { estimateTokens } from "@/lib/characterExtract";
 import { logError } from "@/lib/appLog";
 import { enqueueSerialWrite } from "@/lib/writeQueue";
 import { SessionRequestLifecycle } from "@/lib/sessionRequestLifecycle";
 import { resolveGenerationPreset } from "@/lib/generationPreset";
-import { createNativeReplyCleaner, normalizeNativeReply } from "@/lib/nativeReplyCleaner";
-import { applyAbsolutePromptInjections, buildRelativePromptMessages, presetInjectionBlocks, type InjectionBlock } from "@/lib/promptInjectionEngine";
+import { createNativeReplyCleaner } from "@/lib/nativeReplyCleaner";
 import { bg } from "@/lib/bg";
 import { useProviderStore } from "@/stores/providerStore";
 import { useSessionStore, ensureSessionHydrated } from "@/stores/sessionStore";
 import { loadMessages, insertMessage, updateMessageContent, updateMessageThinking, updateMessageSceneAnalysis, updateMessageTokenUsage, deleteMessage as deleteMessageDb, loadCharacterStates } from "@/lib/db";
-import { buildAnchorBlock, type CharacterState } from "@/lib/randomness/characterState";
+import type { CharacterState } from "@/lib/randomness/characterState";
 import { refreshStatesForTurn } from "@/lib/randomness/stateWiring";
 import { shouldRewrite } from "@/lib/randomness/repetition";
 import { getBuiltinTools, executeBuiltinTool } from "@/tools/builtinTools";
@@ -25,26 +22,18 @@ import { callTool as callMcpTool } from "@/lib/mcpClient";
 import { useUIStore, surfaceAiBlocker } from "@/stores/uiStore";
 import { useWorldStore } from "@/stores/worldStore";
 import { modelSupportsImages } from "@/lib/vision";
-import { buildWorldContext, findMatchingEntries, pickRandomEventEntry } from "@/lib/worldBookEngine";
+import { findMatchingEntries, pickRandomEventEntry } from "@/lib/worldBookEngine";
 import { useGenerationStore } from "@/stores/generationStore";
 import { usePromptInjectionStore } from "@/stores/promptInjectionStore";
 import { loadSessionCharacterCards } from "@/lib/db";
-import { buildCharacterContext, type LoadedExtractedCard } from "@/lib/characterExtract";
+import type { LoadedExtractedCard } from "@/lib/characterExtract";
 
 // 场景分析失败提示节流（模型服务不可用时避免每次回复都弹 toast）
 let lastSceneFailNotifyAt = 0;
-import { maybePromptCompress, isPostCompress, runCompression, consumePendingAutoCompress, estimateOccupancyTokens, getContextWindowTokens } from "@/lib/contextCompress";
-import { pickCollapsibleToolIds, toolPlaceholder, dedupeParagraphs } from "@/lib/contextPrune";
+import { maybePromptCompress, isPostCompress, runCompression, consumePendingAutoCompress } from "@/lib/contextCompress";
 import { classifyChatError } from "@/lib/friendlyError";
 import { generationParamsOf } from "@/lib/simpleSettingsMap";
-
-/** 回复长度指令（追加到第一条 system 消息末尾，并注明"以本条为准"）；medium 不追加 */
-function replyLengthInstruction(len: "short" | "medium" | "long"): string {
-  if (len === "short") return "本次回复控制在约 300 字以内。（以本条为准）";
-  if (len === "long") return "本次回复可以充分展开，约 1500 字。（以本条为准）";
-  return "";
-}
-
+import { buildApiMessageList, toolsOnForSession } from "@/lib/apiMessageBuilder";
 
 const MAX_TOOL_ROUNDS = 3;
 
@@ -69,18 +58,6 @@ async function persistMessageWrite(key: string, run: () => Promise<void>, tag: s
 }
 
 // 检查当前是否配置了可用的模型服务；未配置时返回提示文案，配置正常返回 null
-/**
- * 按会话解析"是否联网查资料"（规范 UI4-1）：
- * session.webSearchOn 未设置时，故事默认关、自由聊天默认开；经典模式的全局开关只在无会话时兜底。
- */
-function toolsOnForSession(sessionId: string): boolean {
-  const st = useSessionStore.getState();
-  const s = st.sessions.find((x) => x.id === sessionId);
-  if (!s) return useUIStore.getState().webSearchOn;
-  if (s.webSearchOn === undefined || s.webSearchOn === null) return (s.kind ?? "adventure") === "blank";
-  return !!s.webSearchOn;
-}
-
 export function getSendBlocker(): string | null {
   const ps = useProviderStore.getState();
   // 压缩续集锁定：原会话只读，禁止继续写（分支不受限）
@@ -349,339 +326,29 @@ export function useChat() {
 
   const buildApiMessages = useCallback(
     (sessionId: string, history: Message[], lastUserContent: string, images?: string[], toolHint?: boolean, forceCharacterCards?: boolean): ApiMessage[] => {
-      const result: ApiMessage[] = [];
-      const absoluteInjections: InjectionBlock[] = [];
-      let hist = history;
-      // 取 store 中的最新会话：await ensureSessionHydrated 之后，组件闭包里的 activeSession 仍是加载前的旧对象，
-      // 直接用它会丢掉刚加载的 archive / contextSummary / sessionEntries（H2）
-      const session = useSessionStore.getState().sessions.find((s) => s.id === sessionId) ?? activeSession;
-      const sessionIsBlank = (session?.kind ?? "adventure") === "blank";
-      const basePrompt = session?.systemPrompt || "";
-      // 正文单独输出：不注入【场景信息】【对话推荐】模板（章节/场景/推荐由独立格式分析请求生成）
-      let sceneTemplate = (session?.kind !== "blank" || session?.formatEnabled)
-        ? `\n\n【输出要求】直接输出故事正文本身。不要输出章节名、场景信息、对话推荐等任何区块标签，不要添加任何格式说明或前后缀。`
-        : "";
-      // 叙事约束（插件设置页开关，默认关闭）：叙事防护 + 剧情推进，可独立开启
-      if (session?.kind !== "blank") {
-        const ui = useUIStore.getState();
-        const guards: string[] = [];
-        if (ui.narrativeGuardOn) guards.push(buildNarrativeGuard());
-        if (ui.progressionGuardOn) guards.push(buildProgressionGuard());
-        if (guards.length > 0) sceneTemplate += "\n\n" + guards.join("\n\n");
-      }
-      // 模型提示词注入：已应用且绑定当前模型的注入词，合并注入到 system prompt 最开头
-      if (!sessionIsBlank && activeInjections.length > 0) {
-        result.push({ role: "system", content: activeInjections.join("\n\n") });
-      }
-        // 文风预设按会话（UI4-1）：显式绑定优先；冒险故事未绑定时按题材自动匹配；
-        // 空白排版会话才回落到全局预设，避免“自动匹配”再次变成跟随全局。
-        const genState = useGenerationStore.getState();
-        const sessionPreset = resolveGenerationPreset({
-          session,
-          presets: genState.presets,
-          activePreset: activeGenPreset,
-        });
-        const presetBlocks = presetInjectionBlocks(sessionPreset?.promptBlocks);
-        const hasPresetPrompt = presetBlocks.some((block) => block.content.trim());
-        const styleInstr = !sessionIsBlank && !hasPresetPrompt && sessionPreset?.outputStyle?.trim()
-          ? `【输出风格】${sessionPreset.outputStyle.trim()}`
-          : "";
-        const promptTail = [basePrompt, styleInstr, sceneTemplate].filter(Boolean).join("\n\n");
-        if (toolHint) {
-          const now = new Date();
-          const dateStr = `${now.getFullYear()}年${now.getMonth() + 1}月${now.getDate()}日`;
-          const weekday = ["周日","周一","周二","周三","周四","周五","周六"][now.getDay()];
-          const timeStr = `${now.getHours().toString().padStart(2, "0")}:${now.getMinutes().toString().padStart(2, "0")}`;
-          const dateContext = `今天是 ${dateStr} ${weekday}，当前时间 ${timeStr}。`;
-          result.push(...buildRelativePromptMessages(
-            presetBlocks,
-            `${promptTail}\n\n【重要】${dateContext} 你有可用的工具。当用户询问需要实时信息、新闻、数据时，必须使用 web_search 工具搜索，而不是凭知识回答。搜索时请使用当前日期。`,
-          ));
-        } else {
-          result.push(...buildRelativePromptMessages(presetBlocks, promptTail));
-        }
-        absoluteInjections.push(...presetBlocks.filter((block) => block.injection?.position === "absolute"));
-      // 长对话压缩：故事脉络摘要注入 + 历史截断（旧压缩会话兼容；摘要点之后的消息才进入上下文）
-      if (!sessionIsBlank && session?.contextSummary) {
-        result.push({
-          role: "system",
-          content: `【故事脉络摘要】以下为早前对话的自动摘要（摘要之前的细节已省略，角色设定以角色卡为准，剧情以摘要为最新依据）：\n${session.contextSummary}`,
-        });
-        const lastSummarizedId = session.lastSummarizedMessageId;
-        if (lastSummarizedId) {
-          const cutIdx = hist.findIndex((m) => m.id === lastSummarizedId);
-          if (cutIdx >= 0) hist = hist.slice(cutIdx + 1);
-        }
-      }
-      // 续集会话：剧情档案（当前卷 + 全链关键卷）+ 旧卷触发片段 + 兜底（总量上限降级；冒险/空白会话均生效）
-      if (session?.archive) {
-        const ss = useSessionStore.getState();
-        const parent = session.parentId
-          ? ss.sessions.find((s) => s.id === session.parentId)
-          : undefined;
-        const parts: string[] = [
-          `【剧情档案】以下为整理后的剧情档案，是续集剧情一致性的依据（正文中不要复述档案条目）：\n${session.archive}`,
-        ];
-        // 全链档案：只注入父卷时，第 5 卷完全看不到第 1 卷的开局设定。
-        // 只取卷号更小的（回看旧卷时不能把后面的卷当"历史"注入，会剧透）；
-        // 取「首卷 + 最近两卷」，单卷截断 800 字，避免挤占触发片段的预算。
-        const chainKey = session.chainId ?? session.id;
-        const currentIndex = session.chainIndex ?? 1;
-        const ancestors = ss.sessions
-          .filter(
-            (s) =>
-              s.id !== session.id &&
-              (s.chainId ?? s.id) === chainKey &&
-              (s.chainIndex ?? 1) < currentIndex &&
-              !!s.archive,
-          )
-          .sort((a, b) => (a.chainIndex ?? 1) - (b.chainIndex ?? 1));
-        // 递归摘要会把前卷内容合并进当前卷档案，再整份注入父卷就是重复；
-        // 只补首卷（世界设定/开局人物最容易被逐层摘要磨掉），并做段落级去重：
-        // 当前卷档案里已经有的段落不重复注入，只补它缺的部分。
-        const firstAncestor = ancestors[0];
-        if (firstAncestor?.archive) {
-          const extra = dedupeParagraphs(firstAncestor.archive, session.archive);
-          if (extra.trim()) {
-            const idx = firstAncestor.chainIndex ?? 1;
-            parts.push(`【第 ${idx} 卷档案】\n${extra.slice(0, 800)}`);
-          }
-        }
-        let addedTrigger = false;
-        let addedFallback = false;
-        // 触发片段：当前对话文本关键词匹配父卷索引 → 注入相关旧消息（清洗标签）
-        const parentMsgs = parentMessagesRef.current;
-        if (parent?.contextIndex && parentMsgs.length > 0) {
-          let index: Record<string, string[]> = {};
-          try {
-            index = JSON.parse(parent.contextIndex);
-          } catch {
-            index = {};
-          }
-          const recentText = [...hist.slice(-2).map((m) => m.content), lastUserContent].join("\n");
-          const seen = new Set<string>();
-          const matched: Message[] = [];
-          for (const kw of Object.keys(index)) {
-            if (recentText.includes(kw)) {
-              for (const mid of index[kw]) {
-                if (!seen.has(mid)) {
-                  seen.add(mid);
-                  const msg = parentMsgs.find((m) => m.id === mid);
-                  if (msg && msg.role !== "system" && msg.content) matched.push(msg);
-                }
-              }
-            }
-          }
-          // 兜底：父卷最后 3 条（防关键词漏检导致细节断层；预算控制，手机弱网友好）
-          for (let i = parentMsgs.length - 1; i >= 0 && matched.length < 6; i--) {
-            const m = parentMsgs[i];
-            if (m.role !== "system" && m.content && !seen.has(m.id)) {
-              seen.add(m.id);
-              matched.push(m);
-            }
-          }
-          const clean = (m: Message, max: number) =>
-            (parseSceneReply(m.content).body || m.content).slice(0, max);
-          const triggerMsgs = matched.slice(0, 3);
-          if (triggerMsgs.length > 0) {
-            addedTrigger = true;
-            parts.push(
-              `【旧卷片段·相关回忆】以下为旧卷中与当前对话相关的片段：\n` +
-                triggerMsgs.map((m) => `${m.role === "user" ? "主角" : "AI"}：${clean(m, 600)}`).join("\n"),
-            );
-          }
-          const fallbackMsgs = matched.slice(3, 6);
-          if (fallbackMsgs.length > 0) {
-            addedFallback = true;
-            parts.push(
-              `【旧卷片段·最近进展】\n` +
-                fallbackMsgs.map((m) => `${m.role === "user" ? "主角" : "AI"}：${clean(m, 400)}`).join("\n"),
-            );
-          }
-        }
-        // 总量上限降级：超预算先丢兜底，再丢触发，保留档案（预算对手机弱网友好）
-        let joined = parts.join("\n\n");
-        const ARCHIVE_BUDGET = 4500;
-        if (joined.length > ARCHIVE_BUDGET && addedFallback) {
-          joined = parts.filter((p) => !p.startsWith("【旧卷片段·最近进展】")).join("\n\n");
-        }
-        if (joined.length > ARCHIVE_BUDGET && addedTrigger) {
-          joined = parts.filter((p) => !p.startsWith("【旧卷片段·相关回忆】")).join("\n\n");
-        }
-        if (joined.length > ARCHIVE_BUDGET) {
-          joined = joined.slice(0, ARCHIVE_BUDGET);
-        }
-        result.push({ role: "system", content: joined });
-      }
-      if (!sessionIsBlank && activeWorldBook) {
-        const recentContext = [
-          ...hist.slice(-2).map((m) => m.content),
-          lastUserContent,
-        ].join("\n");
-        const world = buildWorldContext(activeWorldBook, recentContext);
-        if (world.text) {
-          result.push({ role: "system", content: world.text });
-        }
-        absoluteInjections.push(...world.injections);
-      }
-      // 会话临时世界条目（压缩提取，仅本会话及续集生效）：≤3 条全量注入；超过按触发词匹配最近文本
-      if (!sessionIsBlank && session?.sessionEntries && session.sessionEntries.length > 0) {
-        const entries = session.sessionEntries;
-        const recentText = [
-          ...hist.slice(-2).map((m) => m.content),
-          lastUserContent,
-        ].join("\n");
-        const hit = entries.length <= 3
-          ? entries
-          : entries.filter((e) => (e.key || []).some((k) => {
-              const kw = (k || "").toLowerCase().replace(/\s+/g, "");
-              return kw.length >= 2 && recentText.toLowerCase().replace(/\s+/g, "").includes(kw);
-            }));
-        if (hit.length > 0) {
-          const lines: string[] = [];
-          let used = 0;
-          for (const e of hit) {
-            const line = `【会话临时设定·${e.title}】${e.content}`;
-            if (used + line.length + 1 > 1200) break;
-            lines.push(line);
-            used += line.length + 1;
-          }
-          if (lines.length > 0) {
-            result.push({
-              role: "system",
-              content:
-                "【会话临时设定】以下设定仅在本次故事会话及续集中生效（不写入规则书），用于保持本卷新增设定的连贯；可继续发展，但不得与规则书基础设定冲突：\n" +
-                lines.join("\n"),
-            });
-          }
-        }
-      }
-      // 随机世界事件：本轮 sendMessage 已抽卡（pendingRandomEventRef），注入独立 block（与规则书/临时条目互不干扰）
-      if (!sessionIsBlank && pendingRandomEventRef.current && pendingRandomEventRef.current.sessionId === session?.id) {
-        const line = pendingRandomEventRef.current.line;
-        pendingRandomEventRef.current = null;
-        result.push({
-          role: "system",
-          content:
-            `【随机世界事件】以下设定来自当前世界规则书，可作为本段剧情的新进展、转折或悬念自然引出（不必强行出现，未引出也不算失败）：\n${line}`,
-        });
-      }
-      // 提取角色卡注入（规则书同机制）：角色出场触发词命中 → 注入；压缩后首条 forceAll 全量
-      if (!sessionIsBlank && sessionCards.length > 0) {
-        const charRecent = [
-          ...hist.slice(-2).map((m) => m.content),
-          lastUserContent,
-        ].join("\n");
-        const charCtx = buildCharacterContext(sessionCards, charRecent, { forceAll: forceCharacterCards });
-        if (charCtx) {
-          result.push({ role: "system", content: charCtx });
-        }
-      }
-      // 角色状态锚点：只注入最近在场的最多两人，避免六人齐上
-      if (!sessionIsBlank && sessionStates.length > 0) {
-        const recentBlob = [...hist.slice(-6).map((m) => m.content), lastUserContent].join("\n");
-        let present = sessionStates.filter((s) => recentBlob.includes(s.name));
-        if (present.length === 0) present = sessionStates.slice(0, 2);
-        const anchor = buildAnchorBlock(present.slice(0, 2));
-        if (anchor) result.push({ role: "system", content: anchor });
-      }
-      // 上一轮被判为复读：本轮追加一条换表达的约束（用完即清）
-      if (antiRepeatRef.current) {
-        result.push({ role: "system", content: "上一段回复与前文措辞重复过多。本轮换一种表达，避免复用相同的句式、比喻和开场方式。" });
-        antiRepeatRef.current = false;
-      }
-      // 当前场景 + 角色后台进展：取最近一条带 sceneAnalysis 的消息注入正文模型
-      // （场景信息无条件注入保持连贯；后台进展玩家不可见，随 hiddenProgressOn 开关）
-      if (!sessionIsBlank || session?.formatEnabled) {
-        const ui = useUIStore.getState();
-        let prevAnalysis: ReturnType<typeof parseSceneAnalysis> | null = null;
-        for (let i = hist.length - 1; i >= 0; i--) {
-          const sa = hist[i]?.sceneAnalysis;
-          if (sa) {
-            prevAnalysis = parseSceneAnalysis(sa);
-            break;
-          }
-        }
-        if (prevAnalysis) {
-          const parts: string[] = [];
-          const sceneBits = [prevAnalysis.location, prevAnalysis.time, prevAnalysis.characters].filter(Boolean);
-          if (sceneBits.length > 0) {
-            parts.push(`【当前场景】${sceneBits.join(" · ")}${prevAnalysis.cause ? `（起因：${prevAnalysis.cause}）` : ""}`);
-          }
-          if (ui.hiddenProgressOn && prevAnalysis.hiddenProgress) {
-            parts.push(`【角色后台进展·玩家不可见】${prevAnalysis.hiddenProgress}`);
-          }
-          if (parts.length > 0) result.push({ role: "system", content: parts.join("\n") });
-        }
-      }
-      // 免费档：占用较高时，把旧工具结果折叠成占位行（不调模型，零成本；只留最近 2 条全文）
-      const collapsibleToolIds =
-        estimateOccupancyTokens(session, hist) / getContextWindowTokens() >= 0.6
-          ? new Set(pickCollapsibleToolIds(hist))
-          : new Set<string>();
-      for (const m of hist) {
-        // 失败产生的错误消息只存在于内存：绝不发给模型（否则会被当成 AI 说过的话）
-        if (m.error) continue;
-        // 历史工具结果（旧数据 role:"tool"）没有配对的 tool_calls，不能以 tool 角色发送，
-        // 否则 OpenAI 兼容接口会返回 400（messages with role 'tool' must be a response to a
-        // preceding message with 'tool_calls'）。降级为 system 参考信息。
-        if (m.role === "tool") {
-          if (collapsibleToolIds.has(m.id)) {
-            result.push({ role: "system", content: toolPlaceholder(m) });
-            continue;
-          }
-          result.push({
-            role: "system",
-            content: `[工具 ${m.toolName ?? ""} 返回]\n${m.content}`.slice(0, 6000 + 64),
-          });
-          continue;
-        }
-        // 工具占位消息（空内容）不进入历史上下文
-        if (m.role === "assistant" && m.tools && !m.content.trim()) continue;
-        // 导入的酒馆预设可能残留猫神标签；发送历史前只清理已知标签，不改写旧数据库。
-        if (m.role === "assistant" && !m.toolCalls && /<(?:game|summary|options|comment|think_nya|report_nya)\b/i.test(m.content)) {
-          const cleaned = normalizeNativeReply(m.content);
-          if (!cleaned.trim()) continue;
-          result.push({ role: "assistant", content: cleaned });
-          continue;
-        }
-        // 历史 assistant 消息剥离旧模板标签（【章节名】【场景信息】【正文】【对话推荐】），
-        // 只保留正文——防止模型 few-shot 模仿历史格式继续输出标签；纯正文消息原样透传
-        if (m.role === "assistant" && !m.toolCalls && m.content.includes("【正文】")) {
-          const cleaned = parseSceneReply(m.content).body;
-          result.push({ role: "assistant", content: cleaned || m.content });
-          continue;
-        }
-        // 白名单：只允许 user / assistant / system 三种角色发给接口，防止非法 role 触发 400
-        if (m.role !== "user" && m.role !== "assistant" && m.role !== "system") continue;
-        result.push({ role: m.role, content: m.content });
-      }
-      // 回复长度（简洁设置，仅故事生效）：追加到第一条 system 消息末尾，并注明以本条为准
-      // 自由聊天（空白会话）不追加，保持原有篇幅行为
-      if (!sessionIsBlank) {
-        const lenInstr = replyLengthInstruction(useUIStore.getState().replyLength);
-        if (lenInstr) {
-          const sysIdx = result.findIndex((m) => m.role === "system" && typeof m.content === "string");
-          if (sysIdx >= 0) {
-            const cur = result[sysIdx].content as string;
-            result[sysIdx] = { ...result[sysIdx], content: `${cur}\n\n${lenInstr}` };
-          } else {
-            result.unshift({ role: "system", content: lenInstr });
-          }
-        }
-      }
-      if (images && images.length > 0) {
-        result.push({
-          role: "user",
-          content: [
-            { type: "text", text: lastUserContent },
-            ...images.map((url) => ({ type: "image_url", image_url: { url } })),
-          ],
-        });
-      } else {
-        result.push({ role: "user", content: lastUserContent });
-      }
-      return applyAbsolutePromptInjections(result, absoluteInjections);
+      // 组装逻辑在 lib/apiMessageBuilder（诊断导出复用同一份）；这里只负责把 ref 里的一次性状态交出去
+      const current = useSessionStore.getState().sessions.find((s) => s.id === sessionId) ?? activeSession;
+      const sessionIsBlank = (current?.kind ?? "adventure") === "blank";
+      const pendingEvent = pendingRandomEventRef.current;
+      const randomEventLine = !sessionIsBlank && pendingEvent && pendingEvent.sessionId === current?.id ? pendingEvent.line : undefined;
+      const antiRepeat = antiRepeatRef.current;
+      return buildApiMessageList({
+        sessionId,
+        history,
+        lastUserContent,
+        images,
+        toolHint,
+        forceCharacterCards,
+        fallbackSession: activeSession,
+        activeWorldBook,
+        activeGenPreset,
+        activeInjections,
+        sessionCards,
+        sessionStates,
+        parentMessages: parentMessagesRef.current,
+        randomEventLine,
+        antiRepeat,
+      });
     },
     [activeSession, activeWorldBook, activeGenPreset, activeInjections, sessionCards, sessionStates],
   );
@@ -978,8 +645,9 @@ export function useChat() {
                 antiRepeatRef.current = true;
               }
             }
-            // 每 6 条消息刷新一次角色状态（称呼/态度/已知/未决），失败不影响主流程
-            if (apiMessages.length % 6 === 0) {
+            // 每 3 个用户回合（约 6 条消息）刷新一次角色状态（称呼/态度/已知/未决），失败不影响主流程
+            const userTurns = apiMessages.filter((m) => m.role === "user").length;
+            if (userTurns > 0 && userTurns % 3 === 0) {
               void refreshStatesForTurn({
                 sessionId,
                 recentText: finalContent,

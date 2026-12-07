@@ -8,6 +8,7 @@ import type { Root, Element, Text } from "hast";
 import "highlight.js/styles/github-dark.css";
 import { useCallback, useState, isValidElement } from "react";
 import { Copy, Check } from "lucide-react";
+import { openExternalUrl } from "@/lib/friendlyError";
 
 // 允许的 style 属性值：只放开常见排版属性，禁止 url()/expression 等可执行或可追踪写法
 const STYLE_ALLOWED =
@@ -193,11 +194,14 @@ export default function MarkdownRenderer({ content, highlight }: { content: stri
         },
         pre({ children }) { return <>{children}</>; },
         a({ href, children }) {
+          // WebView 默认丢弃新窗口请求，target="_blank" 的链接点了没有反应；统一交给系统浏览器
           return (
             <a
               href={href}
-              target="_blank"
-              rel="noopener noreferrer"
+              onClick={(e) => {
+                e.preventDefault();
+                if (href) void openExternalUrl(href);
+              }}
               style={{ color: accent, textDecoration: "underline", textUnderlineOffset: 2 }}
             >
               {children}

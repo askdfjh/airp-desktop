@@ -4,6 +4,7 @@ import { getAppSetting, setAppSetting } from "@/lib/db";
 import { useUIStore } from "@/stores/uiStore";
 import { SEARCH_PROVIDERS, type SearchProvider } from "@/tools/search";
 import { ComplianceNotice } from "./ComplianceNotice";
+import { openExternalUrl } from "@/lib/friendlyError";
 import { McpPanel } from "./McpPanel";
 
 const PROVIDER_KEYS: SearchProvider[] = ["duckduckgo", "serper", "bing", "brave", "tavily"];
@@ -96,7 +97,7 @@ export function ToolsPanel() {
                   <input value={apiKey} onChange={(e) => changeApiKey(e.target.value)}
                     placeholder={cfg.keyPlaceholder}
                     style={{ flex: 1, padding: "9px 12px", borderRadius: 12, background: "var(--seed-input-bg)", border: "1px solid var(--seed-border)", color: "var(--seed-fg)", fontSize: "var(--fs-12)", fontFamily: "inherit", outline: "none" }} />
-                  <a href={cfg.signupUrl} target="_blank" rel="noreferrer"
+                  <a href={cfg.signupUrl} onClick={(e) => { e.preventDefault(); void openExternalUrl(cfg.signupUrl); }}
                     style={{ display: "flex", alignItems: "center", gap: 4, padding: "0 12px", borderRadius: 12, fontSize: "var(--fs-11)", color: "var(--seed-accent)", textDecoration: "none", border: "1px solid var(--seed-accent-border)", background: "var(--seed-accent-bg)", whiteSpace: "nowrap" }}>
                     <ExternalLink size={11} /> 注册
                   </a>
