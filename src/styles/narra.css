@@ -212,7 +212,8 @@ body {
   flex-direction: column;
   width: 240px;
   flex: 0 0 240px;
-  padding: 30px 16px 18px;
+  /* 顶部留出 40px 标题栏 + 12px 间距：去掉品牌字后首项会顶到标题栏下面被裁掉 */
+  padding: 52px 16px 18px;
   border-right: 1px solid var(--nr-line-soft);
   background: var(--seed-bg);
 }
