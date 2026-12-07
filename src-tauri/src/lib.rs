@@ -9,17 +9,6 @@ use url::Url;
 mod backup_import;
 
 #[derive(Deserialize)]
-struct FetchArgs {
-    url: String,
-    #[serde(default)]
-    method: String,
-    #[serde(default)]
-    headers: HashMap<String, String>,
-    #[serde(default)]
-    body: Option<String>,
-}
-
-#[derive(Deserialize)]
 struct WebdavArgs {
     url: String,
     method: String,
@@ -67,13 +56,7 @@ struct SetCookieArgs {
     path: Option<String>,
 }
 
-#[derive(Deserialize)]
-struct ClearCookieArgs {
-    #[serde(default)]
-    domain: Option<String>,
-}
-
-/// 共享 HTTP 客户端与 cookie jar。清空 cookie 时整体重建 jar + client，确保不残留旧 cookie。
+/// 共享 HTTP 客户端与 cookie jar。
 struct HttpState {
     jar: Arc<Jar>,
     client: reqwest::Client,
@@ -117,15 +100,6 @@ fn get_http_client() -> reqwest::Client {
     get_http_state().read().unwrap().client.clone()
 }
 
-/// 重建空 cookie jar 与配套 client（reqwest Client 内部为 Arc，克隆开销很小）。
-fn reset_cookie_jar() -> Arc<Jar> {
-    let mut state = get_http_state().write().unwrap();
-    let jar = Arc::new(Jar::default());
-    state.client = build_http_client(jar.clone());
-    state.jar = jar.clone();
-    jar
-}
-
 fn build_set_cookie(name: &str, value: &str, domain: Option<&str>, path: Option<&str>) -> String {
     let mut s = format!("{}={}", name, value);
     if let Some(d) = domain {
@@ -138,12 +112,15 @@ fn build_set_cookie(name: &str, value: &str, domain: Option<&str>, path: Option<
 }
 
 const MAX_HTTP_BODY: usize = 20 * 1024 * 1024;
+/// WebDAV 下载的是用户备份文件，可能合法超过 20MB，放宽到 100MB
+const MAX_WEBDAV_BODY: usize = 100 * 1024 * 1024;
 
-/// 读取响应体，超过 20MB 直接报错（避免 XSS 借 http_fetch 拉取超大内容）。
-async fn read_body_limited(resp: reqwest::Response) -> Result<String, String> {
+/// 读取响应体，超过上限直接报错（避免拉取超大内容撑爆内存）。
+async fn read_body_limited(resp: reqwest::Response, limit: usize) -> Result<String, String> {
+    let limit_mb = limit / 1024 / 1024;
     if let Some(len) = resp.content_length() {
-        if len as usize > MAX_HTTP_BODY {
-            return Err(format!("响应体过大（{} 字节，上限 20MB）", len));
+        if len as usize > limit {
+            return Err(format!("响应体过大（{} 字节，上限 {} MB）", len, limit_mb));
         }
     }
     let mut resp = resp;
@@ -153,8 +130,8 @@ async fn read_body_limited(resp: reqwest::Response) -> Result<String, String> {
         .await
         .map_err(|e| format!("读取响应失败: {}", e))?
     {
-        if buf.len() + chunk.len() > MAX_HTTP_BODY {
-            return Err("响应体超过 20MB 限制".to_string());
+        if buf.len() + chunk.len() > limit {
+            return Err(format!("响应体超过 {} MB 限制", limit_mb));
         }
         buf.extend_from_slice(&chunk);
     }
@@ -242,12 +219,12 @@ async fn http_fetch(
     }
 
     if !status.is_success() {
-        let body_text = read_body_limited(resp).await.unwrap_or_default();
+        let body_text = read_body_limited(resp, MAX_HTTP_BODY).await.unwrap_or_default();
         let snippet: String = body_text.chars().take(500).collect();
         return Err(format!("HTTP {}: {}", status, snippet));
     }
 
-    read_body_limited(resp).await
+    read_body_limited(resp, MAX_HTTP_BODY).await
 }
 
 /// WebDAV 请求：GET（下载）/ PUT（上传覆盖）/ MKCOL（建目录）。
@@ -296,13 +273,13 @@ async fn webdav_request(args: WebdavArgs) -> Result<(u16, String), String> {
 
     let resp = req.send().await.map_err(|e| format!("请求失败: {}", e))?;
     let status = resp.status().as_u16();
-    let body = resp.text().await.unwrap_or_default();
-    println!(
-        "[webdav] {} {} -> {}",
-        args.method.to_uppercase(),
-        &args.url.chars().take(120).collect::<String>(),
-        status
-    );
+    let body = read_body_limited(resp, MAX_WEBDAV_BODY).await.unwrap_or_default();
+    // 只打印主机名：用户可能把账号密码写进地址，完整 URL 不能进日志
+    let host = Url::parse(&args.url)
+        .ok()
+        .and_then(|u| u.host_str().map(|h| h.to_string()))
+        .unwrap_or_else(|| "?".to_string());
+    println!("[webdav] {} {} -> {}", args.method.to_uppercase(), host, status);
     Ok((status, body))
 }
 
@@ -337,54 +314,6 @@ fn http_set_cookie(args: SetCookieArgs) -> Result<String, String> {
         parsed_url.domain().unwrap_or("?"),
         count
     ))
-}
-
-#[tauri::command]
-fn http_list_cookies(url: String) -> Result<String, String> {
-    let parsed_url = Url::parse(&url).map_err(|e| format!("无效 URL: {}", e))?;
-    let jar = get_cookie_jar();
-    let cookies = jar.cookies(&parsed_url);
-    let mut out = String::new();
-    let domain = parsed_url.domain().unwrap_or("?");
-    match cookies {
-        Some(v) => {
-            let mut count = 0usize;
-            for part in v.as_bytes().split(|&b| b == b';') {
-                let s = String::from_utf8_lossy(part).trim().to_string();
-                if !s.is_empty() {
-                    out.push_str(&format!(
-                        "  - {}\n",
-                        s.chars().take(120).collect::<String>()
-                    ));
-                    count += 1;
-                }
-            }
-            if count == 0 {
-                out.push_str("  (empty)\n");
-            }
-            out.insert_str(0, &format!("domain={} | count={}\n", domain, count));
-        }
-        None => {
-            out = format!("domain={} | count=0\n  (none)\n", domain);
-        }
-    }
-    // 只打印域名，避免把 cookie 值写进日志
-    println!("[http_list_cookies] domain={} (values suppressed)", domain);
-    Ok(out)
-}
-
-#[tauri::command]
-fn http_clear_cookies(args: ClearCookieArgs) -> Result<String, String> {
-    // reqwest 的 Jar 不支持按域名清空，旧实现只让 5 个固定名字的 cookie 过期，其余残留。
-    // 这里直接整体重建 jar + client，确保不残留任意名字的 cookie。
-    reset_cookie_jar();
-    let scope = args
-        .domain
-        .filter(|d| !d.is_empty())
-        .map(|d| d.chars().take(80).collect::<String>())
-        .unwrap_or_else(|| "全部域名".to_string());
-    println!("[http_clear_cookies] cookie jar reset ({})", scope);
-    Ok(format!("已清空全部 cookie（范围：{}）", scope))
 }
 
 /// Android-only: exit the app (plugin:app|exit is blocked by ACL, custom commands are not)
@@ -605,10 +534,22 @@ async fn run_stream(
     }
 }
 
-/// 中断进行中的流式请求（前端 AbortController / 组件卸载触发）
+/// 中断进行中的流式请求（前端 AbortController / 组件卸载触发）。
+/// 请求可能先于本命令登记（并发派发），所以找不到时也要留下一个已取消的令牌；
+/// 这类令牌不会被流结束时的清理带走，数量超阈值时统一清掉已取消的（进行中的流不会被误删）。
 #[tauri::command]
 fn chat_stream_abort(request_id: String) {
-    token_for(&request_id).cancel();
+    let mut cancels = get_stream_cancels().lock().unwrap();
+    if let Some(token) = cancels.get(&request_id) {
+        token.cancel();
+        return;
+    }
+    let token = CancellationToken::new();
+    token.cancel();
+    cancels.insert(request_id, token);
+    if cancels.len() > 128 {
+        cancels.retain(|_, token| !token.is_cancelled());
+    }
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -622,8 +563,6 @@ pub fn run() {
             http_fetch,
             webdav_request,
             http_set_cookie,
-            http_list_cookies,
-            http_clear_cookies,
             chat_completions_stream,
             chat_stream_abort,
             exit_app,

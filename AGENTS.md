@@ -7,6 +7,7 @@
 ## 关键命令
 
 - 前端构建：`npm run build`（tsc + vite，产物在 `dist/`）
+- 测试：`npm test`（node:test，`tests/*.test.mjs`，纯逻辑单测）、`cargo test --lib`（在 src-tauri 目录，导入事务测试）
 - 桌面打包：`npm run tauri:build`
 - 安卓打包：手动多步流程，见下
 
