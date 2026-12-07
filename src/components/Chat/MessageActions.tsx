@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { MoreHorizontal } from "lucide-react";
 import { registerBackHandler } from "@/lib/androidBack";
 
@@ -48,28 +48,38 @@ export function MessageActions({
     if (dy > 56) onOpenChange(false);
   };
 
-  // 菜单落点：贴着「⋯」按钮，水平/垂直方向都夹在视口内（窄屏长按菜单不再跑出屏幕）
-  useEffect(() => {
+  // 菜单落点：贴着「⋯」按钮往下展开，水平/垂直方向都夹在视口内。
+  // 用 layout effect 同步测量：此前放在 rAF 里，一旦遇到紧跟着的重渲染，
+  // 回调会被清理掉，pos 永远是 null，菜单就停在 (0,0) 跑到左上角去。
+  useLayoutEffect(() => {
     if (!open) {
       setPos(null);
       return;
     }
-    const raf = requestAnimationFrame(() => {
+    const place = (): boolean => {
       const btn = ref.current?.querySelector(".nx-msg-morebtn");
       const anchor = btn?.getBoundingClientRect();
       const menu = menuRef.current;
-      if (!anchor || !menu) return;
+      if (!anchor || !menu || !menu.offsetWidth) return false;
       const w = menu.offsetWidth;
       const h = menu.offsetHeight;
       const vw = window.innerWidth;
       const vh = window.innerHeight;
-      let left = anchor.right - w;
+      // 默认贴着「⋯」按钮的左边缘；右侧放不下时才改成右对齐
+      let left = anchor.left;
+      if (left + w > vw - 8) left = anchor.right - w;
       left = Math.max(8, Math.min(left, vw - w - 8));
       let top = anchor.bottom + 6;
       if (top + h > vh - 8) top = Math.max(8, anchor.top - h - 6);
-      setPos({ left, top });
-    });
-    return () => cancelAnimationFrame(raf);
+      setPos({ left: Math.round(left), top: Math.round(top) });
+      return true;
+    };
+    if (place()) return;
+    // 极端情况下还没排版出来，再补一次（不随重渲染取消）
+    const timer = window.setTimeout(() => {
+      place();
+    }, 60);
+    return () => window.clearTimeout(timer);
   }, [open]);
 
   useEffect(() => {
