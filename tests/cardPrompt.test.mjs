@@ -49,14 +49,27 @@ test("带 Markdown 围栏的响应也能解析", () => {
   assert.equal(result.cards.length, 1);
 });
 
-test("缺字段、字数超标、示范不足都会被挡下", () => {
+test("缺字段、开场过短、示范不足都会被挡下", () => {
   const noGoal = { ...cardOf(1), goal: "" };
   const shortOpening = { ...cardOf(1), opening: "太短了。" };
   const oneExample = { ...cardOf(1), examples: ["{{user}}：帮帮忙。\n角色：不。"] };
 
   assert.ok(parseCardResponse(JSON.stringify([noGoal]), 1).errors.some((e) => e.includes("独立目标")));
-  assert.ok(parseCardResponse(JSON.stringify([shortOpening]), 1).errors.some((e) => e.includes("100~200")));
+  assert.ok(parseCardResponse(JSON.stringify([shortOpening]), 1).errors.some((e) => e.includes("过短")));
   assert.ok(parseCardResponse(JSON.stringify([oneExample]), 1).errors.some((e) => e.includes("示范不足")));
+});
+
+test("开场白 60~90 字（模型常见输出）不再被判废卡", () => {
+  const brief = { ...cardOf(1), opening: "雨点砸在铁皮棚上，他把最后一块干抹布盖住工具箱，转身看见巷口站着三个披旧雨衣的人，谁也没先开口。".slice(0, 62) };
+  const result = parseCardResponse(JSON.stringify([brief]), 1);
+  assert.equal(result.cards.length, 1);
+});
+
+test("开场白超长时截断而不是弃卡", () => {
+  const long = { ...cardOf(1), opening: "长".repeat(400) };
+  const result = parseCardResponse(JSON.stringify([long]), 1);
+  assert.equal(result.cards.length, 1);
+  assert.ok(result.cards[0].opening.length <= 321);
 });
 
 test("命中套路词或顺从句的角色不产出", () => {

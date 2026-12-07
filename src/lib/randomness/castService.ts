@@ -43,7 +43,7 @@ export async function generateCastWithProvider(
         false,
         undefined,
         signal,
-        { temperature: 0.9, max_tokens: 3600 },
+        { temperature: 0.9, max_tokens: Math.max(4000, draw.cast.length * 1000) },
       )) {
         raw += chunk.content ?? "";
       }

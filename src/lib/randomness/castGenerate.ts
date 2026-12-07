@@ -39,7 +39,8 @@ export async function generateCastCards(options: GenerateCastOptions): Promise<G
     }
 
     const parsed = parseCardResponse(raw, draw.cast.length);
-    if (parsed.cards.length > best.cards.length) {
+    // 用 >= 让每次尝试的结果覆盖上一次：否则全程 0 张卡时，解析错误会被兜底文案冲掉
+    if (parsed.cards.length >= best.cards.length) {
       best = {
         cards: parsed.cards.map((draft) => toCharacterCard(draft, draw, worldBookId)),
         drafts: parsed.cards,

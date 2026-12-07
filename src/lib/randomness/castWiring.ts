@@ -1,7 +1,7 @@
 // 主要角色落库：写卡 → 绑定会话 → 初始化状态。
 
 import type { CharacterCard } from "@/types";
-import { insertCharacterCard, insertSessionCharacterCard, saveCharacterStates } from "@/lib/db";
+import { insertCharacterCard, insertSessionCharacterCard, saveCharacterStates, loadSessionCharacterCards } from "@/lib/db";
 import { emptyState, type CharacterState } from "./characterState.ts";
 import { generateCastWithProvider, type ProviderLike } from "./castService.ts";
 import type { GenerateCastResult } from "./castGenerate.ts";
@@ -57,6 +57,11 @@ export async function generateAndPersistCast(params: {
 }): Promise<{ cards: CharacterCard[]; errors: string[] }> {
   const result = await generateCastWithProvider(params.draw, params.provider, params.stream, params.signal);
   if (result.cards.length > 0) {
+    // 幂等：该会话已有合成角色时不再写入，避免重试 / 事件重放把角色堆成两份
+    const existing = await loadSessionCharacterCards(params.sessionId);
+    if (existing.some((c) => c.origin === "synthesized")) {
+      return { cards: result.cards, errors: result.errors };
+    }
     await persistCast(result, params.sessionId, params.worldBookId);
   }
   return { cards: result.cards, errors: result.errors };

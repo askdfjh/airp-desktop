@@ -45,7 +45,7 @@ const SYSTEM = `你是角色卡合成器。只能把用户给出的硬参数写�
 2. 必须给出不可退让的底线，以及遇到分歧时的具体拒绝方式（拒答、反问、冷处理、转开话题都行，但不能妥协）。
 3. 每个角色写两组示范：{{user}} 试图说服或套近乎，角色明确拒绝或冷处理。禁止写"你说得对""我理解你"这类顺从句。
 4. 角色个人逻辑优先于世界观常规风气；不许所有人都变成同一种"慕强"腔调。
-5. 开场白 100~200 字，只写当下这一瞬间，不回顾前情、不总结、不替 {{user}} 行动。
+5. 开场白 60~160 字，只写当下这一瞬间，不回顾前情、不总结、不替 {{user}} 行动。
 6. 禁止使用：${BANNED_PHRASES.join("、")}。
 7. 只输出 JSON 数组，不要解释、不要 Markdown 代码块。`;
 
@@ -73,7 +73,7 @@ ${castList}
     "redLine": "不可退让的底线",
     "refusalStyle": "遇到分歧时的具体做法",
     "examples": ["{{user}}：……\\n角色：……", "{{user}}：……\\n角色：……"],
-    "opening": "100~200 字的当下瞬间",
+    "opening": "60~160 字的当下瞬间",
     "quirk": "随身物与相关动作",
     "triggers": ["触发这个词或地点时该角色才登场"]
   }
@@ -135,7 +135,10 @@ export function parseCardResponse(raw: string, expected: number): ParseResult {
     if (!quirk) errors.push(`${label} 缺怪癖`);
     if (triggers.length === 0) errors.push(`${label} 缺触发词`);
     if (examplesRaw.length < 2) errors.push(`${label} 示范不足两组`);
-    if (opening.length < 100 || opening.length > 200) errors.push(`${label} 开场白 ${opening.length} 字，超出 100~200`);
+    // 开场白只做"太短不可用"的下限判断；超长截断而不是弃卡。
+    // 早先要求 100~200 字，实测大多数模型稳定给 60~90 字，会把整批卡判成废卡。
+    const openingText = opening.length > 320 ? `${opening.slice(0, 320)}…` : opening;
+    if (opening.length < 40) errors.push(`${label} 开场白 ${opening.length} 字，过短`);
 
     const blob = [name, identity, goal, redLine, refusalStyle, opening, ...examplesRaw].join("");
     for (const phrase of BANNED_PHRASES) {
@@ -150,7 +153,7 @@ export function parseCardResponse(raw: string, expected: number): ParseResult {
         redLine,
         refusalStyle,
         examples: [examplesRaw[0] ?? "", examplesRaw[1] ?? ""],
-        opening,
+        opening: openingText,
         quirk,
         triggers,
       });
