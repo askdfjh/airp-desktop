@@ -229,6 +229,10 @@ export function FunctionBar({ mode = "adventure", historyTokens = 0, messageCoun
           onClick={compressing
             ? stopCompress
             : () => {
+                if (activeSession?.locked) {
+                  notify("该会话已锁定只读，无法再整理；请切换到续集会话继续");
+                  return;
+                }
                 if (!canCompressManually) {
                   notify(`历史消息还没超过 ${KEEP_RECENT} 条，暂时不需要整理`);
                   return;

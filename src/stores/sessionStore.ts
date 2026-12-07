@@ -99,8 +99,10 @@ interface SessionState {
     source: Session,
     opts: { archive: string; contextIndex: string; sessionEntries?: SessionEntry[] },
   ) => Promise<{ id: string; cardIdMap: Array<[string, string]> }>;
-  /** 锁定会话（压缩后只读，可分支） */
+  /** 锁定会话（压缩后只读，可分支）；DB 写失败会还原内存并抛出，调用方按失败处理 */
   lockSession: (id: string) => Promise<void>;
+  /** 压缩全部步骤成功后回写原卷：补档案快照（无档案的卷）+ 记录摘要断点（供分支增量注入）。DB 失败不阻断成功结果 */
+  backfillSourceArchive: (id: string, archive: string, lastSummarizedMessageId?: string) => Promise<void>;
   /** 创建角色扮演会话（AI 扮演该角色，空白会话类型 + 自动开场自我介绍），返回新会话 id */
   createRoleplaySession: (role: { name: string; systemPrompt: string; intro?: string }) => Promise<string>;
   // ===== 按“书”操作（规范 UI3-3）：内部逐卷调用现有方法，不改动原有语义 =====
@@ -440,6 +442,8 @@ export const useSessionStore = create<SessionState>((set, get) => ({
         ? opts.sessionEntries
         : source.sessionEntries,
     };
+    // 先落库会话再复制基线卡：insertSession 失败时不会留下指向不存在会话的复制卡（回滚也无需清理）
+    await insertSession(session);
     // 复制前卷绑定卡作为续集基线（C2 包含 C1，各自独立；仅冒险会话有绑定卡）
     const cardIdMap: Array<[string, string]> = [];
     if (session.kind !== "blank") {
@@ -454,25 +458,22 @@ export const useSessionStore = create<SessionState>((set, get) => ({
         console.warn("[continuation] copy baseline cards failed:", e);
       }
     }
-    await insertSession(session);
-    // 原卷没有档案时，把本次生成的档案写回原卷：这样多卷之后，链上的每一卷都有档案快照，
-    // 第 5 卷才能通过「首卷 + 最近两卷」看到第 1 卷的开局设定（已有档案的卷不覆盖，避免丢前史）
-    const backfillArchive = !source.archive;
-    set((st) => ({
-      sessions: [
-        session,
-        ...st.sessions.map((s) =>
-          backfillArchive && s.id === source.id ? { ...s, archive: opts.archive } : s,
-        ),
-      ],
-      activeId: id,
-    }));
-    if (backfillArchive) {
-      updateSession(source.id, { archive: opts.archive }).catch((e) =>
-        console.warn("[continuation] backfill source archive failed:", e),
-      );
-    }
+    set((st) => ({ sessions: [session, ...st.sessions], activeId: id }));
     return { id, cardIdMap };
+  },
+
+  backfillSourceArchive: async (id, archive, lastSummarizedMessageId) => {
+    set((st) => ({
+      sessions: st.sessions.map((s) =>
+        s.id === id ? { ...s, archive, lastSummarizedMessageId } : s,
+      ),
+    }));
+    try {
+      await updateSession(id, { archive, lastSummarizedMessageId });
+    } catch (e) {
+      // 档案已在续集上，原卷缺快照只是信息损失，不阻断压缩成功
+      console.warn("[continuation] backfill source archive failed:", e);
+    }
   },
 
   lockSession: async (id) => {
@@ -483,7 +484,12 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     try {
       await updateSession(id, { locked: true, updatedAt: now });
     } catch (e) {
+      // 写库失败必须还原内存并上抛：假装锁定成功会让压缩结果与持久态不一致，重启后原卷解锁、多卷链分叉
       console.error("[db] lockSession failed:", e);
+      set((st) => ({
+        sessions: st.sessions.map((s) => (s.id === id ? { ...s, locked: false } : s)),
+      }));
+      throw e;
     }
   },
 

@@ -54,6 +54,8 @@ const SUMMARY_WINDOW_CHARS = 20000;
 const SUMMARY_CHUNK_CHARS = 15000;
 /** 分块摘要并发数：串行时 20 块要跑十几分钟，必然撞超时 */
 export const COMPRESS_CONCURRENCY = 3;
+/** 除 map 分块外，压缩还含串行的角色提取与档案归并两段 LLM 调用（条目提取与归并并行计一次），计入超时预算 */
+const COMPRESS_EXTRA_SERIAL_STAGES = 2;
 /** 提取 + 摘要两段 prompt 的固定开销（token 粗估） */
 const PROMPT_OVERHEAD_TOKENS = 1600;
 /**
@@ -199,14 +201,17 @@ async function generateArchive(
       const batchParts = await Promise.all(
         batch.map(async (text, offset) => {
           const index = start + offset;
+          let part: string;
           try {
-            const part = await summarizeChunk(text, index + 1, chunks.length, provider, signal);
-            return part ? `第 ${index + 1} 段要点：${part}` : "";
+            part = await summarizeChunk(text, index + 1, chunks.length, provider, signal);
           } catch (e) {
+            // 静默跳过会让该段剧情要点永久缺失且档案照常生成：重试一次，仍失败则整体失败
+            //（档案生成发生在任何写库之前，整体失败不留脏状态）
             if (signal?.aborted) throw e;
-            console.warn("[compress] chunk summary failed, skipping:", e);
-            return "";
+            console.warn("[compress] chunk summary failed once, retrying:", e);
+            part = await summarizeChunk(text, index + 1, chunks.length, provider, signal);
           }
+          return part ? `第 ${index + 1} 段要点：${part}` : "";
         }),
       );
       parts.push(...batchParts.filter(Boolean));
@@ -358,6 +363,10 @@ export async function compressSession(ctx: CompressContext): Promise<CompressRes
       }
     }
     await ss.lockSession(session.id);
+    // 全部写库步骤成功后再回写原卷（补档案快照 + 记录摘要断点）：放在最后，
+    // 保证任何中途失败时「已回滚，原会话未改动」名副其实——此前档案回写发生在续集创建中，
+    // 失败回滚只删续集不还原档案，原卷会被永久注入描述后续剧情的错误档案
+    await ss.backfillSourceArchive(session.id, archive, window[window.length - 1]?.id);
     return {
       ok: true,
       charactersSaved,
@@ -508,37 +517,49 @@ export async function runCompression(targetSessionId?: string): Promise<Compress
     return { ok: false, reason: "无活跃会话", charactersSaved: 0, windowCount: 0, keptCount: 0, estimatedTokens: 0 };
   }
 
-  let messages: Message[] = [];
-  try {
-    messages = await loadMessages(session.id);
-  } catch (e) {
-    console.error("[compress] loadMessages failed:", e);
-    ui.notify("加载会话失败，无法整理");
-    return { ok: false, reason: "加载会话失败", charactersSaved: 0, windowCount: 0, keptCount: 0, estimatedTokens: 0 };
-  }
-  if (messages.length === 0) {
-    ui.notify("该会话还没有消息，无需整理");
-    return { ok: false, reason: "会话无消息", charactersSaved: 0, windowCount: 0, keptCount: 0, estimatedTokens: 0 };
+  // 锁定会话不可再整理：手动入口此前绕过了 maybePromptCompress 的锁定拦截，
+  // 会对已锁定卷再次生成 parentId/chainIndex 相同的重复续集
+  if (session.locked) {
+    ui.notify("该会话已锁定只读，无法再整理；请切换到续集会话继续");
+    return { ok: false, reason: "会话已锁定", charactersSaved: 0, windowCount: 0, keptCount: 0, estimatedTokens: 0 };
   }
 
-  const ws = useWorldStore.getState();
+  // 先占位再加载消息：compressing 标志必须在任何 await 之前生效。自动压缩由 useChat
+  // void runCompression 触发后立即释放 busyRef，若等 loadMessages 之后再占位，
+  // 存在竞态窗口：用户可在拦截生效前发送，压缩会用旧快照建续集并锁定仍在回复中的会话
   const ac = new AbortController();
   compressAbort = ac;
   let timedOut = false;
-  // 超时按实际块数放大：大窗口会切成多块，固定 90 秒对 20 块必然超时
-  const plannedChunks = Math.max(
-    1,
-    buildSummaryWindowChunks(computeCompressWindow(session, messages).window).length,
-  );
-  const timeoutMs = COMPRESS_TIMEOUT_MS * Math.max(1, Math.ceil(plannedChunks / COMPRESS_CONCURRENCY));
-  const timer = setTimeout(() => {
-    timedOut = true;
-    ac.abort();
-  }, timeoutMs);
-
+  let timer: ReturnType<typeof setTimeout> | undefined;
   ui.setCompressing(true);
   ui.setCompressStage("extracting");
   try {
+    let messages: Message[] = [];
+    try {
+      messages = await loadMessages(session.id);
+    } catch (e) {
+      console.error("[compress] loadMessages failed:", e);
+      ui.notify("加载会话失败，无法整理");
+      return { ok: false, reason: "加载会话失败", charactersSaved: 0, windowCount: 0, keptCount: 0, estimatedTokens: 0 };
+    }
+    if (messages.length === 0) {
+      ui.notify("该会话还没有消息，无需整理");
+      return { ok: false, reason: "会话无消息", charactersSaved: 0, windowCount: 0, keptCount: 0, estimatedTokens: 0 };
+    }
+
+    const ws = useWorldStore.getState();
+    // 超时预算 = map 分块轮数 + 串行的角色提取与档案归并两段（只按分块数放大时，
+    // 单块会话 90 秒预算覆盖不了最坏 3 次串行调用，弱网必然提前超时）
+    const plannedChunks = Math.max(
+      1,
+      buildSummaryWindowChunks(computeCompressWindow(session, messages).window).length,
+    );
+    const chunkRounds = Math.max(1, Math.ceil(plannedChunks / COMPRESS_CONCURRENCY));
+    const timeoutMs = COMPRESS_TIMEOUT_MS * (chunkRounds + COMPRESS_EXTRA_SERIAL_STAGES);
+    timer = setTimeout(() => {
+      timedOut = true;
+      ac.abort();
+    }, timeoutMs);
     const result = await compressSession({
       session,
       messages,
@@ -563,15 +584,23 @@ export async function runCompression(targetSessionId?: string): Promise<Compress
     }
     return result;
   } catch (e) {
-    console.warn("[compress] aborted:", e);
+    // 区分超时、用户中止与真实失败：此前非中止异常一律上报「已取消」，误导重试决策
     if (timedOut) {
+      console.warn("[compress] timed out:", e);
       ui.notify("整理超时，已中止（未保存任何变更）。手机弱网下整理可能需要较长时间，可稍后重试");
-    } else {
-      ui.notify("已取消整理");
+      return { ok: false, reason: "整理超时", charactersSaved: 0, windowCount: 0, keptCount: 0, estimatedTokens: 0 };
     }
-    return { ok: false, reason: timedOut ? "整理超时" : "已取消", charactersSaved: 0, windowCount: 0, keptCount: 0, estimatedTokens: 0 };
+    if (isAbort(e)) {
+      console.warn("[compress] aborted:", e);
+      ui.notify("已取消整理");
+      return { ok: false, reason: "已取消", charactersSaved: 0, windowCount: 0, keptCount: 0, estimatedTokens: 0 };
+    }
+    console.warn("[compress] failed:", e);
+    const detail = (e instanceof Error ? e.message : String(e)).slice(0, 120);
+    ui.notify(`整理失败：${detail || "未知错误"}（未保存任何变更，可重试）`);
+    return { ok: false, reason: "整理失败", charactersSaved: 0, windowCount: 0, keptCount: 0, estimatedTokens: 0 };
   } finally {
-    clearTimeout(timer);
+    if (timer) clearTimeout(timer);
     compressAbort = null;
     useUIStore.getState().setCompressing(false);
     useUIStore.getState().setCompressStage("");
