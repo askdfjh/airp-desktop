@@ -23,7 +23,6 @@ import { GenerationPanel } from "./GenerationPanel";
 import { PromptInjectionSection } from "./PromptInjectionSection";
 import { ComplianceNotice } from "./ComplianceNotice";
 import { AboutPanel } from "./AboutPanel";
-import { READER_FONT_OPTIONS } from "@/lib/simpleSettingsMap";
 
 export type NavKey = "models" | "character" | "world" | "plugins" | "tools" | "generation" | "data" | "about";type ConnectionStatus = "unknown" | "checking" | "online" | "offline" | "invalid_key";
 
@@ -37,15 +36,6 @@ const NAV_ITEMS: { key: NavKey; icon: React.ComponentType<{ size?: number }>; la
   { key: "data", icon: NarraData, label: "数据" },
   { key: "about", icon: Info, label: "关于" },
 ];
-
-const NAV_SUBTITLES: Record<NavKey, string> = {
-  models: "管理 AI 模型接入与 API 密钥",
-  character: "管理 AI 角色的设定与经历",
-  world: "选择或创建故事发生的宇宙",
-  tools: "联网搜索与 MCP 服务等外部能力",
-  plugins: "叙事防护、剧情推进与场景格式设置",
-  generation: "调节 AI 的创意与输出风格", data: "导出与导入全部设置", about: "免费说明与合规风险提醒",
-};
 
 const PRESET_ICONS: Record<string, React.ComponentType<{ size?: number; style?: React.CSSProperties }>> = {
   openai: Bot,
@@ -1336,7 +1326,7 @@ export function ProviderConfigPanel({
  }: ProviderConfigPanelProps) {
   // Android 无自绘标题栏（TitleBar 不渲染），设置面板需从顶部 0 开始
   const isAndroid = typeof navigator !== "undefined" && /Android/i.test(navigator.userAgent);
-  const { setSettingsOpen, readerFont, setReaderFont } = useUIStore();
+  const setSettingsOpen = useUIStore((s) => s.setSettingsOpen);
   const { activeProviderId } = useProviderStore();
   const visibleItems = NAV_ITEMS.filter((item) => !hiddenTabs.includes(item.key));
   const [activeTab, setActiveTab] = useState<NavKey>(
@@ -1391,16 +1381,6 @@ export function ProviderConfigPanel({
               <div className="nx-topbar-title">高级设置</div>
             </div>
             <div className="nx-adv-toolbar">
-              <div className="nx-adv-fontrow">
-                <span className="nx-adv-fontlabel">正文字体</span>
-                <div className="nx-set-seg">
-                  {READER_FONT_OPTIONS.map((o) => (
-                    <button key={o.id} className={readerFont === o.id ? "on" : ""} onClick={() => setReaderFont(o.id)} title={o.hint}>
-                      {o.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
               <div className="nx-adv-tabs" role="tablist" aria-label="高级设置分区">
                 {visibleItems.map((item) => (
                   <button
@@ -1415,7 +1395,6 @@ export function ProviderConfigPanel({
                   </button>
                 ))}
               </div>
-              <div className="nx-adv-tabhint">{NAV_SUBTITLES[activeTab]}</div>
             </div>
           </>
         )}

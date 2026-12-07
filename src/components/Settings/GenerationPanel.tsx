@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useGenerationStore, BUILTIN_PRESETS } from "@/stores/generationStore";
 import { useUIStore } from "@/stores/uiStore";
+import { READER_FONT_OPTIONS } from "@/lib/simpleSettingsMap";
 import { RotateCcw } from "lucide-react";
 import type { GenerationPreset, PresetPromptBlock, PromptRole } from "@/types";
 import { defaultPromptInjection } from "@/lib/promptInjectionConfig";
@@ -46,8 +47,26 @@ function ParamSlider({
 export function GenerationPanel() {
   const { presets, activePresetId, setActivePreset, upsertPreset, removePreset } = useGenerationStore();
   const notify = useUIStore((s) => s.notify);
+  const readerFont = useUIStore((s) => s.readerFont);
+  const setReaderFont = useUIStore((s) => s.setReaderFont);
   const active = presets.find((p) => p.id === activePresetId) || presets[0];
   const [draft, setDraft] = useState<GenerationPreset | null>(null);
+
+  // 阅读字体是「输出观感」的一部分，从设置外壳的工具栏挪到这里
+  const fontRow = (
+    <div className="seed-settings-card" style={{ padding: "14px 18px" }}>
+      <div className="nx-set-row nx-set-row--wrap">
+        <span className="nx-set-label">正文字体</span>
+        <div className="nx-set-seg">
+          {READER_FONT_OPTIONS.map((o) => (
+            <button key={o.id} className={readerFont === o.id ? "on" : ""} onClick={() => setReaderFont(o.id)} title={o.hint}>
+              {o.label}
+            </button>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
   const [showNew, setShowNew] = useState(false);
   const [newName, setNewName] = useState("");
   const editing = draft ?? active;
@@ -99,6 +118,7 @@ export function GenerationPanel() {
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16, paddingBottom: 32 }}>
+      {fontRow}
       {/* 预设卡片列表 */}
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(210px, 1fr))", gap: 12 }}>
         {presets.map((p) => (

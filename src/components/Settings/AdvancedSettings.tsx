@@ -1,7 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { ArrowLeft, ChevronRight, Search } from "lucide-react";
 import { useUIStore } from "@/stores/uiStore";
-import { READER_FONT_OPTIONS } from "@/lib/simpleSettingsMap";
 import { registerBackHandler } from "@/lib/androidBack";
 import { ProviderConfigPanel } from "./ProviderConfig";
 
@@ -9,13 +8,13 @@ import { ProviderConfigPanel } from "./ProviderConfig";
 type AdvTab = "models" | "character" | "world" | "generation" | "tools" | "plugins" | "data" | "about";
 
 /** 简洁模式下隐藏了角色 / 规则书，顶部标签只留真实可调的入口 */
-const ADV_TABS: Array<{ key: AdvTab; label: string; hint: string }> = [
-  { key: "models", label: "AI 服务", hint: "密钥、模型、提示词" },
-  { key: "generation", label: "文风与输出", hint: "预设、温度、长度" },
-  { key: "tools", label: "联网与工具", hint: "搜索、MCP" },
-  { key: "plugins", label: "增强功能", hint: "剧情防护、长故事" },
-  { key: "data", label: "数据与备份", hint: "导出、导入、云同步" },
-  { key: "about", label: "关于", hint: "版本与合规" },
+const ADV_TABS: Array<{ key: AdvTab; label: string }> = [
+  { key: "models", label: "AI 服务" },
+  { key: "generation", label: "文风与输出" },
+  { key: "tools", label: "联网与工具" },
+  { key: "plugins", label: "增强功能" },
+  { key: "data", label: "数据与备份" },
+  { key: "about", label: "关于" },
 ];
 
 /** 搜索索引：只做「标签页名称 + 设置项名称」的简单匹配（规范 UI5-6） */
@@ -30,6 +29,7 @@ const SEARCH_INDEX: Array<{ label: string; tab: AdvTab; keywords: string }> = [
   { label: "预设选择 / 新建预设", tab: "generation", keywords: "预设 文风 输出 风格" },
   { label: "温度 / Top P / Top K / Min P / 惩罚", tab: "generation", keywords: "温度 temperature top p k min 惩罚 penalty" },
   { label: "最大输出 / 输出风格指令", tab: "generation", keywords: "最大输出 max tokens 风格指令" },
+  { label: "正文字体", tab: "generation", keywords: "字体 宋体 楷体 font" },
   { label: "联网搜索服务商与密钥", tab: "tools", keywords: "联网 搜索 search 服务商 密钥" },
   { label: "HTTP 工具服务器（原 MCP）", tab: "tools", keywords: "工具 服务器 mcp http" },
   { label: "叙事防护 / 剧情推进 / 角色后台进展", tab: "plugins", keywords: "剧情 插件 防护 推进 后台" },
@@ -43,17 +43,32 @@ const SEARCH_INDEX: Array<{ label: string; tab: AdvTab; keywords: string }> = [
   { label: "版本 / 合规说明", tab: "about", keywords: "版本 合规 关于" },
 ];
 
+/**
+ * 高级设置外壳。顶部只有两层：标题栏（返回 + 搜索入口）和标签栏。
+ * 搜索框点放大镜才展开；说明文字只在首次进入时出现；正文字体在「文风与输出」里。
+ */
 export function AdvancedSettings({ onBack }: { onBack: () => void }) {
-  const readerFont = useUIStore((s) => s.readerFont);
-  const setReaderFont = useUIStore((s) => s.setReaderFont);
   const [tab, setTab] = useState<AdvTab>("models");
   const [query, setQuery] = useState("");
+  const [searchOpen, setSearchOpen] = useState(false);
+  const advNoteSeen = useUIStore((s) => s.advNoteSeen);
+  const setAdvNoteSeen = useUIStore((s) => s.setAdvNoteSeen);
+
+  const closeSearch = () => {
+    setSearchOpen(false);
+    setQuery("");
+  };
+  // 搜索展开时，返回键先收起搜索
+  const back = useCallback(() => {
+    if (searchOpen) closeSearch();
+    else onBack();
+  }, [searchOpen, onBack]);
 
   // Android 返回手势：高级设置退回设置主页
   useEffect(() => registerBackHandler(() => {
-    onBack();
+    back();
     return true;
-  }), [onBack]);
+  }), [back]);
 
   const matches = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -64,57 +79,67 @@ export function AdvancedSettings({ onBack }: { onBack: () => void }) {
   return (
     <div className="nx-settings">
       <div className="nx-topbar">
-        <button className="nx-iconbtn" onClick={onBack} aria-label="返回设置">
+        <button className="nx-iconbtn" onClick={back} aria-label="返回设置">
           <ArrowLeft size={20} />
         </button>
         <div className="nx-topbar-title">高级设置</div>
+        <div className="nx-topbar-sp" />
+        <button
+          className="nx-iconbtn"
+          onClick={() => (searchOpen ? closeSearch() : setSearchOpen(true))}
+          aria-label={searchOpen ? "收起搜索" : "搜索设置项"}
+          aria-expanded={searchOpen}
+        >
+          <Search size={18} />
+        </button>
       </div>
 
-      <div className="nx-adv-head">
-        <div className="nx-setadv-note">这里的参数会影响 AI 的输出效果，不确定时保持默认就好。</div>
-        <div className="nx-adv-search">
-          <Search size={15} />
-          <input
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="搜设置项，比如“温度”“提示词”“日志”"
-            aria-label="搜索设置项"
-          />
-        </div>
-        {query.trim() !== "" && (
-          <div className="nx-adv-results">
-            {matches.length === 0 ? (
-              <div className="nx-adv-result nx-adv-result--empty">没有找到，换个词试试</div>
-            ) : (
-              matches.map((m) => (
-                <button
-                  key={m.label}
-                  className="nx-adv-result"
-                  onClick={() => {
-                    setTab(m.tab);
-                    setQuery("");
-                  }}
-                >
-                  <span>{m.label}</span>
-                  <ChevronRight size={14} />
-                </button>
-              ))
-            )}
+      {searchOpen && (
+        <div className="nx-adv-head nx-adv-head--search">
+          <div className="nx-adv-search">
+            <Search size={15} />
+            <input
+              value={query}
+              autoFocus
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="搜设置项，比如“温度”“提示词”“日志”"
+              aria-label="搜索设置项"
+            />
           </div>
-        )}
-      </div>
+          {query.trim() !== "" && (
+            <div className="nx-adv-results">
+              {matches.length === 0 ? (
+                <div className="nx-adv-result nx-adv-result--empty">没有找到，换个词试试</div>
+              ) : (
+                matches.map((m) => (
+                  <button
+                    key={m.label}
+                    className="nx-adv-result"
+                    onClick={() => {
+                      setTab(m.tab);
+                      closeSearch();
+                    }}
+                  >
+                    <span>{m.label}</span>
+                    <ChevronRight size={14} />
+                  </button>
+                ))
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {!advNoteSeen && (
+        <div className="nx-adv-note-once">
+          <span>这里的参数会影响 AI 的输出效果，不确定时保持默认就好。</span>
+          <button className="nx-adv-note-ok" onClick={() => setAdvNoteSeen(true)}>
+            知道了
+          </button>
+        </div>
+      )}
 
       <div className="nx-adv-toolbar">
-        <div className="nx-adv-fontrow">
-          <span className="nx-adv-fontlabel">正文字体</span>
-          <div className="nx-set-seg">
-            {READER_FONT_OPTIONS.map((o) => (
-              <button key={o.id} className={readerFont === o.id ? "on" : ""} onClick={() => setReaderFont(o.id)} title={o.hint}>
-                {o.label}
-              </button>
-            ))}
-          </div>
-        </div>
         <div className="nx-adv-tabs" role="tablist" aria-label="高级设置分区">
           {ADV_TABS.map((t) => (
             <button
@@ -129,7 +154,6 @@ export function AdvancedSettings({ onBack }: { onBack: () => void }) {
             </button>
           ))}
         </div>
-        <div className="nx-adv-tabhint">{ADV_TABS.find((t) => t.key === tab)?.hint}</div>
       </div>
 
       <div className="nx-adv-panel">
@@ -142,12 +166,6 @@ export function AdvancedSettings({ onBack }: { onBack: () => void }) {
           hiddenTabs={["character", "world"]}
           onClose={onBack}
         />
-      </div>
-
-      <div className="nx-adv-foot">
-        <button className="nx-btn nx-btn--text" onClick={onBack}>
-          返回设置
-        </button>
       </div>
     </div>
   );

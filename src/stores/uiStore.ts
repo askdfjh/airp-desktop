@@ -197,7 +197,10 @@ interface UIState {
   settingsReturn: SimpleRoute;
   /** ===== 第 6 批：首次进入对话页的 3 步引导（规范 UI6-2） ===== */
   chatTipsSeen: boolean;
+  /** 高级设置顶部的说明只在首次进入时显示，点「知道了」后不再出现 */
+  advNoteSeen: boolean;
   setChatTipsSeen: (v: boolean) => void;
+  setAdvNoteSeen: (v: boolean) => void;
   /** 从指定页面打开简洁设置（置于 settingsOpen 之前，保证返回页正确） */
   openSettings: (from: SimpleRoute) => void;
   closeSettings: () => void;
@@ -366,7 +369,9 @@ export const useUIStore = create<UIState>()(
       setSettingsView: (v) => set({ settingsView: v }),
       settingsReturn: "home",
       chatTipsSeen: false,
+      advNoteSeen: false,
       setChatTipsSeen: (v) => set({ chatTipsSeen: v }),
+      setAdvNoteSeen: (v) => set({ advNoteSeen: v }),
       openSettings: (from) =>
         set({
           settingsReturn: from === "settings" ? "home" : from,
@@ -408,6 +413,7 @@ export const useUIStore = create<UIState>()(
         showModeIntro: s.showModeIntro,
         connectSkipped: s.connectSkipped,
         chatTipsSeen: s.chatTipsSeen,
+        advNoteSeen: s.advNoteSeen,
       }),
       /**
        * v0 → v1 迁移（老用户，规范 UI1-6）：
