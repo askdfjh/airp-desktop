@@ -590,7 +590,7 @@ export function SimpleSettings({ phase = "in" }: Props) {
                 <span className="nx-set-t">反馈问题</span>
                 <span className="nx-set-d">导出一份诊断信息（不含密钥）发给开发者</span>
               </span>
-              {feedbackBusy ? <Loader2 size={16} className="seed-spin" /> : <Download size={16} className="nx-set-chev" />}
+              {feedbackBusy ? <Loader2 size={16} className="seed-spin" /> : <ChevronRight size={16} className="nx-set-chev" />}
             </button>
             <div className="nx-set-row nx-set-row--static">
               <span className="nx-set-row-b">

@@ -211,7 +211,7 @@ export function GenerationPanel() {
 
       {/* 参数编辑区 */}
       {editing && (
-        <div className="seed-settings-card" style={{ padding: "20px 22px", display: "flex", flexDirection: "column", gap: 14 }}>
+        <div className="nx-set-card" style={{ padding: "6px 18px 14px", display: "flex", flexDirection: "column", gap: 12 }}>
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
             <span style={{ fontSize: 15, fontWeight: 600, color: "var(--seed-fg)" }}>{editing.name}</span>
             {editing.isBuiltin && (

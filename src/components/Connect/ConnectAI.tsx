@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, Check, ExternalLink } from "lucide-react";
+import { ArrowLeft, Check, ChevronRight, ExternalLink } from "lucide-react";
 import { MORE_PRESET_TYPES, RECOMMENDED_PRESET_TYPES, getPreset } from "@/lib/providerPresets";
 import { connectProvider, type ConnectStep, type ConnectStepStatus } from "@/lib/connectProvider";
 import { openExternalUrl, type ChatErrorInfo } from "@/lib/friendlyError";
@@ -232,36 +232,46 @@ export function ConnectAI({ request, onFinished, onCancel }: Props) {
               不知道选哪个？选第一个就行。
             </p>
 
-            <div className="nx-prov-grid">
+            <div className="nx-set-card" style={{ marginTop: 22 }}>
               {RECOMMENDED_PRESET_TYPES.map((t) => (
-                <button key={t} className="nx-prov" onClick={() => pick(t)}>
-                  <span className="nx-prov-n">
-                    {displayName(t)}
-                    {t === "deepseek" || t === "siliconflow" ? <span className="nx-prov-tag">推荐</span> : null}
+                <button key={t} className="nx-set-row nx-set-row--btn" onClick={() => pick(t)}>
+                  <span className="nx-set-row-b">
+                    <span className="nx-set-t">
+                      {displayName(t)}
+                      {(t === "deepseek" || t === "siliconflow") && <span className="nx-set-sub">推荐</span>}
+                    </span>
+                    <span className="nx-set-d">{getPreset(t)?.note}</span>
                   </span>
-                  <span className="nx-prov-d">{getPreset(t)?.note}</span>
+                  <ChevronRight size={16} className="nx-set-chev" />
                 </button>
               ))}
             </div>
 
             <div className="nx-connect-links">
-              {!showMore ? (
+              {showMore && (
+                <div className="nx-set-card" style={{ marginBottom: 14 }}>
+                  {MORE_PRESET_TYPES.map((t) => (
+                    <button key={t} className="nx-set-row nx-set-row--btn" onClick={() => pick(t)}>
+                      <span className="nx-set-row-b">
+                        <span className="nx-set-t">{getPreset(t)?.name ?? t}</span>
+                        <span className="nx-set-d">{getPreset(t)?.note}</span>
+                      </span>
+                      <ChevronRight size={16} className="nx-set-chev" />
+                    </button>
+                  ))}
+                  <button className="nx-set-row nx-set-row--btn" onClick={() => pick("custom")}>
+                    <span className="nx-set-row-b">
+                      <span className="nx-set-t">中转 / 其他服务</span>
+                      <span className="nx-set-d">任何兼容 OpenAI 接口的地址</span>
+                    </span>
+                    <ChevronRight size={16} className="nx-set-chev" />
+                  </button>
+                </div>
+              )}
+              {!showMore && (
                 <button className="nx-btn nx-btn--text" onClick={() => setShowMore(true)}>
                   我有中转地址或其他服务 ›
                 </button>
-              ) : (
-                <div className="nx-prov-grid">
-                  {MORE_PRESET_TYPES.map((t) => (
-                    <button key={t} className="nx-prov" onClick={() => pick(t)}>
-                      <span className="nx-prov-n">{getPreset(t)?.name ?? t}</span>
-                      <span className="nx-prov-d">{getPreset(t)?.note}</span>
-                    </button>
-                  ))}
-                  <button className="nx-prov" onClick={() => pick("custom")}>
-                    <span className="nx-prov-n">中转 / 其他服务</span>
-                    <span className="nx-prov-d">任何兼容 OpenAI 接口的地址</span>
-                  </button>
-                </div>
               )}
               {request.from === "first" && (
                 <button className="nx-btn nx-btn--text" onClick={skip}>
@@ -286,17 +296,15 @@ export function ConnectAI({ request, onFinished, onCancel }: Props) {
                 <div className="nx-set-row">
                   <span className="nx-set-row-b">
                     <span className="nx-set-t">打开官网创建一个密钥</span>
+                    <span className="nx-set-d">
+                      {preset.keyHint ? `密钥是${preset.keyHint}。` : "复制后粘贴到下面一行。"}
+                      {preset.needsGlobalNetwork ? "（需要能访问海外网络）" : ""}
+                    </span>
                   </span>
                   <button className="nx-btn nx-btn--ghost" onClick={() => void openExternalUrl(preset.keyUrl!)}>
                     <ExternalLink size={15} /> 官网
                   </button>
                 </div>
-              )}
-              {!isCustom && preset?.keyUrl && (
-                <p className="nx-set-note">
-                  {preset.keyHint ? `密钥是${preset.keyHint}。` : ""}
-                  {preset.needsGlobalNetwork ? "（需要能访问海外网络）" : ""}
-                </p>
               )}
 
               {isCustom && (

@@ -158,7 +158,7 @@ export function SillyTavernCompatibilityPanel({ onBack }: { onBack: () => void }
     }
   };
 
-  const card: React.CSSProperties = { padding: 18, borderRadius: 18, background: "var(--seed-surface)", border: "1px solid var(--seed-border)" };
+  const card: React.CSSProperties = { padding: 14, borderRadius: 14, background: "var(--nr-surface, var(--seed-surface))", border: "1px solid var(--nr-line-soft, var(--seed-border))" };
   const button: React.CSSProperties = { minHeight: 40, padding: "8px 14px", borderRadius: 10, border: "1px solid var(--seed-border)", background: "var(--seed-input-bg)", color: "var(--seed-fg)", cursor: "pointer", fontFamily: "inherit", fontSize: 12 };
   const select: React.CSSProperties = { ...button, flex: 1, minWidth: 180 };
 

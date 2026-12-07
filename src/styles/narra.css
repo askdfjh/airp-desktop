@@ -354,6 +354,8 @@ body {
   border-color: var(--nr-accent);
   box-shadow: 0 0 0 3px var(--nr-accent-soft);
 }
+/* 输入框自己已有边框 + 光晕的聚焦提示，不要再多一圈 outline */
+.nx-input:focus-visible, textarea:focus-visible { outline: none; }
 .nx-input--readonly { color: var(--nr-ink-3); }
 
 .nx-muted { color: var(--nr-ink-3); font-size: 12.5px; line-height: 1.65; }
@@ -763,7 +765,7 @@ body {
   padding: 13px 14px;
   border: 1px solid var(--nr-line-soft);
   border-radius: 14px;
-  background: var(--nr-surface-2);
+  background: var(--nr-surface);
 }
 .nx-draw-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .nx-draw-title { font-size: 11.5px; letter-spacing: 0.08em; color: var(--nr-ink-3); }
@@ -2116,7 +2118,8 @@ body {
 
 /* 高级设置里用到的几个容器 */
 .nx-adv-toolbar {
-  margin: 0 20px 10px;
+  margin: 0;
+  padding: 0 20px 6px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -2194,6 +2197,10 @@ body {
   font-size: 12px;
 }
 [data-platform="desktop"] .nx-connectbanner { bottom: 26px; }
+
+/* 连接页是整屏浮层：桌面端要让开 40px 的窗口标题栏，否则自己的返回栏会被压住 */
+[data-platform="desktop"] .nx-connect { padding-top: 40px; }
+
 
 /* 设置里同一类「说明 / 提示」：文字跟在行下，不再套一层灰卡片 */
 .nx-set-body { padding: 2px 16px 16px; }

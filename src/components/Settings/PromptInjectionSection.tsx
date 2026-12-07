@@ -23,14 +23,12 @@ function InjectionCard({ item }: { item: PromptInjection }) {
 
   return (
     <div
+      className="nx-card"
       style={{
-        padding: "16px 18px",
-        borderRadius: 18,
-        background: "var(--seed-surface)",
-        border: "1px solid " + (locked ? "var(--seed-accent-border)" : "var(--seed-border)"),
         display: "flex",
         flexDirection: "column",
         gap: 12,
+        borderColor: locked ? "var(--nr-accent-line, var(--seed-accent-border))" : undefined,
         opacity: locked ? 0.95 : 1,
       }}
     >
