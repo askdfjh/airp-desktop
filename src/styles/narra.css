@@ -1573,24 +1573,37 @@ body {
 }
 .nx-composer--readonly { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 16px; text-align: center; }
 .nx-composer--readonly p { margin: 0; font-size: 12.5px; color: var(--nr-ink-3); }
-.nx-composer-row { display: flex; align-items: flex-end; gap: 8px; max-width: 680px; margin: 0 auto; }
+/* 输入区是一条「卡」：+ / 输入框 / 发送 三件套同高、同一条基线，随输入框长高时按钮沉到底部 */
+.nx-composer-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  max-width: 680px;
+  margin: 0 auto;
+  padding: 5px 5px 5px 6px;
+  border: 1px solid var(--nr-line);
+  border-radius: 18px;
+  background: var(--nr-surface);
+  transition: border-color 160ms ease;
+}
+.nx-composer-row:focus-within { border-color: color-mix(in srgb, var(--nr-accent) 55%, var(--nr-line)); }
 .nx-composer-input {
   flex: 1;
   min-width: 0;
+  min-height: 40px;
   max-height: 144px;
-  padding: 12px 14px;
-  border: 1px solid var(--nr-line);
-  border-radius: 16px;
-  background: var(--nr-surface);
+  padding: 8px 6px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
   color: var(--seed-fg);
   font-family: var(--nr-ui);
   font-size: 14px;
   line-height: 1.6;
   resize: none;
   outline: none;
-  transition: border-color 160ms ease;
 }
-.nx-composer-input:focus { border-color: color-mix(in srgb, var(--nr-accent) 55%, var(--nr-line)); }
+.nx-composer-input:focus { border-color: transparent; }
 .nx-composer-input::placeholder { color: var(--nr-ink-3); }
 .nx-composer-note { max-width: 680px; margin: 6px auto 0; font-size: 11px; color: var(--nr-accent); }
 .nx-sendbtn {
@@ -1601,7 +1614,7 @@ body {
   align-items: center;
   justify-content: center;
   border: 0;
-  border-radius: 13px;
+  border-radius: 12px;
   background: var(--nr-accent);
   color: var(--nr-accent-ink);
   cursor: pointer;
@@ -1612,7 +1625,16 @@ body {
 .nx-sendbtn:disabled { opacity: 0.35; cursor: default; }
 .nx-sendbtn--stop { background: var(--nr-danger); }
 
-.nx-pluswrap { position: relative; }
+.nx-pluswrap { position: relative; display: flex; }
+/* 「+」与发送按钮同尺寸、同基线 */
+.nx-pluswrap .nx-iconbtn {
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  background: var(--nr-surface-2);
+  color: var(--nr-ink-2);
+}
+.nx-pluswrap .nx-iconbtn[aria-expanded="true"] { background: var(--nr-surface-3, var(--nr-surface-2)); color: var(--nr-ink); }
 .nx-plusmenu,
 .nx-msg-menu--sheet,
 .nx-plusmenu--sheet {
@@ -1625,31 +1647,35 @@ body {
   left: 0;
   bottom: 48px;
   z-index: 70;
-  min-width: 232px;
+  width: 248px;
   padding: 5px;
   border-radius: 14px;
 }
+/* 菜单项：图标 + 文案，附加说明放在文案下面一行，左对齐；右侧只留勾选标记 */
 .nx-plusitem {
   display: flex;
-  align-items: center;
-  gap: 8px;
+  align-items: flex-start;
+  gap: 9px;
   width: 100%;
-  min-height: 44px;
-  padding: 6px 10px;
+  padding: 8px 9px;
   border: 0;
   border-radius: 9px;
   background: transparent;
   color: var(--seed-fg);
   font-family: var(--nr-ui);
   font-size: 13px;
+  line-height: 1.4;
   text-align: left;
   cursor: pointer;
 }
+.nx-plusitem > svg { margin-top: 2px; flex: 0 0 auto; }
+.nx-plusitem-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.nx-plusitem-t { color: var(--seed-fg); }
+.nx-plusitem-note { margin-left: 0; max-width: none; font-size: 11px; line-height: 1.45; color: var(--nr-ink-3); text-align: left; }
 .nx-plusitem:hover:not(:disabled) { background: var(--nr-surface-2); }
 .nx-plusitem:disabled { opacity: 0.5; cursor: default; }
-.nx-plusitem-note { margin-left: auto; max-width: 46%; font-size: 11px; color: var(--nr-ink-3); text-align: right; }
 .nx-plusitem.on .nx-plusitem-t { color: var(--nr-accent); }
-.nx-plusitem-check { color: var(--nr-accent); flex: 0 0 auto; }
+.nx-plusitem-check { color: var(--nr-accent); flex: 0 0 auto; margin-top: 2px; }
 
 .nx-attach-row { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; max-width: 680px; margin-left: auto; margin-right: auto; }
 .nx-attach-item {

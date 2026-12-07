@@ -197,12 +197,17 @@ export function Composer({
                 onClick={() => pick("image")}
               >
                 <ImageIcon size={15} />
-                <span className="nx-plusitem-t">图片</span>
-                {!supportsImages && <span className="nx-plusitem-note">当前 AI 看不了图片</span>}
+                <span className="nx-plusitem-body">
+                  <span className="nx-plusitem-t">图片</span>
+                  {!supportsImages && <span className="nx-plusitem-note">当前 AI 看不了图片，换支持视觉的模型再用</span>}
+                </span>
               </button>
               <button type="button" className="nx-plusitem" onClick={() => pick("file")}>
                 <FileText size={15} />
-                <span className="nx-plusitem-t">文件</span>
+                <span className="nx-plusitem-body">
+                  <span className="nx-plusitem-t">文件</span>
+                  <span className="nx-plusitem-note">PDF · DOCX · PPTX · EPUB，会先抽成文字再发</span>
+                </span>
               </button>
               <button
                 type="button"
@@ -214,17 +219,17 @@ export function Composer({
                 }}
               >
                 <Globe size={15} />
-                <span className="nx-plusitem-t">联网查资料</span>
-                {toolsUnsupported ? (
-                  <span className="nx-plusitem-note">当前模型不支持工具</span>
-                ) : (
-                  <>
+                <span className="nx-plusitem-body">
+                  <span className="nx-plusitem-t">联网查资料</span>
+                  {toolsUnsupported ? (
+                    <span className="nx-plusitem-note">当前模型不支持工具调用</span>
+                  ) : (
                     <span className="nx-plusitem-note">
                       {isBlank ? "回答最新的问题时会用到" : "写故事时一般不需要"}
                     </span>
-                    {webSearchOn && <Check size={14} className="nx-plusitem-check" />}
-                  </>
-                )}
+                  )}
+                </span>
+                {!toolsUnsupported && webSearchOn && <Check size={14} className="nx-plusitem-check" />}
               </button>
               </div>
             </>
