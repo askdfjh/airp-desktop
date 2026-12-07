@@ -420,6 +420,20 @@ export function AppShell() {
   };
 
   const recent = groupSessions(sessions, favorites).slice(0, 3);
+  /** 侧栏「最近」：和书架里的行一样打开会话；找不到会话时明确提示，不要静默不动 */
+  const openRecent = (group: ReturnType<typeof groupSessions>[number]) => {
+    const st = useSessionStore.getState();
+    const target =
+      st.sessions.find((x) => x.id === group.latest.id) ??
+      group.volumes.slice().reverse().find((s) => st.sessions.some((x) => x.id === s.id));
+    if (!target) {
+      useUIStore.getState().notify("这个会话已经不在了，可能被删除了");
+      return;
+    }
+    if (settingsOpen) useUIStore.getState().closeSettings();
+    st.setActive(target.id);
+    setSimpleRoute("chat");
+  };
   const chatRoute = simpleRoute === "chat";
   const connectLayers = (
     <>
@@ -504,7 +518,7 @@ export function AppShell() {
           <div className="nr-rail-recent">
             <h4>最近</h4>
             {recent.map((g) => (
-              <button key={g.key} onClick={() => { useSessionStore.getState().setActive(g.latest.id); setSimpleRoute("chat"); }}>
+              <button key={g.key} type="button" onClick={() => openRecent(g)}>
                 <b>{g.title}</b>
                 <span>{g.kind === "chat" ? "聊天" : `${g.volumes.length} 卷`} · {g.latest.genre || "故事"}</span>
               </button>

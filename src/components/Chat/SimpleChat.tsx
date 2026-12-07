@@ -604,12 +604,9 @@ export function SimpleChat() {
 
                       {m.content ? (
                         isBlank ? (
+                          // 自由聊天：正文全程按 Markdown 渲染（生成中也渲染，避免先看到一堆 ### / ** 再跳变）
                           <div className="nx-msg-text nx-msg-text--sans" style={{ fontSize }}>
-                            {streaming && isLastAssistant ? (
-                              <StreamingText content={m.content} active />
-                            ) : (
-                              <MarkdownRender content={m.content} highlight={highlight} />
-                            )}
+                            <MarkdownRender content={m.content} highlight={highlight} />
                           </div>
                         ) : (
                           <div className="nx-msg-text nx-msg-text--serif" style={{ fontSize }}>
@@ -666,7 +663,14 @@ export function SimpleChat() {
                             {m.images.map((img, i) => <img key={i} src={img} alt={`附件 ${i + 1}`} />)}
                           </div>
                         )}
-                        {highlight ? <span>{m.content}</span> : <span style={{ whiteSpace: "pre-wrap" }}>{m.content}</span>}
+                        {highlight ? (
+                          <span>{m.content}</span>
+                        ) : isBlank ? (
+                          // 自由聊天里用户常贴 Markdown 文档，同样按 Markdown 渲染
+                          <MarkdownRender content={m.content} />
+                        ) : (
+                          <span style={{ whiteSpace: "pre-wrap" }}>{m.content}</span>
+                        )}
                       </div>
                       {!streaming && (
                         <MessageActions items={menuItemsFor(m)} open={menuMsgId === m.id} onOpenChange={(v) => setMenuMsgId(v ? m.id : null)} />

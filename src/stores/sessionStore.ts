@@ -195,8 +195,8 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   },
 
   setActive: (id) => {
-    // 压缩期间禁止切换会话，防止状态混乱
-    if (useUIStore.getState().compressing) return;
+    // 压缩期间也允许切换：压缩任务持自己的 sessionId（contextCompress 内部解析，不读 activeId），
+    // 静默吞掉切换会让用户觉得"点会话没反应"（只有侧栏导航还有效）。
     set({ activeId: id });
     // 列表只查轻量列：打开会话时补加载摘要/档案/索引/临时条目
     void hydrateSessionHeavyFields(id, get, set);
