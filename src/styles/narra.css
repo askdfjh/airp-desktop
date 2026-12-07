@@ -158,6 +158,12 @@ body {
   overflow: hidden;
   animation: nr-screen-in 260ms cubic-bezier(0.32, 0.72, 0, 1) both;
 }
+/* 覆盖层（如设置）：脱离 flex 列流，否则会被前一个已占满高度的屏幕压成 0 高 */
+.nr-screen--overlay {
+  position: absolute;
+  inset: 0;
+  flex: none;
+}
 
 /* 底部导航（手机 / 窄窗）：跟在内容后面，不遮挡页面底部的操作栏 */
 .nr-tabbar {
@@ -209,13 +215,6 @@ body {
   padding: 30px 16px 18px;
   border-right: 1px solid var(--nr-line-soft);
   background: var(--seed-bg);
-}
-.nr-rail-brand {
-  font-family: var(--nr-serif);
-  font-size: 25px;
-  letter-spacing: 0.16em;
-  padding: 0 12px 28px;
-  color: var(--seed-fg);
 }
 .nr-rail-nav { display: flex; flex-direction: column; gap: 2px; }
 .nr-rail-nav button,
@@ -437,15 +436,28 @@ body {
 .nx-shelf { background: var(--seed-bg); }
 .nx-shelf .nx-topbar {
   height: 56px;
-  padding: 0 10px 0 20px;
+  padding: 0;
   border-bottom: 0;
   background: transparent;
+}
+/* 顶栏内容与书架列表同宽同内边距，避免标题与卡片左右错位 */
+.nx-topbar-inner {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  max-width: 860px;
+  margin: 0 auto;
+  height: 100%;
+  padding: 0 20px;
+}
+@media (min-width: 1000px) {
+  .nx-topbar-inner { max-width: 880px; padding: 0 40px; }
 }
 .nx-shelf-brand {
   font-family: var(--nr-serif);
   font-size: 24px;
   font-weight: 400;
-  letter-spacing: 0.16em;
+  letter-spacing: 0.06em;
   padding-left: 0;
   color: var(--seed-fg);
 }

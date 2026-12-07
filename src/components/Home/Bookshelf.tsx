@@ -193,25 +193,27 @@ export function Bookshelf() {
   return (
     <div className="nx-page nx-shelf">
       <div className="nx-topbar">
-        <span className="nx-shelf-brand">灵叙</span>
-        <span className="nx-topbar-sp" />
-        <button
-          className="nx-iconbtn"
-          onClick={() => {
-            setSearchOpen((v) => !v);
-            if (searchOpen) setQuery("");
-          }}
-          aria-label="搜索故事"
-        >
-          <Search size={18} />
-        </button>
-        <button
-          className="nx-iconbtn"
-          onClick={() => setMoreOpen(true)}
-          aria-label="更多"
-        >
-          <MoreHorizontal size={20} />
-        </button>
+        <div className="nx-topbar-inner">
+          <span className="nx-shelf-brand">书架</span>
+          <span className="nx-topbar-sp" />
+          <button
+            className="nx-iconbtn"
+            onClick={() => {
+              setSearchOpen((v) => !v);
+              if (searchOpen) setQuery("");
+            }}
+            aria-label="搜索故事"
+          >
+            <Search size={18} />
+          </button>
+          <button
+            className="nx-iconbtn"
+            onClick={() => setMoreOpen(true)}
+            aria-label="更多"
+          >
+            <MoreHorizontal size={20} />
+          </button>
+        </div>
       </div>
 
       {providerCount === 0 && connectSkipped && (

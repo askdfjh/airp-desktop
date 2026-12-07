@@ -414,6 +414,8 @@ export function AppShell() {
       openSettings(simpleRoute === "chat" ? "chat" : "home");
       return;
     }
+    // 设置是覆盖层：不先关闭的话，点侧栏其他项只是换底下的页面，设置层仍盖在上面
+    if (settingsOpen) useUIStore.getState().closeSettings();
     setSimpleRoute(key);
   };
 
@@ -489,7 +491,6 @@ export function AppShell() {
 
       {/* 桌面侧栏 */}
       <aside className="nr-rail">
-        <div className="nr-rail-brand">灵叙</div>
         <nav className="nr-rail-nav">
           {NAV_ITEMS.map(({ key, label, icon: Icon }) => (
             <button key={key} className={navKey === key ? "on" : ""} onClick={() => goNav(key)}
@@ -538,7 +539,7 @@ export function AppShell() {
         )}
 
         {settingsAnim.mounted && (
-          <div className="nr-screen" style={{ zIndex: 45 }}>
+          <div className="nr-screen nr-screen--overlay" style={{ zIndex: 45 }}>
             <SimpleSettings phase={settingsAnim.phase} />
           </div>
         )}
