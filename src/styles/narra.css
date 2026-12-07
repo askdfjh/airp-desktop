@@ -1481,7 +1481,7 @@ body {
   right: 0;
   top: 34px;
   z-index: 60;
-  min-width: 200px;
+  width: 236px;
   max-width: 78vw;
   display: flex;
   flex-direction: column;
@@ -1493,7 +1493,8 @@ body {
   animation: nr-screen-in 160ms ease both;
 }
 .nx-msg-menu-item {
-  height: 42px;
+  height: 40px;
+  width: 100%;
   padding: 0 10px;
   border: 0;
   border-radius: 9px;
@@ -1507,7 +1508,17 @@ body {
 .nx-msg-menu-item:hover { background: var(--nr-surface-2); }
 .nx-msg-menu-item:disabled { opacity: 0.45; }
 .nx-msg-menu-item--danger { color: var(--nr-danger); }
-.nx-msg-menu-note { margin: 6px 8px; font-size: 11.5px; line-height: 1.6; color: var(--nr-ink-3); }
+/* 带说明的项：说明跟在动作名下面，作为同一项的一部分 */
+.nx-msg-menu-item--stacked {
+  height: auto;
+  min-height: 40px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.nx-msg-menu-note { margin: 0; font-size: 11px; line-height: 1.55; color: var(--nr-ink-3); }
+.nx-msg-menu-sep { height: 1px; margin: 4px 8px; background: var(--nr-line-soft); }
 
 .nx-suggest { margin: 16px 0 4px; padding: 14px; border: 1px dashed var(--nr-line); border-radius: 14px; }
 .nx-suggest-title { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; color: var(--nr-ink-3); }

@@ -93,12 +93,16 @@ export function MessageActions({
     });
   }, [open, isAndroid, onOpenChange]);
 
-  const itemNodes = items.map((it) => (
+  const itemNodes = items.map((it, i) => (
     <div key={it.label}>
-      {it.note && <p className="nx-msg-menu-note">{it.note}</p>}
+      {it.danger && i > 0 && <div className="nx-msg-menu-sep" />}
       <button
         type="button"
-        className={"nx-msg-menu-item" + (it.danger ? " nx-msg-menu-item--danger" : "")}
+        className={
+          "nx-msg-menu-item" +
+          (it.note ? " nx-msg-menu-item--stacked" : "") +
+          (it.danger ? " nx-msg-menu-item--danger" : "")
+        }
         disabled={it.disabled}
         onClick={(e) => {
           e.stopPropagation();
@@ -107,7 +111,8 @@ export function MessageActions({
           it.onClick();
         }}
       >
-        {it.label}
+        <span>{it.label}</span>
+        {it.note && <span className="nx-msg-menu-note">{it.note}</span>}
       </button>
     </div>
   ));
