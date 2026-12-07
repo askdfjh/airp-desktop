@@ -410,7 +410,7 @@ export function SimpleSettings({ phase = "in" }: Props) {
     );
 
   return (
-    <div className={"nx-settings " + (phase === "in" ? "anim-sheet-in" : phase === "out" ? "anim-sheet-out" : "anim-init")} data-platform-view={isAndroid ? "android" : "desktop"}>
+    <div className={"nx-settings " + (phase === "in" ? "nx-settings--page-in" : phase === "out" ? "nx-settings--page-out" : "anim-init")} data-platform-view={isAndroid ? "android" : "desktop"}>
       <div className="nx-set-scroll">
         <div className="nx-set-wrap">
           <header className="nr-set-head">
