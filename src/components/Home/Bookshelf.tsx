@@ -11,6 +11,7 @@ import { registerBackHandler } from "@/lib/androidBack";
 import { ctxHandler } from "@/lib/contextMenu";
 import { longPressHandlers } from "@/hooks/useLongPress";
 import { Sheet } from "@/components/motion";
+import { markHeroSource } from "@/lib/motion/heroTransition";
 
 /** 相对时间（与原型 ago() 文案一致） */
 function ago(ts: number): string {
@@ -132,7 +133,9 @@ export function Bookshelf() {
     return unregister;
   }, [renameTarget, menuKey, searchOpen]);
 
-  const openGroup = (g: StoryGroup) => {
+  /** `el` 是被点的那张卡片：M2b 的展开过渡从它开始；没有元素时自动退回普通转场 */
+  const openGroup = (g: StoryGroup, el?: HTMLElement | null) => {
+    markHeroSource(el ?? null, g.key);
     setActive(g.latest.id);
     setSimpleRoute("chat");
   };
@@ -257,12 +260,16 @@ export function Bookshelf() {
           ) : (
             <>
               {recent && (
-                <button className="nx-continue" onClick={() => openGroup(recent)}>
+                <button
+                  className="nx-continue"
+                  data-vt-group={recent.key}
+                  onClick={(e) => openGroup(recent, e.currentTarget)}
+                >
                   <span className="nx-continue-top">
                     <span className="nx-continue-k">{recent.kind === "story" ? "继续阅读" : "继续聊天"}</span>
                     <span className="nx-continue-time">{ago(recent.updatedAt)}</span>
                   </span>
-                  <span className="nx-continue-t">{recent.title}</span>
+                  <span className="nx-continue-t" data-vt-part="title">{recent.title}</span>
                   <span className="nx-continue-m">
                     {recent.kind === "story"
                       ? `${recent.latest.genre ? `${recent.latest.genre} · ` : ""}${volumeLabel(recent)} · 第 ${preview[recent.latest.id]?.chapterNo ?? 1} 章`
@@ -334,9 +341,10 @@ export function Bookshelf() {
                   className="nx-row"
                   role="button"
                   tabIndex={0}
-                  onClick={() => openGroup(g)}
+                  data-vt-group={g.key}
+                  onClick={(e) => openGroup(g, e.currentTarget)}
                   onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === " ") openGroup(g);
+                    if (e.key === "Enter" || e.key === " ") openGroup(g, e.currentTarget);
                   }}
                   onContextMenu={ctxHandler(() => contextItems(g))}
                   {...longPressHandlers(() => contextItems(g))}
@@ -345,7 +353,7 @@ export function Bookshelf() {
                   <span className="nx-row-b">
                     <span className="nx-row-t">
                       {g.favorite && <Star size={13} className="nx-row-star" />}
-                      {g.title}
+                      <span className="nx-row-t-text" data-vt-part="title">{g.title}</span>
                     </span>
                     <span className="nx-row-m">
                       {g.kind === "story" && g.latest.genre ? `${g.latest.genre} · ` : ""}

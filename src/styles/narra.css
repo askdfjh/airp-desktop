@@ -2720,3 +2720,4 @@ body {
 
 .nx-msg-menu--sheet [tabindex='-1']:focus, .nx-ctx--sheet [tabindex='-1']:focus { outline: none; }
 
+.nx-row-t-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

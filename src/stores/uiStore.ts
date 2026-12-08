@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import type { HotTropeId } from "@/lib/popularTropes";
 import type { ProviderType } from "@/types";
+import { routeWithHero } from "@/lib/motion/heroTransition";
 
 export type ThemeMode = "dark" | "light" | "system";
 export type MessageFontSize = "xs" | "sm" | "md" | "lg" | "xl";
@@ -183,6 +184,9 @@ interface UIState {
   /** 当前页面：connect/home/quickstart/chat/settings/library */
   simpleRoute: SimpleRoute;
   setSimpleRoute: (r: SimpleRoute) => void;
+  /** M2b：打开故事时是否播“卡片展开成对话页”的共享元素过渡 */
+  motionHero: boolean;
+  setMotionHero: (v: boolean) => void;
   /** UI6-7：Ctrl+K 打开书架搜索的请求序号（不持久化；递增触发书架聚焦搜索框） */
   shelfSearchRequest: number;
   requestShelfSearch: () => void;
@@ -359,7 +363,13 @@ export const useUIStore = create<UIState>()(
       markConnectSucceeded: () => set({ connectSucceededAt: Date.now() }),
       // ===== 第 3 批：简洁模式路由（不持久化；启动时由 AppShell 判定） =====
       simpleRoute: "home",
-      setSimpleRoute: (r) => set({ simpleRoute: r }),
+      // 书架 → 对话页走共享元素过渡；不支持的设备自动退回普通转场
+      motionHero: true,
+      setMotionHero: (v) => set({ motionHero: v }),
+      setSimpleRoute: (r) =>
+        // 只改两个入口（书架卡片 / 侧栏最近）的“展开”和对话页返回的“收回”，
+        // 其余路由照旧走 M2a；路线本身仍由 set 同步决定，这里只是可能多一层动画
+        void routeWithHero(get, r, () => set({ simpleRoute: r })),
       shelfSearchRequest: 0,
       requestShelfSearch: () => set((s) => ({ shelfSearchRequest: s.shelfSearchRequest + 1 })),
       libraryTab: "character",
@@ -410,6 +420,7 @@ export const useUIStore = create<UIState>()(
         autoCompress: s.autoCompress,
         // 第 2 批（规范 UI2-1）：界面模式与连接引导字段
         uiMode: s.uiMode,
+        motionHero: s.motionHero,
         showModeIntro: s.showModeIntro,
         connectSkipped: s.connectSkipped,
         chatTipsSeen: s.chatTipsSeen,

@@ -56,7 +56,7 @@ export function ChatHeader({
         </div>
         {/* 标题层绝对居中：左右两侧图标数量不同，用 flex 居中会整体偏左 */}
         <div className="nx-chat-head-title">
-          <button type="button" className="nx-chat-title" onClick={onRenameRequest} title="点击重命名">
+          <button type="button" className="nx-chat-title" data-vt-chat="title" onClick={onRenameRequest} title="点击重命名">
             {session.title || (isBlank ? "新的聊天" : "未命名故事")}
           </button>
           {(isBlank || hasVolumes) && (

@@ -377,3 +377,97 @@
     scroll-behavior: auto !important;
   }
 }
+
+/* ============================================================
+ * M2b 书架卡片 → 对话页（共享元素过渡）
+ * 名字由 lib/motion/heroTransition.ts 在过渡前临时加，这里只定义播放规则。
+ * 方向由 documentElement 上的 data-vt 决定：hero-forward / hero-back。
+ * ============================================================ */
+:root {
+  --dur-hero:      var(--dur-slow);                /* 展开 360ms */
+  --dur-hero-back: calc(var(--dur-slow) * 0.8);     /* 收回 288ms */
+  --hero-radius:   0px;                            /* 由 JS 按被点的卡片写入 */
+}
+
+/* 底栏全局只有一个，名字写死；过渡期间关掉它自己的 transition，改由过渡组移动 */
+.nr-tabbar { view-transition-name: nr-tabbar; }
+[data-vt] .nr-tabbar { transition: none; }
+
+@keyframes mo-hero-old-out { 0% { opacity: 1; } 40%, 100% { opacity: 0; } }
+@keyframes mo-hero-old-in  { 0%, 50% { opacity: 0; } 100% { opacity: 1; } }
+@keyframes mo-hero-new-in  { 0%, 20% { opacity: 0; } 70%, 100% { opacity: 1; } }
+@keyframes mo-hero-new-out { 0% { opacity: 1; } 40%, 100% { opacity: 0; } }
+@keyframes mo-hero-radius-in  { from { border-radius: var(--hero-radius); } to { border-radius: 0; } }
+@keyframes mo-hero-radius-out { from { border-radius: 0; } to { border-radius: var(--hero-radius); } }
+
+/* 卡片框：从卡片的圆角长到 0，超出部分裁掉，画面不拉伸 */
+::view-transition-group(nr-hero-surface) {
+  overflow: clip;
+  animation-duration: var(--dur-hero);
+  animation-timing-function: var(--ease-enter);
+}
+::view-transition-old(nr-hero-surface),
+::view-transition-new(nr-hero-surface) {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top center;
+}
+/* 圆角写在 image-pair 上：group 的几何动画由浏览器负责，给它挂 animation-name 会把位移/尺寸动画顶掉 */
+::view-transition-image-pair(nr-hero-surface) {
+  overflow: clip;
+  border-radius: 0;
+}
+:root[data-vt="hero-forward"] ::view-transition-image-pair(nr-hero-surface) {
+  animation: mo-hero-radius-in var(--dur-hero) var(--ease-enter) both;
+}
+:root[data-vt="hero-back"] ::view-transition-image-pair(nr-hero-surface) {
+  animation: mo-hero-radius-out var(--dur-hero-back) var(--ease-sheet) both;
+}
+:root[data-vt="hero-forward"] ::view-transition-old(nr-hero-surface) {
+  animation: mo-hero-old-out var(--dur-hero) linear both;
+}
+:root[data-vt="hero-forward"] ::view-transition-new(nr-hero-surface) {
+  animation: mo-hero-new-in var(--dur-hero) linear both;
+}
+:root[data-vt="hero-back"] ::view-transition-old(nr-hero-surface) {
+  animation: mo-hero-new-out var(--dur-hero-back) linear both;
+}
+:root[data-vt="hero-back"] ::view-transition-new(nr-hero-surface) {
+  animation: mo-hero-old-in var(--dur-hero-back) linear both;
+}
+
+/* 标题：两边都刚好包住文字（宽度由 JS 临时设 fit-content），默认交叉淡化 */
+::view-transition-group(nr-hero-title) {
+  animation-duration: var(--dur-hero);
+  animation-timing-function: var(--ease-enter);
+}
+:root[data-vt="hero-back"] ::view-transition-group(nr-hero-title) {
+  animation-duration: var(--dur-hero-back);
+  animation-timing-function: var(--ease-sheet);
+}
+
+/* 底栏：向下滑出 / 向上滑回，由过渡组负责，别处的 transition 已关 */
+::view-transition-group(nr-tabbar) {
+  animation-duration: var(--dur-hero);
+  animation-timing-function: var(--ease-sheet);
+}
+:root[data-vt="hero-back"] ::view-transition-group(nr-tabbar) {
+  animation-duration: var(--dur-hero-back);
+}
+
+/* 其余部分（书架内容、侧栏、标题栏）淡出淡入 */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: var(--dur-medium);
+}
+
+/* 减少动态：整段直接切，不留过渡 */
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*),
+  ::view-transition-image-pair(*) {
+    animation: none !important;
+  }
+}

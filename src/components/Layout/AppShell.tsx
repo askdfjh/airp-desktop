@@ -30,6 +30,11 @@ import { SimpleSettings } from "@/components/Settings/SimpleSettings";
 import { ModeIntroSheet } from "@/components/Settings/ModeIntroSheet";
 import { ContextMenuHost } from "@/components/Layout/ContextMenu";
 import { installContextMenuGuard } from "@/lib/contextMenu";
+import { flushSync } from "react-dom";
+import { configureHero, logHeroCapability, markHeroSource } from "@/lib/motion/heroTransition";
+
+// M2b：共享元素过渡要 React 同步刷新 DOM 才能截到新画面
+configureHero({ flush: (fn) => flushSync(fn) });
 
 /** 底部导航的四个去处（原型：书架 / 新故事 / 素材 / 我的） */
 type NavKey = "home" | "quickstart" | "library" | "settings";
@@ -422,7 +427,7 @@ export function AppShell() {
 
   const recent = groupSessions(sessions, favorites).slice(0, 3);
   /** 侧栏「最近」：和书架里的行一样打开会话；找不到会话时明确提示，不要静默不动 */
-  const openRecent = (group: ReturnType<typeof groupSessions>[number]) => {
+  const openRecent = (group: ReturnType<typeof groupSessions>[number], el?: HTMLElement | null) => {
     const st = useSessionStore.getState();
     const target =
       st.sessions.find((x) => x.id === group.latest.id) ??
@@ -432,11 +437,16 @@ export function AppShell() {
       return;
     }
     if (settingsOpen) useUIStore.getState().closeSettings();
+    markHeroSource(el ?? null, group.key);
     st.setActive(target.id);
     setSimpleRoute("chat");
   };
-  const chatRoute = simpleRoute === "chat";
-  // 页面转场：当前应显示的页面 + 底栏是否滑下去（对话页不显示底栏）
+  // M2b-5.3：启动时记一次 WebView 版本与是否支持共享元素过渡
+  useEffect(() => {
+    logHeroCapability();
+  }, []);
+
+  const chatRoute = simpleRoute === "chat";  // 页面转场：当前应显示的页面 + 底栏是否滑下去（对话页不显示底栏）
   const screenKey = screenKeyOf({ simpleRoute, settingsOpen });
   const tabbarHidden = chatRoute && !settingsOpen;
   const renderScreen = (k: string) => {
@@ -527,8 +537,13 @@ export function AppShell() {
           <div className="nr-rail-recent">
             <h4>最近</h4>
             {recent.map((g) => (
-              <button key={g.key} type="button" onClick={() => openRecent(g)}>
-                <b>{g.title}</b>
+              <button
+                key={g.key}
+                type="button"
+                data-vt-group={g.key}
+                onClick={(e) => openRecent(g, e.currentTarget)}
+              >
+                <b data-vt-part="title">{g.title}</b>
                 <span>{g.kind === "chat" ? "聊天" : `${g.volumes.length} 卷`} · {g.latest.genre || "故事"}</span>
               </button>
             ))}

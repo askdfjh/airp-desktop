@@ -14,6 +14,8 @@ import { MarkdownRender } from "./MarkdownRender";
 import { MessageActions, previewSnippet } from "./MessageActions";
 import { ctxHandler } from "@/lib/contextMenu";
 import { ChatHeader } from "./ChatHeader";
+import { storyGroupKey } from "@/lib/storyGroups";
+import { setChatBusy, setChatReady } from "@/lib/motion/chatReady";
 import { Composer } from "./Composer";
 import { StoryPanel } from "./StoryPanel";
 import { ChatTips } from "./ChatTips";
@@ -298,9 +300,18 @@ export function SimpleChat() {
     el.scrollTop = m.atBottom || m.streaming ? el.scrollHeight : m.top;
   }, [onChatRoute, streaming]);
 
+  // M2b-3.6：告诉过渡控制“现在打开的是哪本书、消息是否已经加载完”
+  useLayoutEffect(() => {
+    setChatReady(activeSession ? storyGroupKey(activeSession) : null, !!onChatRoute && !loadingMessages);
+  }, [activeSession, loadingMessages, onChatRoute]);
+
+  // M2b：正在生成回复时不做共享元素过渡（过渡期间画面是静止截图）
   useEffect(() => {
-    if (loadingMessages) return;
-    // 对话页隐藏时滚动没有意义（高度也不对），统一交给上面的恢复逻辑
+    setChatBusy(streaming || busy);
+  }, [streaming, busy]);
+
+  useEffect(() => {
+    if (loadingMessages) return;    // 对话页隐藏时滚动没有意义（高度也不对），统一交给上面的恢复逻辑
     if (!onChatRoute) return;
     const el = scrollRef.current;
     if (!el) return;
@@ -448,13 +459,13 @@ export function SimpleChat() {
 
   if (!activeSession) {
     return (
-      <div className="nx-chat">
+        <div className="nx-chat" data-vt-chat="surface">
         <div className="nx-chat-head">
           <div className="nx-chat-head-row">
             <button type="button" className="nx-iconbtn" onClick={() => setSimpleRoute("home")} aria-label="返回书架">
               <X size={18} />
             </button>
-            <div className="nx-chat-head-title"><span className="nx-chat-title">没有打开的故事</span></div>
+            <div className="nx-chat-head-title"><span className="nx-chat-title" data-vt-chat="title">没有打开的故事</span></div>
           </div>
         </div>
         <div className="nx-chat-empty">回书架挑一本书，或者开始一个新故事。</div>
@@ -501,7 +512,7 @@ export function SimpleChat() {
   };
 
   return (
-    <div className="nx-chat">
+    <div className="nx-chat" data-vt-chat="surface">
       <ChatHeader
         session={activeSession}
         volumes={volumes}

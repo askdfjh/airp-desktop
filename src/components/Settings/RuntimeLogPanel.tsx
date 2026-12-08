@@ -13,11 +13,13 @@ function formatTime(ts: number): string {
 const LEVEL_COLORS: Record<LogLevel, string> = {
   error: "var(--danger, #e5484d)",
   warn: "var(--warning, #f5a623)",
+  info: "var(--nr-ink-3, #8a8a8a)",
 };
 
 const LEVEL_LABELS: Record<LogLevel, string> = {
   error: "错误",
   warn: "警告",
+  info: "信息",
 };
 
 export function RuntimeLogPanel() {
@@ -109,7 +111,7 @@ export function RuntimeLogPanel() {
         </div>
 
         <div style={{ display: "flex", gap: 8, marginBottom: 12, flexWrap: "wrap" }}>
-          {(["all", "error", "warn"] as const).map((lv) => (
+          {(["all", "error", "warn", "info"] as const).map((lv) => (
             <button
               key={lv}
               onClick={() => setFilter(lv)}

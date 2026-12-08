@@ -8,7 +8,7 @@ import { dirname, join, relative } from "node:path";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "src");
 const MOTION_CSS = "styles/motion.css";
-const ALLOW_REDUCED_MOTION = new Set(["styles/motion.css"]);
+const ALLOW_REDUCED_MOTION = new Set(["styles/motion.css", "lib/motion/heroTransition.ts"]);
 
 function walk(dir) {
   const out = [];
@@ -175,4 +175,47 @@ test(".nr-screen 的样式里不直接写 animation（只能由 data-role/data-d
     }
   }
   assert.equal(hits.length, 0, `.nr-screen 不允许自带页面动画\n${hits.join("\n")}`);
+});
+// ---------------- M2b 追加：共享元素过渡的边界 ----------------
+
+const HERO_TS = "lib/motion/heroTransition.ts";
+
+test("viewTransitionName 只能出现在 heroTransition.ts", () => {
+  const hits = [];
+  for (const f of files.filter((p) => p.endsWith(".ts") || p.endsWith(".tsx"))) {
+    if (rel(f) === HERO_TS) continue;
+    const lines = readFileSync(f, "utf8").split("\n");
+    lines.forEach((line, i) => {
+      if (/viewTransitionName/.test(line)) hits.push(`${rel(f)}:${i + 1}: ${line.trim()}`);
+    });
+  }
+  assert.equal(hits.length, 0, `名字只能由 heroTransition 统一管理\n${hits.join("\n")}`);
+});
+
+test("CSS 的 view-transition-name 只在 motion.css，且只允许 nr-tabbar", () => {
+  const hits = [];
+  for (const f of files.filter((p) => p.endsWith(".css"))) {
+    const lines = readFileSync(f, "utf8").split("\n");
+    lines.forEach((line, i) => {
+      const m = /view-transition-name\s*:\s*([A-Za-z0-9_-]+)/.exec(line);
+      if (!m) return;
+      if (rel(f) !== MOTION_CSS) hits.push(`${rel(f)}:${i + 1}: 只能写在 motion.css`);
+      else if (m[1] !== "nr-tabbar") hits.push(`${rel(f)}:${i + 1}: 只允许 nr-tabbar，收到 ${m[1]}`);
+    });
+  }
+  assert.equal(hits.length, 0, `过渡名只能写死在 motion.css 的底栏\n${hits.join("\n")}`);
+});
+
+test("startViewTransition 只能出现在 heroTransition.ts", () => {
+  const hits = [];
+  for (const f of files.filter((p) => p.endsWith(".ts") || p.endsWith(".tsx"))) {
+    if (rel(f) === HERO_TS) continue;
+    const lines = readFileSync(f, "utf8").split("\n");
+    lines.forEach((line, i) => {
+      if (/startViewTransition/.test(line) && !line.trim().startsWith("*")) {
+        hits.push(`${rel(f)}:${i + 1}: ${line.trim()}`);
+      }
+    });
+  }
+  assert.equal(hits.length, 0, `共享元素过渡只能从 heroTransition 发起\n${hits.join("\n")}`);
 });

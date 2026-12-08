@@ -1,17 +1,10 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { animationMsOf } from "@/lib/motion/animDuration";
 import { navDirection, type NavDir, type ScreenKey } from "@/lib/motion/navDirection";
+import { takeNextRouteInstant } from "@/lib/motion/instantRoute";
 
-/** M2b 用：设置后下一次页面切换直接切、不播动画（一次性标记） */
-let instantNext = false;
-export function setNextRouteInstant() {
-  instantNext = true;
-}
-function takeInstant() {
-  if (!instantNext) return false;
-  instantNext = false;
-  return true;
-}
+/** M2b 兼容导出：标记“下一次切换直接切”，实现在 lib/motion/instantRoute */
+export { setNextRouteInstant } from "@/lib/motion/instantRoute";
 
 type Role = "enter" | "exit" | "active" | "hidden";
 
@@ -104,7 +97,7 @@ export function RouteTransition({
       };
       const r = navDirection(stackRef.current, next as ScreenKey);
       stackRef.current = r.stack;
-      const instant = dirProp === "none" || takeInstant();
+      const instant = dirProp === "none" || takeNextRouteInstant();
       const dir = dirProp && dirProp !== "none" ? dirProp : r.dir;
       const kept =
         keepRef.current.has(aborted.cur) && !aborted.kept.includes(aborted.cur)
@@ -126,7 +119,8 @@ export function RouteTransition({
   );
 
   // screenKey 变了就开一轮转场（"该不该播"由 screenKey 自己决定）
-  useEffect(() => {
+  // 用 layout effect：M2b 的共享元素过渡在 flushSync 里换页，必须同步换 DOM 才能截到新画面
+  useLayoutEffect(() => {
     if (screenKey !== viewRef.current.cur) start(screenKey, direction);
   }, [screenKey, direction, start]);
 

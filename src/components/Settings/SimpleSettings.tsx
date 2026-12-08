@@ -454,6 +454,13 @@ export function SimpleSettings() {
                   ))}
                 </div>
               </div>
+              <div className="nx-set-row">
+                <span className="nx-set-row-b">
+                  <span className="nx-set-t">打开故事时的展开动画</span>
+                  <span className="nx-set-d">从书架上点开的书，会从卡片展开成对话页；关闭后改用普通的页面切换</span>
+                </span>
+                <HeroMotionToggle />
+              </div>
             </div>
           </div>
 
@@ -799,8 +806,7 @@ export function SimpleSettings() {
 }
 
 /** 剧情助手开关（独立子组件，避免主组件再拆一个 store 选择器） */
-function PushAssistToggle() {
-  const state = useUIStore((s) => storyAssistStateOf({ storyAssistOn: s.storyAssistOn, narrativeGuardOn: s.narrativeGuardOn, progressionGuardOn: s.progressionGuardOn, hiddenProgressOn: s.hiddenProgressOn }));
+function PushAssistToggle() {  const state = useUIStore((s) => storyAssistStateOf({ storyAssistOn: s.storyAssistOn, narrativeGuardOn: s.narrativeGuardOn, progressionGuardOn: s.progressionGuardOn, hiddenProgressOn: s.hiddenProgressOn }));
   const setStoryAssistOn = useUIStore((s) => s.setStoryAssistOn);
   const on = state === "on";
   return (
@@ -809,6 +815,22 @@ function PushAssistToggle() {
       aria-pressed={on}
       aria-label="剧情助手"
       onClick={() => setStoryAssistOn(!on)}
+    >
+      <span className="nx-switch-dot" />
+    </button>
+  );
+}
+
+/** M2b：打开故事时的卡片展开动画 */
+function HeroMotionToggle() {
+  const on = useUIStore((s) => s.motionHero);
+  const setMotionHero = useUIStore((s) => s.setMotionHero);
+  return (
+    <button
+      className={"nx-switch" + (on ? " on" : "")}
+      aria-pressed={on}
+      aria-label="打开故事时的展开动画"
+      onClick={() => setMotionHero(!on)}
     >
       <span className="nx-switch-dot" />
     </button>

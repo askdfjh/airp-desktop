@@ -5,7 +5,7 @@
  * - 绝不记录 API 密钥等敏感信息。
  */
 
-export type LogLevel = "error" | "warn";
+export type LogLevel = "error" | "warn" | "info";
 
 export interface RuntimeLogEntry {
   ts: number;
@@ -137,6 +137,11 @@ export function logError(tag: string, msg: string, meta?: unknown): void {
 
 export function logWarn(tag: string, msg: string, meta?: unknown): void {
   record("warn", tag, msg, meta);
+}
+
+/** 正常事件（如动效分支选择、性能数据）：会进内存和日志文件，但不刷错误提示 */
+export function logInfo(tag: string, msg: string, meta?: unknown): void {
+  record("info", tag, msg, meta);
 }
 
 /** 取最近 n 条日志（倒序：最新在前） */
