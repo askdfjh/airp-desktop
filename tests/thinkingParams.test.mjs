@@ -1,0 +1,173 @@
+// PU-B2 思考参数映射（纯逻辑，不碰 DOM/网络）
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { buildSync } from "esbuild";
+import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const out = buildSync({
+  entryPoints: [join(root, "src/lib/thinkingParams.ts")],
+  bundle: true,
+  format: "esm",
+  write: false,
+  platform: "neutral",
+  target: "es2022",
+});
+const code = out.outputFiles[0].text;
+const mod = await import(`data:text/javascript;base64,${Buffer.from(code).toString("base64")}`);
+
+const {
+  buildOpenAICompatThinking,
+  hostOf,
+  isThinkingModel,
+  normalizeThinkingLevel,
+  parseThinkingLevel,
+  thinkingEffort,
+  thinkingBudget,
+} = mod;
+
+const map = (baseUrl, model, level, mode = "send") =>
+  buildOpenAICompatThinking({ baseUrl, model, level, mode });
+
+test("基础换算：布尔旧值 / 数据库原值 / effort / budget", () => {
+  assert.equal(normalizeThinkingLevel(true), "auto");
+  assert.equal(normalizeThinkingLevel(false), "off");
+  assert.equal(normalizeThinkingLevel("high"), "high");
+  assert.equal(parseThinkingLevel(null, true), "auto");
+  assert.equal(parseThinkingLevel("max", false), "max");
+  assert.equal(parseThinkingLevel("乱写", true), "auto");
+  assert.equal(thinkingEffort("high"), "high");
+  assert.equal(thinkingEffort("off"), "none");
+  assert.equal(thinkingEffort("auto"), undefined);
+  assert.equal(thinkingBudget("low"), 1024);
+  assert.equal(thinkingBudget("max"), 32768);
+});
+
+test("主机名解析：带路径与端口", () => {
+  assert.equal(hostOf("https://api.deepseek.com:443/v1"), "api.deepseek.com");
+  assert.equal(hostOf("https://OpenRouter.ai/api/v1"), "openrouter.ai");
+  assert.equal(hostOf("不是URL"), "");
+});
+
+test("openrouter.ai：三档", () => {
+  assert.deepEqual(map("https://openrouter.ai/api/v1", "x", "off"), { reasoning: { effort: "none" } });
+  assert.deepEqual(map("https://openrouter.ai/api/v1", "x", "auto"), { reasoning: { enabled: true } });
+  assert.deepEqual(map("https://openrouter.ai/api/v1", "x", "high"), { reasoning: { effort: "high" } });
+});
+
+test("api.deepseek.com：off/auto/档位 + reasoning_effort 夹紧", () => {
+  assert.deepEqual(map("https://api.deepseek.com", "deepseek-v4", "off"), { thinking: { type: "disabled" } });
+  assert.deepEqual(map("https://api.deepseek.com", "deepseek-v4", "auto"), { thinking: { type: "enabled" } });
+  assert.deepEqual(map("https://api.deepseek.com", "deepseek-v4", "medium"), {
+    thinking: { type: "enabled" },
+    reasoning_effort: "high",
+  });
+  assert.deepEqual(map("https://api.deepseek.com", "deepseek-v4", "max"), {
+    thinking: { type: "enabled" },
+    reasoning_effort: "max",
+  });
+  assert.deepEqual(map("https://api.deepseek.com", "deepseek-v4", "low"), {
+    thinking: { type: "enabled" },
+    reasoning_effort: "low",
+  });
+});
+
+test("api.moonshot.cn：kimi-k2.6 带 keep:all", () => {
+  assert.deepEqual(map("https://api.moonshot.cn/v1", "kimi-k2.6", "high"), {
+    thinking: { type: "enabled" },
+    keep: "all",
+  });
+  assert.deepEqual(map("https://api.moonshot.cn/v1", "kimi-k1", "high"), { thinking: { type: "enabled" } });
+  assert.deepEqual(map("https://api.moonshot.cn/v1", "kimi-k2.6", "off"), { thinking: { type: "disabled" } });
+});
+
+test("智谱 / 火山 / 小米：只开关", () => {
+  for (const host of ["open.bigmodel.cn", "ark.cn-beijing.volces.com", "api.xiaomimimo.com", "token-plan-cn.xiaomimimo.com"]) {
+    assert.deepEqual(map(`https://${host}/v1`, "glm-5", "off"), { thinking: { type: "disabled" } });
+    assert.deepEqual(map(`https://${host}/v1`, "glm-5", "auto"), { thinking: { type: "enabled" } });
+    assert.deepEqual(map(`https://${host}/v1`, "glm-5", "max"), { thinking: { type: "enabled" } });
+  }
+});
+
+test("api.siliconflow.cn：白名单精确匹配，非白名单返回空", () => {
+  assert.deepEqual(map("https://api.siliconflow.cn/v1", "Pro/zai-org/GLM-5", "off"), {
+    enable_thinking: false,
+  });
+  assert.deepEqual(map("https://api.siliconflow.cn/v1", "Pro/zai-org/GLM-5", "auto"), {
+    enable_thinking: true,
+  });
+  // 大小写不敏感匹配也要当成非白名单
+  assert.deepEqual(map("https://api.siliconflow.cn/v1", "pro/zai-org/glm-5", "high"), {});
+});
+
+test("dashscope / opencode：reasoning_effort 三档", () => {
+  assert.deepEqual(map("https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen3-32b", "off"), {
+    reasoning_effort: "none",
+  });
+  assert.deepEqual(map("https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen3-32b", "auto"), {});
+  assert.deepEqual(map("https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen3-32b", "low"), {
+    reasoning_effort: "low",
+  });
+  assert.deepEqual(map("https://opencode.ai/v1", "x", "off"), { reasoning_effort: "none" });
+  assert.deepEqual(map("https://opencode.ai/v1", "x", "max"), { reasoning_effort: "max" });
+});
+
+test("intern / aiping：布尔式开关", () => {
+  assert.deepEqual(map("https://chat.intern-ai.org.cn/v1", "intern", "off"), { thinking_mode: false });
+  assert.deepEqual(map("https://chat.intern-ai.org.cn/v1", "intern", "high"), { thinking_mode: true });
+  assert.deepEqual(map("https://aiping.cn/api/v1", "x", "off"), { enable_thinking: false });
+  assert.deepEqual(map("https://aiping.cn/api/v1", "x", "medium"), { enable_thinking: true });
+});
+
+test("integrate.api.nvidia.com：deepseek-v4 特殊处理", () => {
+  assert.deepEqual(map("https://integrate.api.nvidia.com/v1", "deepseek-v4-pro", "off"), {
+    reasoning_effort: "none",
+  });
+  assert.deepEqual(map("https://integrate.api.nvidia.com/v1", "llama-3.1", "off"), {
+    reasoning_effort: "low",
+  });
+  assert.deepEqual(map("https://integrate.api.nvidia.com/v1", "deepseek-v4-pro", "auto"), {});
+  assert.deepEqual(map("https://integrate.api.nvidia.com/v1", "deepseek-v4-pro", "xhigh"), {
+    reasoning_effort: "max",
+  });
+  assert.deepEqual(map("https://integrate.api.nvidia.com/v1", "deepseek-v4-pro", "low"), {
+    reasoning_effort: "high",
+  });
+  assert.deepEqual(map("https://integrate.api.nvidia.com/v1", "llama-3.1", "high"), {
+    reasoning_effort: "high",
+  });
+});
+
+test("api.openai.com：off/auto 不发，xhigh/max 夹到 high", () => {
+  assert.deepEqual(map("https://api.openai.com/v1", "gpt-5", "off"), {});
+  assert.deepEqual(map("https://api.openai.com/v1", "gpt-5", "auto"), {});
+  assert.deepEqual(map("https://api.openai.com/v1", "gpt-5", "medium"), { reasoning_effort: "medium" });
+  assert.deepEqual(map("https://api.openai.com/v1", "gpt-5", "max"), { reasoning_effort: "high" });
+});
+
+test("其他主机按模型族：deepseek / qwen3 / 兜底", () => {
+  assert.deepEqual(map("https://relay.example.com/v1", "deepseek-v3.2", "medium"), {
+    thinking: { type: "enabled" },
+    reasoning_effort: "high",
+  });
+  assert.deepEqual(map("https://relay.example.com/v1", "glm-5", "medium"), { thinking: { type: "enabled" } });
+  assert.deepEqual(map("https://relay.example.com/v1", "qwen3-max", "off"), { enable_thinking: false });
+  assert.deepEqual(map("https://relay.example.com/v1", "some-model", "off"), { reasoning_effort: "none" });
+  assert.deepEqual(map("https://relay.example.com/v1", "some-model", "auto"), {});
+  assert.deepEqual(map("https://relay.example.com/v1", "some-model", "high"), { reasoning_effort: "high" });
+});
+
+test("omit 一律空；auto 模式非思考模型空；send 模式非思考模型也生效", () => {
+  assert.deepEqual(map("https://api.deepseek.com", "deepseek-v4", "high", "omit"), {});
+  assert.deepEqual(map("https://api.deepseek.com", "gpt-4o-mini", "high", "auto"), {});
+  assert.deepEqual(map("https://api.deepseek.com", "gpt-4o-mini", "high", "send"), {
+    thinking: { type: "enabled" },
+  });
+});
+
+test("isThinkingModel 覆盖 claude 4/5", () => {
+  assert.equal(isThinkingModel("claude-sonnet-4-6"), true);
+  assert.equal(isThinkingModel("claude-opus-5"), true);
+  assert.equal(isThinkingModel("gpt-4o"), false);
+});

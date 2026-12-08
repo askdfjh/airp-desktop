@@ -1,6 +1,7 @@
-import type { ChatStreamChunk, ToolDefinition, ToolCall } from "@/types";
+import type { ChatStreamChunk, ThinkingLevel, ToolDefinition, ToolCall } from "@/types";
 import { logError, logWarn } from "@/lib/appLog";
 import { acquireRequestSlot } from "@/lib/requestGate";
+import { buildOpenAICompatThinking, hostOf, normalizeThinkingLevel } from "@/lib/thinkingParams";
 import { rustSseStream } from "./transport";
 
 export async function fetchAvailableModels(
@@ -122,8 +123,14 @@ interface PartialToolCall {
 export interface ChatStreamOptions {
   /** thinking 参数发送策略，默认 auto（仅思考模型发送） */
   thinkingParam?: "auto" | "send" | "omit";
+  /** 已确认「工具 + 思考」不能同时开启的模型：带工具请求直接发 off 映射 */
+  thinkingWithToolsUnsupportedModels?: string[];
   /** 降级重试成功后回调：用于把服务商能力写回配置 */
-  onDegraded?: (result: { toolsOmitted: boolean; thinkingOmitted: boolean }) => void;
+  onDegraded?: (result: {
+    toolsOmitted: boolean;
+    thinkingOmitted: boolean;
+    thinkingWithToolsOmitted?: boolean;
+  }) => void;
 }
 
 export async function* chatStream(
@@ -131,7 +138,7 @@ export async function* chatStream(
   model: string,
   baseUrl: string,
   apiKey: string,
-  thinkingEnabled: boolean,
+  thinking: ThinkingLevel | boolean,
   tools?: ToolDefinition[],
   signal?: AbortSignal,
   params?: Record<string, unknown>,
@@ -139,41 +146,61 @@ export async function* chatStream(
 ): AsyncGenerator<ChatStreamChunk> {
   const url = `${baseUrl.replace(/\/+$/, "")}/chat/completions`;
   const hasTools = !!(tools && tools.length > 0);
+  const level = normalizeThinkingLevel(thinking);
 
   // 降级开关：makeBody 读取这些标志决定字段是否写入
   let omitThinking = false;
   let omitTools = false;
+  let omitThinkingWithTools = false;
   const applied = new Set<string>();
 
   const thinkingMode = options?.thinkingParam ?? "auto";
-  const shouldSendThinking = () =>
-    thinkingMode === "send" || (thinkingMode === "auto" && isThinkingModel(model));
+  const toolsThinkingUnsupported = !!options?.thinkingWithToolsUnsupportedModels?.includes(model);
 
   const makeBody = (p: Record<string, unknown>) => {
-    const b: Record<string, unknown> = { model, messages, stream: true, ...p };
-    // thinking：auto 下只对思考模型发送；有工具时只能关闭思考（API 不接受工具 + 思考同时开启）
-    if (!omitThinking && shouldSendThinking()) {
-      b.thinking = { type: thinkingEnabled && !hasTools ? "enabled" : "disabled" };
+    // 「工具 + 思考」已被确认不支持（或本轮降级过）时，带工具的请求直接按 off 映射发
+    const effectiveLevel: ThinkingLevel =
+      hasTools && (omitThinkingWithTools || toolsThinkingUnsupported) ? "off" : level;
+
+    let fields: Record<string, unknown> = {};
+    if (!omitThinking) {
+      // B2：按服务商/模型族映射；off 也要发关闭参数（sceneAnalyzer 用 send + off 关思考）
+      fields = buildOpenAICompatThinking({ baseUrl, model, level: effectiveLevel, mode: thinkingMode });
     }
+
+    // 只有真的发了「开启思考」的参数、且主机不是严格校验的 api.openai.com 时，才回传 reasoning_content
+    const sendsThinking = Object.keys(fields).length > 0 && effectiveLevel !== "off";
+    const host = hostOf(baseUrl);
+    const sentMessages = messages.map((m) => {
+      const { _replay, ...rest } = m as ApiMessage & Record<string, unknown>;
+      void _replay;
+      const out: Record<string, unknown> = { ...rest };
+      if (!(sendsThinking && host !== "api.openai.com")) delete out.reasoning_content;
+      return out as ApiMessage;
+    });
+
+    const b: Record<string, unknown> = { model, stream: true, ...p, messages: sentMessages, ...fields };
     if (hasTools && !omitTools) {
       b.tools = tools;
       b.tool_choice = "auto";
-      if (thinkingEnabled) {
-        console.log("[chatStream] thinking mode disabled because tools are active (API incompatibility)");
-      }
     }
     return b;
   };
 
   // 400 降级步骤：部分上游不接受非标准参数，被拒后依次剔除重试。
-  // 顺序：tools → 采样参数 → thinking → max_tokens；错误信息指向工具时优先剔除 tools。
+  // thinkingWithTools 放最前（只是把带工具时的思考关掉）；错误指向工具时优先剔除 tools。
   const current: Record<string, unknown> = { ...(params || {}) };
   const DEGRADE_STEPS: { key: string; apply: () => void }[] = [
+    { key: "thinkingWithTools", apply: () => { omitThinkingWithTools = true; } },
     { key: "tools", apply: () => { omitTools = true; } },
     { key: "sampling", apply: () => { delete current.top_k; delete current.min_p; } },
     { key: "thinking", apply: () => { omitThinking = true; } },
     { key: "maxTokens", apply: () => { delete current.max_tokens; } },
   ];
+  const eligible = (key: string) =>
+    key !== "tools" || hasTools
+      ? key !== "thinkingWithTools" || (hasTools && level !== "off" && !toolsThinkingUnsupported)
+      : false;
 
   for (let attempt = 0; attempt <= DEGRADE_STEPS.length; attempt++) {
     const body = makeBody(current);
@@ -191,6 +218,7 @@ export async function* chatStream(
             options?.onDegraded?.({
               toolsOmitted: applied.has("tools"),
               thinkingOmitted: applied.has("thinking"),
+              thinkingWithToolsOmitted: applied.has("thinkingWithTools"),
             });
           }
         }
@@ -210,8 +238,12 @@ export async function* chatStream(
       const toolRelated = /tool|function/i.test(msg);
       const order = toolRelated
         ? DEGRADE_STEPS
-        : [...DEGRADE_STEPS.filter((s) => s.key !== "tools"), ...DEGRADE_STEPS.filter((s) => s.key === "tools")];
-      const next = order.find((s) => !applied.has(s.key) && (s.key !== "tools" || hasTools));
+        : [
+            ...DEGRADE_STEPS.filter((s) => s.key === "thinkingWithTools"),
+            ...DEGRADE_STEPS.filter((s) => s.key !== "tools" && s.key !== "thinkingWithTools"),
+            ...DEGRADE_STEPS.filter((s) => s.key === "tools"),
+          ];
+      const next = order.find((s) => !applied.has(s.key) && eligible(s.key));
       if (!next) {
         logError("chatStream", "流式请求失败（已穷尽降级）", { reason: msg.slice(0, 300) });
         throw e;
@@ -310,17 +342,19 @@ async function* readStream(
   };
 
   // 读流循环只负责累积工具调用增量，不提前返回（否则 arguments 会被截断）
+  let thinkingAll = "";
   for await (const payload of rustSseStream({ url, apiKey, body: JSON.stringify(body), signal })) {
     const out = handleData(payload);
     if (out.usage) {
       yield { content: "", done: false, usage: out.usage };
     }
+    if (out.thinking) thinkingAll += out.thinking;
     if (out.content || out.thinking) {
       yield { content: out.content, thinking: out.thinking || undefined, done: false };
     }
     if (out.toolCalls) {
       console.log("[chatStream] tool_calls received:", out.toolCalls.map((t) => t.function?.name));
-      yield { content: "", done: true, toolCalls: out.toolCalls };
+      yield { content: "", done: true, toolCalls: out.toolCalls, reasoning: thinkingAll };
       return;
     }
     if (out.done) break;
@@ -333,30 +367,11 @@ async function* readStream(
   if (toolCallsMap.size > 0) {
     const toolCalls = collectToolCalls();
     console.log("[chatStream] tool_calls recovered (no finish_reason):", toolCalls.map((t) => t.function?.name));
-    yield { content: "", done: true, toolCalls };
+    yield { content: "", done: true, toolCalls, reasoning: thinkingAll };
     return;
   }
   yield { content: "", done: true };
 }
 
-const THINKING_MODEL_PATTERNS = [
-  /^o[134]\b/i,
-  "reasoner", "thinking",
-  "deepseek-r1", "deepseek-v3.1", "deepseek-v3.2", "deepseek-v4",
-  "claude-3-7", "claude-3.7", "claude-sonnet-4", "claude-opus-4",
-  "gemini-2.0-flash-thinking", "gemini-2.5", "gemini-3",
-  "qwq", "qvq", "qwen3",
-  "kimi-k2", "kimi-k3",
-  "glm-4.5", "glm-4.7", "glm-5",
-  "minimax-m2", "minimax-m3",
-  "grok-3", "grok-4",
-  "mimo",
-  "doubao-pro-thinking", "doubao-1.5-pro",
-];
-
-export function isThinkingModel(model: string): boolean {
-  const m = model.toLowerCase();
-  return THINKING_MODEL_PATTERNS.some((p) =>
-    typeof p === "string" ? m.includes(p) : p.test(model),
-  );
-}
+/** 思考模型判断已挪到 lib/thinkingParams（B2），这里重新导出保持外部导入不变 */
+export { THINKING_MODEL_PATTERNS, isThinkingModel } from "@/lib/thinkingParams";

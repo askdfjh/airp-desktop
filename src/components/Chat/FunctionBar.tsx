@@ -13,6 +13,18 @@ import { SearchPanel } from "./SearchPanel";
 import { WorldInfoPanel } from "./WorldInfoPanel";
 import { Popover } from "@/components/motion";
 import { registerBackHandler } from "@/lib/androidBack";
+import { THINKING_LEVELS, type ThinkingLevel } from "@/types";
+import { normalizeThinkingLevel } from "@/lib/thinkingParams";
+
+const THINKING_LEVEL_LABEL: Record<ThinkingLevel, string> = {
+  off: "关闭",
+  auto: "自动",
+  low: "低",
+  medium: "中",
+  high: "高",
+  xhigh: "很高",
+  max: "最高",
+};
 
 type OpenMenu = "provider" | "model" | "style" | null;
 
@@ -23,7 +35,9 @@ export function FunctionBar({ mode = "adventure", historyTokens = 0, messageCoun
   const { providers, activeProviderId, activeModel, setActiveProvider, setActiveModel, enabledProviders } = useProviderStore();
   const { presets, activePresetId, setActivePreset } = useGenerationStore();
   const activePreset = presets.find((p) => p.id === activePresetId) || null;
-  const { activeId, updateSessionModel, toggleThinking, setFormatEnabled, setSessionKind } = useSessionStore();
+  const { activeId, updateSessionModel, toggleThinking, setThinkingLevel, setFormatEnabled, setSessionKind } = useSessionStore();
+  const [showLevels, setShowLevels] = useState(false);
+  const [levelRect, setLevelRect] = useState<DOMRect | null>(null);
   const activeSession = useSessionStore((s) =>
     s.activeId ? s.sessions.find((ss) => ss.id === s.activeId) : null,
   );
@@ -76,8 +90,11 @@ export function FunctionBar({ mode = "adventure", historyTokens = 0, messageCoun
     (p) => enabledProviders[p.id] !== false || p.id === activeProviderId,
   );
   const models = activeProvider?.models || [];
-  // 思考模式默认开启：仅当会话明确关闭（DB 存 0）时才关闭
-  const thinkingEnabled = activeSession?.thinkingEnabled ?? true;
+  // 思考档位：旧数据按 thinkingEnabled 换算（true → auto，false → off）
+  const thinkingLevel = normalizeThinkingLevel(
+    activeSession?.thinkingLevel ?? activeSession?.thinkingEnabled ?? true,
+  );
+  const brainWrapRef = useRef<HTMLDivElement>(null);
   const isBlank = mode === "blank" || (activeSession?.kind ?? "adventure") === "blank";
   // 文本格式开启：冒险会话，或空白会话开启了格式开关（formatEnabled）
   const hasFormat = !isBlank || !!activeSession?.formatEnabled;
@@ -237,15 +254,31 @@ export function FunctionBar({ mode = "adventure", historyTokens = 0, messageCoun
           </div>
         )}
 
-        {/* 思考模式快捷开关 */}
-        <button
-          className={"seed-func-btn" + (thinkingEnabled ? " seed-func-btn--active" : "")}
-          disabled={compressing}
-          data-tooltip={thinkingEnabled ? "思考模式已开启" : "思考模式已关闭"}
-          onClick={() => { if (activeId) toggleThinking(activeId); }}
-        >
-          <Brain size={16} />
-        </button>
+        {/* 思考档位：点按开关，右侧小箭头打开七档弹层 */}
+        <div ref={brainWrapRef} style={{ position: "relative", display: "flex", alignItems: "center" }}>
+          <button
+            className={"seed-func-btn" + (thinkingLevel !== "off" ? " seed-func-btn--active" : "")}
+            disabled={compressing}
+            data-tooltip={`思考：${THINKING_LEVEL_LABEL[thinkingLevel]}`}
+            onClick={() => { if (activeId) toggleThinking(activeId); }}
+          >
+            <Brain size={16} />
+          </button>
+          <button
+            className="seed-func-btn seed-func-btn--caret"
+            disabled={compressing}
+            data-tooltip="选择思考档位"
+            style={{ padding: 0, width: 14, minWidth: 14 }}
+            onClick={() => {
+              if (!activeId) return;
+              const rect = brainWrapRef.current?.getBoundingClientRect() ?? null;
+              setLevelRect(rect);
+              setShowLevels((v) => !v);
+            }}
+          >
+            <ChevronDown size={11} />
+          </button>
+        </div>
 
         {/* Web search toggle */}
         <button className={"seed-func-btn" + (webSearchOn ? " seed-func-btn--active" : "")} disabled={compressing} data-tooltip={webSearchOn ? "联网搜索已开启" : "联网搜索已关闭"} onClick={toggleWebSearch}>
@@ -381,6 +414,32 @@ export function FunctionBar({ mode = "adventure", historyTokens = 0, messageCoun
             )}
         </Popover>
       )}
+
+      {/* 思考档位弹层：七档从上到下，当前档高亮 */}
+      <Popover
+        open={showLevels}
+        onClose={() => setShowLevels(false)}
+        anchor={levelRect}
+        prefer="up"
+        maxWidth={200}
+        contentStyle={{ ...menuStyle, minWidth: 168 }}
+      >
+       {THINKING_LEVELS.map((lv) => (
+        <div
+          key={lv}
+          style={itemStyle(lv === thinkingLevel)}
+          onClick={() => {
+            if (activeId) setThinkingLevel(activeId, lv);
+            setShowLevels(false);
+          }}
+          onMouseEnter={(e) => { e.currentTarget.style.background = "var(--seed-hover-bg)"; }}
+          onMouseLeave={(e) => { e.currentTarget.style.background = lv === thinkingLevel ? "var(--seed-accent-bg)" : "transparent"; }}
+        >
+          <span style={{ flex: 1 }}>{THINKING_LEVEL_LABEL[lv]}</span>
+          {lv === thinkingLevel && <Check size={12} style={{ flexShrink: 0 }} />}
+        </div>
+      ))}
+      </Popover>
 
       {/* Toast */}
       {toast && createPortal(

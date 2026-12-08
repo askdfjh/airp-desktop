@@ -1,5 +1,6 @@
-﻿import { create } from "zustand";
-import type { Session, SessionEntry } from "@/types";
+import { create } from "zustand";
+import type { Session, SessionEntry, ThinkingLevel } from "@/types";
+import { normalizeThinkingLevel } from "@/lib/thinkingParams";
 import { storyGroupKey, storyVolumeNo } from "@/lib/storyGroups";
 import { branchSessionFields, findDuplicateVolumeFixes } from "@/lib/branchSession";
 import { useUIStore } from "./uiStore";
@@ -47,6 +48,9 @@ function hydrateSessionHeavyFields(
   return task;
 }
 
+/** 每个会话上一次非 off 的档位：点按开关切回时用（只在本次运行内有效，记不住就用 auto） */
+const lastThinkingLevel = new Map<string, ThinkingLevel>();
+
 interface SessionState {
   sessions: Session[];
   trash: Session[];
@@ -88,6 +92,8 @@ interface SessionState {
   updateSystemPrompt: (id: string, systemPrompt: string) => void;
   toggleThinking: (id: string) => void;
   setThinkingEnabled: (id: string, enabled: boolean) => void;
+  /** 设置思考档位（同时写 thinkingEnabled 旧列，兼容旧版本与备份） */
+  setThinkingLevel: (id: string, level: ThinkingLevel) => void;
   /** 按会话保存联网开关（规范 UI4-1）：null 表示恢复默认（故事关、聊天开） */
   setSessionWebSearch: (id: string, on: boolean | null) => void;
   /** 按会话保存文风预设（规范 UI4-1）：null 表示"自动匹配"，用全局预设 */
@@ -214,16 +220,26 @@ export const useSessionStore = create<SessionState>((set, get) => ({
 
   updateSessionModel: (id, providerId, model, thinkingSupported) => {
     const now = Date.now();
+    const level = thinkingSupported === undefined ? undefined : thinkingSupported ? "auto" : "off";
     set((st) => ({
       sessions: st.sessions.map((s) =>
-        s.id === id ? { ...s, providerId, model, thinkingEnabled: thinkingSupported !== undefined ? !!thinkingSupported : s.thinkingEnabled, updatedAt: now } : s
+        s.id === id
+          ? {
+              ...s,
+              providerId,
+              model,
+              thinkingEnabled: thinkingSupported !== undefined ? !!thinkingSupported : s.thinkingEnabled,
+              ...(level ? { thinkingLevel: level as ThinkingLevel } : {}),
+              updatedAt: now,
+            }
+          : s
       ),
     }));
     // 思考开关未指定时不要写入该键（否则会被布尔转换写成 0，重启后思考模式被关闭）
     updateSession(id, {
       providerId,
       model,
-      ...(thinkingSupported !== undefined ? { thinkingEnabled: thinkingSupported ? 1 : 0 } : {}),
+      ...(thinkingSupported !== undefined ? { thinkingEnabled: thinkingSupported ? 1 : 0, thinkingLevel: level } : {}),
       updatedAt: now,
     }).catch((e) =>
       console.error("[db] updateSessionModel failed:", e)
@@ -408,6 +424,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       providerId: '',
       model: '',
       thinkingEnabled: true,
+      thinkingLevel: 'auto' as const,
       kind: 'blank' as const,
       createdAt: now,
       updatedAt: now,
@@ -427,6 +444,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       providerId: source.providerId,
       model: source.model,
       thinkingEnabled: source.thinkingEnabled ?? true,
+      thinkingLevel: source.thinkingLevel ?? (source.thinkingEnabled === false ? 'off' : 'auto'),
       kind: source.kind ?? "adventure",
       // 规范 UR5：续集继承题材名
       genre: source.genre ?? null,
@@ -510,6 +528,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       providerId: ps.activeProviderId ?? "",
       model: ps.activeModel ?? "",
       thinkingEnabled: true,
+      thinkingLevel: "auto" as const,
       kind: "blank",
       createdAt: now,
       updatedAt: now,
@@ -552,23 +571,47 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     set((st) => ({
       sessions: st.sessions.map((s) => {
         if (s.id !== id) return s;
-        const next = !s.thinkingEnabled;
-        updateSession(id, { thinkingEnabled: next ? 1 : 0, updatedAt: now }).catch((e) =>
-          console.error("[db] toggleThinking failed:", e)
-        );
-        return { ...s, thinkingEnabled: next, updatedAt: now };
+        const cur = normalizeThinkingLevel(s.thinkingLevel ?? s.thinkingEnabled);
+        // off ↔ 上一次非 off 的档位；记不住时用 auto
+        const next: ThinkingLevel = cur === "off" ? lastThinkingLevel.get(id) ?? "auto" : "off";
+        if (next !== "off") lastThinkingLevel.set(id, next);
+        updateSession(id, {
+          thinkingEnabled: next === "off" ? 0 : 1,
+          thinkingLevel: next,
+          updatedAt: now,
+        }).catch((e) => console.error("[db] toggleThinking failed:", e));
+        return { ...s, thinkingEnabled: next !== "off", thinkingLevel: next, updatedAt: now };
       }),
     }));
   },
 
-  setThinkingEnabled: (id, enabled) => {
+  setThinkingLevel: (id, level) => {
     const now = Date.now();
+    if (level !== "off") lastThinkingLevel.set(id, level);
     set((st) => ({
       sessions: st.sessions.map((s) =>
-        s.id === id ? { ...s, thinkingEnabled: enabled, updatedAt: now } : s
+        s.id === id ? { ...s, thinkingEnabled: level !== "off", thinkingLevel: level, updatedAt: now } : s
       ),
     }));
-    updateSession(id, { thinkingEnabled: enabled ? 1 : 0, updatedAt: now }).catch((e) =>
+    // 两列都写：旧版本、备份、WebDAV 对端仍能读懂开关状态
+    updateSession(id, {
+      thinkingEnabled: level === "off" ? 0 : 1,
+      thinkingLevel: level,
+      updatedAt: now,
+    }).catch((e) => console.error("[db] setThinkingLevel failed:", e));
+  },
+
+  setThinkingEnabled: (id, enabled) => {
+    const now = Date.now();
+    const level = enabled ? "auto" : "off";
+    set((st) => ({
+      sessions: st.sessions.map((s) =>
+        s.id === id
+          ? { ...s, thinkingEnabled: enabled, thinkingLevel: level, updatedAt: now }
+          : s
+      ),
+    }));
+    updateSession(id, { thinkingEnabled: enabled ? 1 : 0, thinkingLevel: level, updatedAt: now }).catch((e) =>
       console.error("[db] setThinkingEnabled failed:", e)
     );
   },

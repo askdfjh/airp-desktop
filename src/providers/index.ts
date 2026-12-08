@@ -48,17 +48,19 @@ export async function* streamChat(req: StreamChatRequest): AsyncGenerator<ChatSt
   const level = normalizeThinkingLevel(req.thinking);
 
   if (protocol === "openai") {
-    // A2 阶段行为不变：仍在 openai.ts 里把档位压成布尔（B2 起按服务商映射思考参数）
     yield* chatStream(
       req.messages,
       req.model,
       req.provider.baseUrl,
       req.provider.apiKey,
-      level !== "off",
+      level,
       req.tools,
       req.signal,
       req.params,
-      req.options,
+      {
+        ...req.options,
+        thinkingWithToolsUnsupportedModels: req.provider.thinkingWithToolsUnsupportedModels,
+      },
     );
     return;
   }

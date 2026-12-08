@@ -1,5 +1,13 @@
 import type { ThinkingLevel } from "@/types";
 
+const LEVELS: ThinkingLevel[] = ["off", "auto", "low", "medium", "high", "xhigh", "max"];
+
+/** 从数据库/备份里读出来的原始值 → 合法档位；缺失或非法时按旧的布尔开关换算 */
+export function parseThinkingLevel(raw: unknown, thinkingEnabled: boolean): ThinkingLevel {
+  if (typeof raw === "string" && LEVELS.includes(raw as ThinkingLevel)) return raw as ThinkingLevel;
+  return thinkingEnabled ? "auto" : "off";
+}
+
 /** 布尔旧值 → 档位：true 视为 auto，false 视为 off */
 export function normalizeThinkingLevel(value: ThinkingLevel | boolean | undefined): ThinkingLevel {
   if (typeof value === "boolean") return value ? "auto" : "off";
@@ -29,4 +37,168 @@ export function thinkingBudget(level: ThinkingLevel): number | undefined {
     default:
       return undefined;
   }
+}
+
+/* ---------- 模型族判断 ---------- */
+
+export const THINKING_MODEL_PATTERNS: Array<string | RegExp> = [
+  /^o[134]\b/i,
+  /claude-(opus|sonnet|haiku)-[4-9]/i,
+  "reasoner", "thinking",
+  "deepseek-r1", "deepseek-v3.1", "deepseek-v3.2", "deepseek-v4",
+  "claude-3-7", "claude-3.7", "claude-sonnet-4", "claude-opus-4",
+  "gemini-2.0-flash-thinking", "gemini-2.5", "gemini-3",
+  "qwq", "qvq", "qwen3",
+  "kimi-k2", "kimi-k3",
+  "glm-4.5", "glm-4.7", "glm-5",
+  "minimax-m2", "minimax-m3",
+  "grok-3", "grok-4",
+  "mimo",
+  "doubao-pro-thinking", "doubao-1.5-pro",
+];
+
+export function isThinkingModel(model: string): boolean {
+  const m = model.toLowerCase();
+  return THINKING_MODEL_PATTERNS.some((p) => (typeof p === "string" ? m.includes(p) : p.test(model)));
+}
+
+/** 硅基流动支持显式开关思考的白名单（大小写敏感、精确匹配） */
+export const SILICONFLOW_THINKING_WHITELIST = [
+  "Pro/moonshotai/Kimi-K2.5",
+  "Pro/zai-org/GLM-5",
+  "Pro/zai-org/GLM-5.1",
+  "Pro/zai-org/GLM-4.7",
+  "deepseek-ai/DeepSeek-V3.2",
+  "Pro/deepseek-ai/DeepSeek-V3.2",
+  "Qwen/Qwen3.5-397B-A17B",
+  "Qwen/Qwen3.5-122B-A10B",
+  "Qwen/Qwen3.5-35B-A3B",
+  "Qwen/Qwen3.5-27B",
+  "Qwen/Qwen3.5-9B",
+  "Qwen/Qwen3.5-4B",
+  "zai-org/GLM-4.6",
+  "Qwen/Qwen3-8B",
+  "Qwen/Qwen3-14B",
+  "Qwen/Qwen3-32B",
+  "Qwen/Qwen3-30B-A3B",
+  "tencent/Hunyuan-A13B-Instruct",
+  "zai-org/GLM-4.5V",
+  "deepseek-ai/DeepSeek-V3.1-Terminus",
+  "Pro/deepseek-ai/DeepSeek-V3.1-Terminus",
+  "deepseek-ai/DeepSeek-V4-Flash",
+  "Pro/deepseek-ai/DeepSeek-V4-Flash",
+  "deepseek-ai/DeepSeek-V4-Pro",
+  "Pro/deepseek-ai/DeepSeek-V4-Pro",
+];
+
+export function hostOf(baseUrl: string): string {
+  try {
+    return new URL(baseUrl).hostname.toLowerCase();
+  } catch {
+    return "";
+  }
+}
+
+/** DeepSeek 系：off/auto 用 thinking.type，其余档另加 reasoning_effort */
+function deepseekStyle(level: ThinkingLevel, model: string): Record<string, unknown> {
+  if (level === "off") return { thinking: { type: "disabled" } };
+  if (level === "auto") return { thinking: { type: "enabled" } };
+  const out: Record<string, unknown> = { thinking: { type: "enabled" } };
+  if (/deepseek/i.test(model)) {
+    out.reasoning_effort = level === "medium" || level === "high" ? "high" : level === "max" ? "max" : level;
+  }
+  return out;
+}
+
+/** 只认 enable/disable 的服务商 */
+function toggleStyle(level: ThinkingLevel): Record<string, unknown> {
+  return level === "off" ? { thinking: { type: "disabled" } } : { thinking: { type: "enabled" } };
+}
+
+function enableThinkingStyle(level: ThinkingLevel): Record<string, unknown> {
+  return { enable_thinking: level !== "off" };
+}
+
+/**
+ * OpenAI 兼容协议下的思考参数映射（按主机名，其次按模型族）。
+ * 规划：PU-B2
+ */
+export function buildOpenAICompatThinking(input: {
+  baseUrl: string;
+  model: string;
+  level: ThinkingLevel;
+  mode: "auto" | "send" | "omit";
+}): Record<string, unknown> {
+  const { baseUrl, model, level, mode } = input;
+  if (mode === "omit") return {};
+  if (mode === "auto" && !isThinkingModel(model)) return {};
+
+  const host = hostOf(baseUrl);
+  const m = model;
+
+  switch (host) {
+    case "openrouter.ai":
+      if (level === "off") return { reasoning: { effort: "none" } };
+      if (level === "auto") return { reasoning: { enabled: true } };
+      return { reasoning: { effort: level } };
+
+    case "api.deepseek.com":
+      return deepseekStyle(level, m);
+
+    case "api.moonshot.cn": {
+      const out = toggleStyle(level);
+      if (/kimi-?k2[.-]?6/i.test(m) && level !== "off") out.keep = "all";
+      return out;
+    }
+
+    case "open.bigmodel.cn":
+    case "ark.cn-beijing.volces.com":
+    case "api.xiaomimimo.com":
+    case "token-plan-cn.xiaomimimo.com":
+      return toggleStyle(level);
+
+    case "api.siliconflow.cn": {
+      const whitelisted = SILICONFLOW_THINKING_WHITELIST.includes(m);
+      if (!whitelisted) return {};
+      return { enable_thinking: level !== "off" };
+    }
+
+    case "dashscope.aliyuncs.com":
+      if (level === "off") return { reasoning_effort: "none" };
+      if (level === "auto") return {};
+      return { reasoning_effort: level };
+
+    case "chat.intern-ai.org.cn":
+      return { thinking_mode: level !== "off" };
+
+    case "aiping.cn":
+      return enableThinkingStyle(level);
+
+    case "integrate.api.nvidia.com": {
+      const isV4 = /deepseek-v4/i.test(m);
+      if (level === "auto") return {};
+      if (level === "off") return { reasoning_effort: isV4 ? "none" : "low" };
+      if (isV4) return { reasoning_effort: level === "xhigh" || level === "max" ? "max" : "high" };
+      return { reasoning_effort: level };
+    }
+
+    case "opencode.ai":
+      if (level === "off") return { reasoning_effort: "none" };
+      if (level === "auto") return {};
+      return { reasoning_effort: level };
+
+    case "api.openai.com":
+      if (level === "off" || level === "auto") return {};
+      return { reasoning_effort: level === "xhigh" || level === "max" ? "high" : level };
+
+    default:
+      break;
+  }
+
+  // 其他主机（中转站、Gemini 的 /openai 兼容地址…）：按模型族判断
+  if (/deepseek|glm|kimi|mimo|doubao/i.test(m)) return deepseekStyle(level, m);
+  if (/qwen3|qwq/i.test(m)) return enableThinkingStyle(level);
+  if (level === "off") return { reasoning_effort: "none" };
+  if (level === "auto") return {};
+  return { reasoning_effort: level };
 }

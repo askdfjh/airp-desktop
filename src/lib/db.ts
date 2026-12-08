@@ -4,6 +4,7 @@ import type { Session, Message, PromptTemplate, CharacterCard, Character, Charac
 import { PRESET_WORLD_BOOKS } from "./preset_worldbooks";
 import { logError } from "./appLog";
 import { normalizePromptInjection } from "./promptInjectionConfig.ts";
+import { parseThinkingLevel } from "./thinkingParams";
 
 /** initDb 的可选挂载点：工具层不依赖 UI，通知由调用方注入 */
 export interface InitDbOptions {
@@ -395,9 +396,14 @@ const MIGRATIONS: Migration[] = [
       );
     },
   },
+  {
+    version: 9,
+    description: "思考档位：sessions.thinkingLevel（旧 thinkingEnabled 继续写，兼容旧版本/备份）",
+    up: async (d) => {
+      await tryAlter(d, `ALTER TABLE sessions ADD COLUMN thinkingLevel TEXT;`);
+    },
+  },
 ];
-
-/** 只执行比当前 user_version 新的迁移；失败记录日志并通过回调提示用户（数据库保持可用）。 */
 async function runMigrations(d: Database, options: InitDbOptions = {}): Promise<void> {
   let current = 0;
   try {
@@ -435,6 +441,7 @@ interface SessionRow {
   providerId: string;
   model: string;
   thinkingEnabled: number;
+  thinkingLevel?: string | null;
   createdAt: number;
   updatedAt: number;
   deleted?: number;
@@ -480,6 +487,7 @@ function rowToSession(r: SessionRow): Session {
     providerId: r.providerId,
     model: r.model,
     thinkingEnabled: r.thinkingEnabled === 1,
+    thinkingLevel: parseThinkingLevel(r.thinkingLevel, r.thinkingEnabled === 1),
     createdAt: r.createdAt,
     updatedAt: r.updatedAt,
     deletedAt: r.deletedAt ?? undefined,
@@ -565,7 +573,7 @@ function rowToMessage(r: MessageRow): Message {
 export async function loadSessions(): Promise<Session[]> {
   console.log("[db] loadSessions...");
   const rows = await getDb().select<SessionRow[]>(
-    "SELECT id, title, systemPrompt, providerId, model, thinkingEnabled, createdAt, updatedAt, deleted, deletedAt, kind, summaryUpdatedAt, summaryCount, lastSummarizedMessageId, chainId, chainIndex, parentId, locked, formatEnabled, webSearchOn, stylePresetId, genre FROM sessions WHERE deleted = 0 ORDER BY updatedAt DESC;"
+    "SELECT id, title, systemPrompt, providerId, model, thinkingEnabled, thinkingLevel, createdAt, updatedAt, deleted, deletedAt, kind, summaryUpdatedAt, summaryCount, lastSummarizedMessageId, chainId, chainIndex, parentId, locked, formatEnabled, webSearchOn, stylePresetId, genre FROM sessions WHERE deleted = 0 ORDER BY updatedAt DESC;"
   );
   console.log("[db] loadSessions returned", rows.length, "rows");
   return rows.map(rowToSession);
@@ -599,8 +607,8 @@ export async function loadSessionHeavyFields(id: string): Promise<SessionHeavyFi
 export async function insertSession(s: Session): Promise<void> {
   console.log("[db] insertSession", s.id, s.title);
   await getDb().execute(
-    "INSERT INTO sessions (id, title, systemPrompt, providerId, model, thinkingEnabled, createdAt, updatedAt, kind, contextSummary, summaryUpdatedAt, summaryCount, lastSummarizedMessageId, chainId, chainIndex, parentId, locked, archive, contextIndex, formatEnabled, sessionEntries, webSearchOn, stylePresetId, genre) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24);",
-    [s.id, s.title, s.systemPrompt, s.providerId, s.model, s.thinkingEnabled ? 1 : 0, s.createdAt, s.updatedAt, s.kind === "blank" ? "blank" : "adventure", s.contextSummary ?? "", s.summaryUpdatedAt ?? null, s.summaryCount ?? 0, s.lastSummarizedMessageId ?? null, s.chainId ?? null, s.chainIndex ?? null, s.parentId ?? null, s.locked ? 1 : 0, s.archive ?? null, s.contextIndex ?? null, s.formatEnabled ? 1 : 0, s.sessionEntries ? JSON.stringify(s.sessionEntries) : "[]", s.webSearchOn === undefined ? null : s.webSearchOn ? 1 : 0, s.stylePresetId ?? null, s.genre ?? null]
+    "INSERT INTO sessions (id, title, systemPrompt, providerId, model, thinkingEnabled, thinkingLevel, createdAt, updatedAt, kind, contextSummary, summaryUpdatedAt, summaryCount, lastSummarizedMessageId, chainId, chainIndex, parentId, locked, archive, contextIndex, formatEnabled, sessionEntries, webSearchOn, stylePresetId, genre) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25);",
+    [s.id, s.title, s.systemPrompt, s.providerId, s.model, s.thinkingEnabled ? 1 : 0, s.thinkingLevel ?? (s.thinkingEnabled ? "auto" : "off"), s.createdAt, s.updatedAt, s.kind === "blank" ? "blank" : "adventure", s.contextSummary ?? "", s.summaryUpdatedAt ?? null, s.summaryCount ?? 0, s.lastSummarizedMessageId ?? null, s.chainId ?? null, s.chainIndex ?? null, s.parentId ?? null, s.locked ? 1 : 0, s.archive ?? null, s.contextIndex ?? null, s.formatEnabled ? 1 : 0, s.sessionEntries ? JSON.stringify(s.sessionEntries) : "[]", s.webSearchOn === undefined ? null : s.webSearchOn ? 1 : 0, s.stylePresetId ?? null, s.genre ?? null]
   );
 }
 
@@ -677,7 +685,7 @@ export async function hardDeleteSession(id: string): Promise<void> {
   await deleteSessionCascade(id);
 }
 
-const SESSION_FIELDS = ["title", "systemPrompt", "providerId", "model", "thinkingEnabled", "kind", "updatedAt", "contextSummary", "summaryUpdatedAt", "summaryCount", "lastSummarizedMessageId", "chainId", "chainIndex", "parentId", "locked", "archive", "contextIndex", "formatEnabled", "sessionEntries", "webSearchOn", "stylePresetId", "genre"] as const;
+const SESSION_FIELDS = ["title", "systemPrompt", "providerId", "model", "thinkingEnabled", "thinkingLevel", "kind", "updatedAt", "contextSummary", "summaryUpdatedAt", "summaryCount", "lastSummarizedMessageId", "chainId", "chainIndex", "parentId", "locked", "archive", "contextIndex", "formatEnabled", "sessionEntries", "webSearchOn", "stylePresetId", "genre"] as const;
 type SessionUpdateField = (typeof SESSION_FIELDS)[number];
 
 const SESSION_BOOL_FIELDS = new Set(["locked", "thinkingEnabled", "formatEnabled"]);

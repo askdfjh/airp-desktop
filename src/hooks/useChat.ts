@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect, useCallback, useMemo } from "react";
-import type { Message, AttachedFile, ToolDefinition, ToolCall, ProviderConfig } from "@/types";
+import type { Message, AttachedFile, ToolDefinition, ToolCall, ProviderConfig, ChatStreamChunk } from "@/types";
 import { streamChat } from "@/providers";
 import type { ApiMessage } from "@/providers/openai";
 import { analyzeScene, parseSceneAnalysis, buildAnalyzePrompt } from "@/lib/sceneAnalyzer";
@@ -9,6 +9,7 @@ import { enqueueSerialWrite } from "@/lib/writeQueue";
 import { SessionRequestLifecycle } from "@/lib/sessionRequestLifecycle";
 import { resolveGenerationPreset } from "@/lib/generationPreset";
 import { createNativeReplyCleaner } from "@/lib/nativeReplyCleaner";
+import { normalizeThinkingLevel } from "@/lib/thinkingParams";
 import { bg } from "@/lib/bg";
 import { useProviderStore } from "@/stores/providerStore";
 import { useSessionStore, ensureSessionHydrated } from "@/stores/sessionStore";
@@ -493,18 +494,34 @@ export function useChat() {
   }, [isCurrentSession, updateMessagesForSession]);
 
   const startStream = useCallback(
-    (sessionId: string, apiMessages: ApiMessage[], tools: ToolDefinition[] | undefined, signal: AbortSignal): Promise<{ toolCalls?: ToolCall[]; content: string; thinking: string; messageId: string }> => {
+    (sessionId: string, apiMessages: ApiMessage[], tools: ToolDefinition[] | undefined, signal: AbortSignal): Promise<{
+      toolCalls?: ToolCall[];
+      content: string;
+      thinking: string;
+      replay?: ChatStreamChunk["replay"];
+      messageId: string;
+    }> => {
       return new Promise((resolve, reject) => {
         if (!activeProvider || !activeModel) return reject("No active provider");
         if (!isCurrentSession(sessionId)) return reject(new Error("会话已切换"));
         setStreaming(true);
 
         // 400 降级成功后写回服务商能力，避免下次重复试错
-        const handleDegraded = (degraded: { toolsOmitted: boolean; thinkingOmitted: boolean }) => {
+        const handleDegraded = (degraded: {
+          toolsOmitted: boolean;
+          thinkingOmitted: boolean;
+          thinkingWithToolsOmitted?: boolean;
+        }) => {
           const ps = useProviderStore.getState();
           const provider = ps.providers.find((p) => p.id === activeProvider.id);
           if (!provider) return;
           const patch: Partial<ProviderConfig> = {};
+          if (degraded.thinkingWithToolsOmitted) {
+            const list = provider.thinkingWithToolsUnsupportedModels ?? [];
+            if (!list.includes(activeModel)) {
+              patch.thinkingWithToolsUnsupportedModels = [...list, activeModel];
+            }
+          }
           if (degraded.thinkingOmitted && provider.thinkingParam !== "omit") {
             patch.thinkingParam = "omit";
           }
@@ -533,9 +550,13 @@ export function useChat() {
         let finalThinking = "";
         let replyCleaner: ReturnType<typeof createNativeReplyCleaner> | null = null;
         let resolvedToolCalls: ToolCall[] | undefined;
+        let resolvedReplay: ChatStreamChunk["replay"] | undefined;
+        let resolvedToolReasoning = "";
         const sessionForGen = useSessionStore.getState().sessions.find((s) => s.id === sessionId);
-        // 思考模式默认开启：仅当会话明确关闭（DB 存 0）时才关闭
-        const thinkingEnabled = sessionForGen?.thinkingEnabled ?? true;
+        // 思考档位：旧数据按 thinkingEnabled 换算（true → auto，false → off）
+        const thinkingLevel = normalizeThinkingLevel(
+          sessionForGen?.thinkingLevel ?? sessionForGen?.thinkingEnabled ?? true,
+        );
         const sessionIsBlank = (sessionForGen?.kind ?? "adventure") === "blank";
         let pendingContent = "";
         let pendingThinking = "";
@@ -595,7 +616,7 @@ export function useChat() {
               provider: activeProvider,
               model: activeModel,
               messages: apiMessages,
-              thinking: thinkingEnabled,
+              thinking: thinkingLevel,
               tools,
               signal,
               params: genParams,
@@ -604,6 +625,9 @@ export function useChat() {
               if (signal.aborted) break;
               if (chunk.toolCalls && chunk.toolCalls.length > 0) {
                 resolvedToolCalls = chunk.toolCalls;
+                // 工具轮：本轮的思考要回传（DeepSeek 等要求 reasoning_content），原生协议用 replay
+                resolvedToolReasoning = chunk.reasoning ?? finalThinking;
+                resolvedReplay = chunk.replay;
                 break;
               }
               if (chunk.done) break;
@@ -641,7 +665,13 @@ export function useChat() {
               // Remove the empty placeholder
               updateMessagesForSession(sessionId, (prev) => prev.filter((m) => m.id !== placeholderMsg.id));
               await persistMessageWrite(`message:${placeholderMsg.id}`, () => deleteMessageDb(placeholderMsg.id), "useChat:deletePlaceholder");
-              resolve({ toolCalls: resolvedToolCalls, content: "", thinking: "", messageId: placeholderMsg.id });
+              resolve({
+                toolCalls: resolvedToolCalls,
+                content: "",
+                thinking: resolvedToolReasoning,
+                replay: resolvedReplay,
+                messageId: placeholderMsg.id,
+              });
               return;
             }
 
@@ -845,6 +875,8 @@ export function useChat() {
             toolCalls: result.toolCalls,
             tools: result.toolCalls.map((t) => t.function?.name ?? ""),
             toolStatus: "running",
+            // 工具轮之前的思考显示在工具占位消息上（同时已通过 reasoning_content 回传给模型）
+            ...(result.thinking ? { thinking: result.thinking } : {}),
           };
           updateMessagesForSession(sessionId, (prev) => [...prev, asstMsg]);
           await persistMessageWrite(`message:${asstMsg.id}`, () => insertMessage(asstMsg), "useChat:insertAssistantMsg");
@@ -909,6 +941,8 @@ export function useChat() {
               type: "function" as const,
               function: { name: tc.function?.name ?? "", arguments: tc.function?.arguments ?? "{}" },
             })),
+            ...(result.thinking ? { reasoning_content: result.thinking } : {}),
+            ...(result.replay ? { _replay: result.replay } : {}),
           } as ApiMessage);
           for (const tr of toolResults) {
             transcript.push({ role: "tool", content: tr.content, tool_call_id: tr.tool_call_id } as ApiMessage);

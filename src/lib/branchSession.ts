@@ -17,6 +17,7 @@ export function branchSessionFields(source: Session, newId: string, now: number)
     providerId: source.providerId,
     model: source.model,
     thinkingEnabled: source.thinkingEnabled,
+    thinkingLevel: source.thinkingLevel ?? (source.thinkingEnabled ? "auto" : "off"),
     kind: source.kind,
     // 规范 UR5：分支继承原故事的题材名，书架仍能显示
     genre: source.genre ?? null,

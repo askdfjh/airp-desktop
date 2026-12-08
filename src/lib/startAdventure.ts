@@ -262,6 +262,7 @@ export async function startAdventure(opts: StartAdventureOptions): Promise<strin
     providerId: useProviderStore.getState().activeProviderId || "",
     model: useProviderStore.getState().activeModel || "",
     thinkingEnabled: true,
+    thinkingLevel: "auto" as const,
     kind: "adventure" as const,
     // 文风/视角随故事保存（简洁与经典一致）；自动匹配已解析为具体预设
     stylePresetId: storyStylePresetId,
