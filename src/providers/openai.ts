@@ -343,7 +343,8 @@ async function* readStream(
 
   // 读流循环只负责累积工具调用增量，不提前返回（否则 arguments 会被截断）
   let thinkingAll = "";
-  // R3：协议层收到 [DONE] / finish_reason 时声明已收尾，传输层不再补发 abort
+  // R3：协议层收到 [DONE] / finish_reason 时声明已收尾，传输层不再补发 abort。
+  // 必须在 yield 之前设置：消费方 break 后，yield 之后的代码不会执行。
   const doneFlag = { done: false };
   for await (const payload of rustSseStream({ url, apiKey, body: JSON.stringify(body), signal, doneFlag })) {
     const out = handleData(payload);
@@ -356,8 +357,9 @@ async function* readStream(
     }
     if (out.toolCalls) {
       console.log("[chatStream] tool_calls received:", out.toolCalls.map((t) => t.function?.name));
-      yield { content: "", done: true, toolCalls: out.toolCalls, reasoning: thinkingAll };
+      // 先置位再 yield：useChat 拿到带 toolCalls 的分块会立刻 break
       doneFlag.done = true;
+      yield { content: "", done: true, toolCalls: out.toolCalls, reasoning: thinkingAll };
       return;
     }
     if (out.done) {
@@ -373,6 +375,8 @@ async function* readStream(
   if (toolCallsMap.size > 0) {
     const toolCalls = collectToolCalls();
     console.log("[chatStream] tool_calls recovered (no finish_reason):", toolCalls.map((t) => t.function?.name));
+    // 与上面一致：先置位再 yield（写法统一，避免以后照抄错）
+    doneFlag.done = true;
     yield { content: "", done: true, toolCalls, reasoning: thinkingAll };
     return;
   }

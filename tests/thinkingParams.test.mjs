@@ -171,3 +171,14 @@ test("isThinkingModel 覆盖 claude 4/5", () => {
   assert.equal(isThinkingModel("claude-opus-5"), true);
   assert.equal(isThinkingModel("gpt-4o"), false);
 });
+
+test("R5a 现场配置（自定义中转 + gemini-3.8-flash）走兜底分支", () => {
+  const baseUrl = "https://casino.soliumbra.com/api/relay/v1";
+  assert.equal(hostOf(baseUrl), "casino.soliumbra.com");
+  assert.equal(isThinkingModel("gemini-3.8-flash"), true);
+  // 自动：opt-in 语义，不显式下发
+  assert.deepEqual(map(baseUrl, "gemini-3.8-flash", "auto"), {});
+  // 高 / 关闭：兜底分支下发 reasoning_effort
+  assert.deepEqual(map(baseUrl, "gemini-3.8-flash", "high"), { reasoning_effort: "high" });
+  assert.deepEqual(map(baseUrl, "gemini-3.8-flash", "off"), { reasoning_effort: "none" });
+});
