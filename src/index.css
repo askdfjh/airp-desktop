@@ -259,7 +259,7 @@
 *,*::before,*::after { box-sizing:border-box; }
 html { font-family:var(--font); font-size:var(--fs-14); line-height:1.5; -webkit-font-smoothing:antialiased; touch-action:pan-x pan-y; -webkit-text-size-adjust:100%; }
 body { margin:0; background:var(--bg-app); overflow:hidden; user-select:none; }
-#root { height:100vh; width:100vw; display:flex; flex-direction:column; }
+#root { height:100vh; height:100dvh; width:100vw; display:flex; flex-direction:column; }
 
 ::-webkit-scrollbar { width:5px; }
 ::-webkit-scrollbar-track { background:transparent; }
@@ -289,7 +289,7 @@ code { font-family:var(--font-mono); font-size:var(--fs-12); }
 .gap-3 { gap:12px; }
 .gap-4 { gap:16px; }
 .gap-5 { gap:20px; }
-.h-screen { height:100vh; }
+.h-screen { height:100vh; height:100dvh; }
 .h-full { height:100%; }
 .w-screen { width:100vw; }
 .w-full { width:100%; }
@@ -843,6 +843,7 @@ button.ghost:hover { color:var(--seed-accent); }
 .seed-dialogue {
   position: relative;
   height: 100vh;
+  height: 100dvh;
   display: flex;
   flex-direction: column;
   background: var(--seed-bg);
@@ -2448,18 +2449,29 @@ details > :not(summary) { margin-top: 6px; }
 /* 顶部信息条避让状态栏（安卓无自绘标题栏，内容从顶部开始；这些条是 relative/flow，用 padding 控制留白） */
 [data-platform="android"] {
   /* WebView 拿不到 env(safe-area-inset-top) 时也不能退回 0，否则会压住状态栏 */
-  --android-safe-top: max(28px, env(safe-area-inset-top, 0px));
+  --android-safe-top: max(32px, env(safe-area-inset-top, 0px));
   --android-safe-bottom: max(12px, env(safe-area-inset-bottom, 0px));
 }
-[data-platform="android"] .nx-topbar {
+/* 页面内的 .nx-topbar 常被自身规则重置 padding（.nx-shelf / .nx-settings 都写了 padding 简写，
+   且特异性与这里相同、加载更晚），用更高优先级把状态栏留白补回来 */
+[data-platform="android"] .nx-topbar,
+[data-platform="android"] .nx-shelf .nx-topbar,
+[data-platform="android"] .nx-settings .nx-topbar,
+[data-platform="android"] .nx-lib .nx-topbar,
+[data-platform="android"] .nx-quick .nx-topbar {
   height: auto;
   min-height: 52px;
   box-sizing: border-box;
   padding-top: var(--android-safe-top);
 }
+/* 书架 / 设置系顶栏原高 56px，视觉高度保持不变 */
+[data-platform="android"] .nx-shelf .nx-topbar,
+[data-platform="android"] .nx-settings .nx-topbar {
+  min-height: 56px;
+}
 [data-platform="android"] .nx-chat-head {
-  /* 行内还有 4px 上间距，合起来与其它顶栏的 28px 安全顶距对齐 */
-  padding-top: max(24px, calc(var(--android-safe-top) - 4px));
+  /* 与其它顶栏统一取 32px 安全顶距，避免标题/头像压到状态栏 */
+  padding-top: var(--android-safe-top);
 }
 [data-platform="android"] .nx-panel-head {
   height: auto;
@@ -2496,6 +2508,19 @@ details > :not(summary) { margin-top: 6px; }
 [data-platform="android"] .nx-chatback {
   top: calc(var(--android-safe-top) + 8px);
 }
+/* 无顶栏页面（新故事 / 素材 / 我的）：整块下移，滚动内容被裁剪在状态栏下方，
+   不会再出现标题压住状态栏图标的情况 */
+[data-platform="android"] .nx-quick,
+[data-platform="android"] .nx-lib,
+[data-platform="android"] .nx-settings[data-platform-view] {
+  padding-top: var(--android-safe-top);
+}
+/* 这些页面自带的页头内距在叠加安全区后压回 4~8px，避免标题离顶部过远 */
+[data-platform="android"] .nx-quick .nx-wrap { padding-top: 8px; }
+[data-platform="android"] .nx-lib .nr-lib-head { padding-top: 8px; }
+[data-platform="android"] .nx-settings[data-platform-view] .nx-set-wrap { padding-top: 4px; }
+[data-platform="android"] .nx-settings[data-platform-view] .nr-set-head { margin-top: 8px; }
+/* 高级设置 / 帮助 / 同步向导自带 nx-topbar（已有安全区），此处不再叠加 */
 /* 底部手势条安全区：输入区 / 底栏留白，避免被系统导航条遮挡 */
 [data-platform="android"] .seed-input-inner {
   padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 10px);
@@ -3224,6 +3249,184 @@ details > :not(summary) { margin-top: 6px; }
 .nx-sheet p { margin: 8px 0 16px; font-size: 13px; line-height: 1.6; color: var(--seed-muted); }
 .nx-sheet-ops { display: flex; gap: 8px; justify-content: flex-end; }
 
+/* 底部动作面板（书架的 ⋯ 菜单等）：紧凑分组 + 通栏取消，替代原先的大空白 + 右下关闭 */
+.nx-sheet.nx-actionsheet {
+  padding: 6px 16px calc(14px + env(safe-area-inset-bottom));
+  border-radius: 22px 22px 0 0;
+  border-top: 0;
+  max-width: 560px;
+  margin: 0 auto;
+}
+.nx-actionsheet-head { padding: 6px 4px 0; }
+.nx-actionsheet-head h3 { margin: 0; font-size: 16px; font-weight: 600; letter-spacing: .04em; }
+.nx-actionsheet-head p { margin: 4px 0 0; font-size: 12.5px; line-height: 1.6; }
+.nx-actionsheet-list {
+  margin-top: 16px;
+  border-radius: 14px;
+  overflow: hidden;
+  background: var(--seed-glass);
+  border: 1px solid var(--seed-border);
+}
+.nx-actionsheet-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 52px;
+  padding: 0 14px;
+  border: 0;
+  background: transparent;
+  color: var(--seed-fg);
+  font-size: 14.5px;
+  text-align: left;
+  cursor: pointer;
+}
+.nx-actionsheet-row + .nx-actionsheet-row { border-top: 1px solid var(--seed-border); }
+.nx-actionsheet-row:hover { background: var(--seed-hover-bg); }
+.nx-actionsheet-row > svg:first-child { flex: 0 0 auto; color: var(--seed-muted); }
+.nx-actionsheet-row > span { flex: 1; min-width: 0; }
+.nx-actionsheet-row > svg:last-child { flex: 0 0 auto; color: var(--seed-muted); opacity: .7; }
+.nx-actionsheet-cancel {
+  width: 100%;
+  min-height: 48px;
+  margin-top: 10px;
+  border: 1px solid var(--seed-border);
+  border-radius: 14px;
+  background: var(--seed-surface);
+  color: var(--seed-fg);
+  font-size: 14.5px;
+  cursor: pointer;
+}
+.nx-actionsheet-cancel:hover { background: var(--seed-hover-bg); }
+
+/* 阅读设置面板：只放阅读时真正会动的项（模型/字号/字体/外观 + 故事操作） */
+.nx-readsheet { max-height: 82vh; overflow-y: auto; padding-bottom: 12px; }
+.nx-readsheet-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 50px;
+  margin-top: 14px;
+  padding: 0 14px;
+  border: 1px solid var(--seed-border);
+  border-radius: 14px;
+  background: var(--seed-glass);
+  color: var(--seed-fg);
+  font-size: 14px;
+  text-align: left;
+  cursor: pointer;
+}
+.nx-readsheet-row:hover { background: var(--seed-hover-bg); }
+.nx-readsheet-k { flex: 0 0 auto; color: var(--seed-fg); font-size: 13.5px; }
+.nx-readsheet-v {
+  flex: 1;
+  min-width: 0;
+  text-align: right;
+  color: var(--seed-muted);
+  font-size: 12.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.nx-readsheet-row > svg { flex: 0 0 auto; color: var(--seed-muted); opacity: .7; }
+.nx-readsheet-group {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 10px;
+  padding: 10px 12px 10px 14px;
+  border: 1px solid var(--seed-border);
+  border-radius: 14px;
+  background: var(--seed-glass);
+}
+.nx-readsheet-seg {
+  flex: 1;
+  display: flex;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--seed-fg) 6%, transparent);
+}
+.nx-readsheet-seg > button {
+  flex: 1;
+  min-height: 32px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--seed-muted);
+  font-size: 12.5px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background .15s ease, color .15s ease;
+}
+.nx-readsheet-seg > button.on {
+  background: var(--seed-surface);
+  color: var(--seed-fg);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .08);
+}
+.nx-readsheet-ops {
+  margin-top: 14px;
+  border-radius: 14px;
+  overflow: hidden;
+  background: var(--seed-glass);
+  border: 1px solid var(--seed-border);
+}
+.nx-readsheet-ops > button {
+  display: block;
+  width: 100%;
+  min-height: 48px;
+  padding: 0 14px;
+  border: 0;
+  background: transparent;
+  color: var(--seed-fg);
+  font-size: 14px;
+  text-align: left;
+  cursor: pointer;
+}
+.nx-readsheet-ops > button + button { border-top: 1px solid var(--seed-border); }
+.nx-readsheet-ops > button:hover { background: var(--seed-hover-bg); }
+.nx-readsheet-danger { color: #c4504a !important; }
+
+/* 停止确认条：贴在输入框上方，避免手机上误触把生成掐掉 */
+.nx-stopconfirm {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 12px 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--seed-border);
+  border-radius: 14px;
+  background: var(--seed-surface);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, .12);
+}
+.nx-stopconfirm-txt {
+  flex: 1;
+  min-width: 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--seed-muted);
+}
+.nx-stopconfirm-ops { display: flex; flex: 0 0 auto; gap: 6px; }
+.nx-stopconfirm-ops > button {
+  min-height: 34px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid var(--seed-border);
+  background: transparent;
+  color: var(--seed-fg);
+  font-size: 12.5px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.nx-stopconfirm-cancel { font-weight: 600; }
+.nx-stopconfirm-ok {
+  border-color: transparent !important;
+  background: #c4504a !important;
+  color: #fff !important;
+}
+
 /* 提示条两种挂法：flow=开局流程（推下内容起点避让顶部退出按钮）；float=对话模式悬浮 */
 .nx-connectbanner--flow,
 .nx-connectbanner--float {
@@ -3269,7 +3472,8 @@ details > :not(summary) { margin-top: 6px; }
 
 /* ---- 书架 ---- */
 .nx-shelf-brand { font-size: 19px; font-weight: 600; letter-spacing: .26em; padding-left: 4px; }
-.nx-searchbar { flex: 0 0 auto; display: flex; align-items: center; gap: 8px; margin: 10px 16px 0; padding: 0 8px; height: 40px; border: 1px solid var(--seed-border); border-radius: 10px; background: var(--seed-glass); }
+.nx-searchbar { flex: 0 0 auto; display: flex; align-items: center; gap: 8px; margin: 12px 16px 0; padding: 0 10px; height: 44px; border: 1px solid var(--seed-border); border-radius: 12px; background: var(--seed-glass); transition: border-color 160ms ease, box-shadow 160ms ease; }
+.nx-searchbar:focus-within { border-color: var(--seed-accent-border); box-shadow: 0 0 0 3px var(--seed-accent-glow); }
 .nx-searchbar > svg { color: var(--seed-muted); flex: 0 0 auto; }
 .nx-search-input { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: transparent; color: var(--seed-fg); font-size: 14px; font-family: var(--font); }
 .nx-search-results { margin: 6px 0 14px; border: 1px solid var(--seed-border); border-radius: 12px; overflow: hidden; }
@@ -3821,6 +4025,7 @@ details > :not(summary) { margin-top: 6px; }
   display: flex;
   align-items: center;
   gap: 10px;
+  width: max-content;
   max-width: calc(100vw - 24px);
   padding: 9px 14px;
   border: 1px solid var(--seed-border);
@@ -3831,7 +4036,8 @@ details > :not(summary) { margin-top: 6px; }
   font-size: 12.5px;
   color: var(--seed-fg);
 }
-.nx-linkbtn { border: 0; background: transparent; color: var(--seed-accent); font-size: 12px; cursor: pointer; padding: 2px 6px; text-decoration: underline; }
+.nx-slowbar > span { min-width: 0; }
+.nx-linkbtn { flex: 0 0 auto; white-space: nowrap; border: 0; background: transparent; color: var(--seed-accent); font-size: 12px; cursor: pointer; padding: 2px 6px; text-decoration: underline; }
 .nx-opening .nx-wait-slow { margin-top: 2px; }
 
 /* UI6-5 Android 底部弹层：消息菜单 / 加号菜单 */
@@ -3913,6 +4119,8 @@ details > :not(summary) { margin-top: 6px; }
 
 /* UI6-7 焦点可见 / 减少动态 */
 :focus-visible { outline: 2px solid var(--seed-accent); outline-offset: 2px; }
+/* 文本输入不画焦点框（会变成套在圆角容器里的直角方框）：改由容器 focus-within 表现 */
+input:focus-visible, textarea:focus-visible, [contenteditable="true"]:focus-visible { outline: none; }
 .nx-btn:focus-visible, .nx-iconbtn:focus-visible, .nx-msg-morebtn:focus-visible { outline-offset: 3px; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {

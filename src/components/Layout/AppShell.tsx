@@ -80,14 +80,8 @@ export function AppShell() {
   const clearWorldTrash = useWorldStore((s) => s.clearExpiredTrash);
   const providerCount = useProviderStore((s) => s.providers.length);
 
-  // 全局禁用 WebView 原生右键菜单；输入框弹出精简编辑菜单
-  useEffect(
-    () =>
-      installContextMenuGuard({
-        notify: (msg) => useUIStore.getState().notify(msg),
-      }),
-    [],
-  );
+  // 非编辑区域禁用 WebView 原生右键菜单；输入框等编辑控件放行，文本编辑走系统自带菜单
+  useEffect(() => installContextMenuGuard(), []);
 
   const [eff, setEff] = useState<"dark" | "light">(() => {
     try {

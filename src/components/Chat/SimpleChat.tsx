@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { X, RotateCcw, Sparkles } from "lucide-react";
 import { useChat } from "@/hooks/useChat";
 import { useSessionStore } from "@/stores/sessionStore";
@@ -7,6 +8,8 @@ import { useProviderStore } from "@/stores/providerStore";
 import { ErrorCard } from "./ErrorCard";
 import { openExternalUrl, topupUrlOf } from "@/lib/friendlyError";
 import { StreamingText } from "./StreamingText";
+import { renderNovelText } from "./NovelText";
+import { ReadingSheet } from "./ReadingSheet";
 import { MarkdownRender } from "./MarkdownRender";
 import { MessageActions } from "./MessageActions";
 import { ctxHandler } from "@/lib/contextMenu";
@@ -18,7 +21,6 @@ import { ModelSheet } from "./ModelSheet";
 import type { Attachment } from "./AttachmentPicker";
 import { ConfirmDialog } from "@/components/Layout/ConfirmDialog";
 import { parseSceneAnalysis, type SceneAnalysis } from "@/lib/sceneAnalyzer";
-import { deriveChapterInfo } from "@/lib/chapterInfo";
 import { groupSessions } from "@/lib/storyGroups";
 import { exportStoryToFile } from "@/lib/exportStory";
 import { setPendingGroupUndo } from "@/lib/groupUndo";
@@ -72,6 +74,7 @@ export function SimpleChat() {
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [storyOpen, setStoryOpen] = useState(false);
   const [modelOpen, setModelOpen] = useState(false);
+  const [readingOpen, setReadingOpen] = useState(false);
   const [renameOpen, setRenameOpen] = useState(false);
   const [renameValue, setRenameValue] = useState("");
   const [confirmNewVolume, setConfirmNewVolume] = useState(false);
@@ -88,6 +91,8 @@ export function SimpleChat() {
   const [tipStep, setTipStep] = useState(-1);
   // UI6-4：生成超过 20 秒时给出“有点慢”的提示与停止入口
   const [waitSlow, setWaitSlow] = useState(false);
+  // 停止前确认：手机上停止按钮和发送键同一个位置，避免手指一滑就把生成掐掉
+  const [stopConfirm, setStopConfirm] = useState(false);
   const thinkStartRef = useRef<Record<string, number>>({});
   const undoRef = useRef<{ ids: string[]; timer: number; unregister: () => void } | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -129,7 +134,6 @@ export function SimpleChat() {
 
   const openingActive = !!messages.find((m) => m.opening);
   const visible = messages.filter((m) => !m.opening && !hiddenIds.includes(m.id));
-  const chapter = useMemo(() => deriveChapterInfo(visible, hasFormat), [visible, hasFormat]);
   const lastAssistantId = useMemo(() => {
     for (let i = visible.length - 1; i >= 0; i--) if (visible[i].role === "assistant") return visible[i].id;
     return null;
@@ -150,6 +154,8 @@ export function SimpleChat() {
   const hasVisibleWriting = visible.some((m) => m.role === "assistant" && m.content.trim());
   // 开局标记可能长期保留，只有“还没写出正文”时才算正在开局
   const openingPending = openingActive && !hasVisibleWriting;
+  // 已经报了错（连不上服务 / 密钥失效）就不再显示“构思中”，只保留错误卡片
+  const hasErrorMsg = visible.some((m) => !!m.error);
 
   // UI6-2：AI 写完开局后，首次进入时依次提示推荐 / 故事设定 / 重写
   useEffect(() => {
@@ -181,9 +187,21 @@ export function SimpleChat() {
     const lastA = [...messages].reverse().find((m) => m.role === "assistant");
     const kept = !!lastA?.content?.trim();
     setWaitSlow(false);
+    setStopConfirm(false);
     stopStreaming();
     notify(kept ? "已停止，保留了写出的部分" : "已停止");
   };
+
+  /** 防误触：点停止（含“先停下”）先弹确认，键盘 Esc 仍直接停 */
+  const requestStop = () => {
+    if (!(busy || streaming)) return;
+    setStopConfirm(true);
+  };
+
+  // 生成自然结束（或被确认停止）后收起确认条
+  useEffect(() => {
+    if (!(busy || streaming)) setStopConfirm(false);
+  }, [busy, streaming]);
   const nextChatTip = () => {
     if (tipStep >= 2) finishChatTips();
     else setTipStep(tipStep + 1);
@@ -259,6 +277,10 @@ export function SimpleChat() {
   // Android 返回：面板/菜单逐层关闭，最后回书架
   useEffect(() =>
     registerBackHandler(() => {
+      if (readingOpen) {
+        setReadingOpen(false);
+        return true;
+      }
       if (storyOpen) {
         setStoryOpen(false);
         return true;
@@ -278,7 +300,7 @@ export function SimpleChat() {
       // 路由级返回交给 AppShell：否则设置/连接等覆盖层打开时，会被这里抢先退回书架
       return false;
     }),
-  [storyOpen, modelOpen, renameOpen, menuMsgId, setSimpleRoute]);
+  [storyOpen, modelOpen, readingOpen, renameOpen, menuMsgId, setSimpleRoute]);
 
   const handleSend = () => {
     if (!activeSession || busy || readOnly) return;
@@ -429,23 +451,26 @@ export function SimpleChat() {
       <ChatHeader
         session={activeSession}
         volumes={volumes}
-        chapterNo={chapter.chapterNo}
-        chapterName={chapter.chapterName}
         isBlank={isBlank}
-        readOnly={readOnly}
         onBack={() => setSimpleRoute("home")}
         onRenameRequest={() => {
           setRenameValue(activeSession.title);
           setRenameOpen(true);
         }}
         onSwitchVolume={(id) => setActive(id)}
-        onOpenSetup={() => setStoryOpen(true)}
-        onOpenModel={() => setModelOpen(true)}
-        onExport={() => void handleExport()}
-        onSettings={() => openSettings("chat")}
-        onDelete={() => setDeleting(true)}
-        onNewVolume={() => setConfirmNewVolume(true)}
-        setupHighlight={tipStep === 1}
+        onOpenReading={() => setReadingOpen(true)}
+      />
+
+      <ReadingSheet
+        open={readingOpen}
+        onClose={() => setReadingOpen(false)}
+        onOpenSetup={() => { setReadingOpen(false); setStoryOpen(true); }}
+        onOpenModel={() => { setReadingOpen(false); setModelOpen(true); }}
+        onNewVolume={() => { setReadingOpen(false); setConfirmNewVolume(true); }}
+        onRename={() => { setReadingOpen(false); setRenameValue(activeSession.title); setRenameOpen(true); }}
+        onExport={() => { setReadingOpen(false); void handleExport(); }}
+        onDelete={() => { setReadingOpen(false); setDeleting(true); }}
+        isBlank={isBlank}
       />
 
       {compressing && (
@@ -521,7 +546,9 @@ export function SimpleChat() {
               }
 
               if (m.role === "assistant" && !m.content && !(m.tools && m.tools.length > 0)) {
-                return null;
+                // 本轮正在生成、正文还没开始输出：保留占位消息，由下面的打字点提示“AI 正在构思”，
+                // 否则发完消息界面毫无反应，用户不知道请求是否发出去了
+                if (!(isLastAssistant && (streaming || busy))) return null;
               }
 
               if (editingId === m.id) {
@@ -613,9 +640,9 @@ export function SimpleChat() {
                         ) : (
                           <div className="nx-msg-text nx-msg-text--serif" style={{ fontSize }}>
                             {streaming && isLastAssistant ? (
-                              <StreamingText content={m.content} active />
+                              <StreamingText content={m.content} active render={renderNovelText} />
                             ) : (
-                              <span style={{ whiteSpace: "pre-wrap" }}>{m.content}</span>
+                              renderNovelText(m.content)
                             )}
                           </div>
                         )
@@ -684,7 +711,7 @@ export function SimpleChat() {
             });
           })()}
 
-          {openingActive && !visible.some((m) => m.role === "assistant" && m.content) && (
+          {openingPending && !hasErrorMsg && (
             <div className="nx-opening">
               <span className="nx-opening-spinner" />
               AI 正在构思……
@@ -722,10 +749,20 @@ export function SimpleChat() {
         </div>
       )}
 
-      {waitSlow && (busy || openingPending) && (
+      {waitSlow && !hasErrorMsg && (busy || openingPending) && (
         <div className="nx-slowbar" role="status">
           <span>还在想，网络或 AI 服务可能有点慢……</span>
-          <button type="button" className="nx-linkbtn" onClick={handleStop}>先停下</button>
+          <button type="button" className="nx-linkbtn" onClick={requestStop}>先停下</button>
+        </div>
+      )}
+
+      {stopConfirm && (busy || streaming) && (
+        <div className="nx-stopconfirm" role="alertdialog" aria-label="停止生成">
+          <span className="nx-stopconfirm-txt">要停在这里吗？已经写出的内容会保留，接着写也能续上。</span>
+          <div className="nx-stopconfirm-ops">
+            <button type="button" className="nx-stopconfirm-cancel" onClick={() => setStopConfirm(false)}>继续写</button>
+            <button type="button" className="nx-stopconfirm-ok" onClick={handleStop}>停止</button>
+          </div>
         </div>
       )}
 
@@ -734,7 +771,7 @@ export function SimpleChat() {
         value={input}
         onChange={setInput}
         onSend={handleSend}
-        onStop={handleStop}
+        onStop={requestStop}
         busy={busy}
         disabled={readOnly || compressing}
         attachments={attachments}
@@ -755,12 +792,14 @@ export function SimpleChat() {
         <ChatTips step={tipStep} onNext={nextChatTip} onSkip={finishChatTips} />
       )}
 
-      {undo && (
-        <div className="nx-toast" role="status">
-          <span>已删除「{undo.title}」</span>
-          <button type="button" className="nx-toast-undo" onClick={handleUndoDelete}>撤销</button>
-        </div>
-      )}
+      {undo &&
+        createPortal(
+          <div className="nx-toast" role="status">
+            <span>已删除「{undo.title}」</span>
+            <button type="button" className="nx-toast-undo" onClick={handleUndoDelete}>撤销</button>
+          </div>,
+          document.body,
+        )}
 
       {renameOpen && (
         <div className="nx-panel-mask" onClick={() => setRenameOpen(false)}>

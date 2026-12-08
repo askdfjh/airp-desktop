@@ -82,8 +82,8 @@ export function classifyChatError(
       ...base,
       kind: "key",
       title: "密钥不对或已失效",
-      detail: "可能是复制时漏了几个字符，或者密钥在官网被删除了。",
-      actions: ["reenterKey"],
+      detail: "可能是复制时漏了几个字符，或者密钥在官网被删除了。改好后点“重试”再发一次。",
+      actions: ["reenterKey", "retry"],
     };
   }
 

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { ChevronRight, MessageSquare, MoreHorizontal, Search, Sparkles, Star, Trash2, Undo2, X } from "lucide-react";
 import { useSessionStore } from "@/stores/sessionStore";
 import { useUIStore } from "@/stores/uiStore";
@@ -51,11 +52,9 @@ export function Bookshelf() {
   const restoreGroup = useSessionStore((s) => s.restoreGroup);
   const setSimpleRoute = useUIStore((s) => s.setSimpleRoute);
   const setLibraryTab = useUIStore((s) => s.setLibraryTab);
-  const openSettings = useUIStore((s) => s.openSettings);
   const shelfSearchRequest = useUIStore((s) => s.shelfSearchRequest);
 
   const [searchOpen, setSearchOpen] = useState(false);
-  const [moreOpen, setMoreOpen] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
   const [menuKey, setMenuKey] = useState<string | null>(null);
@@ -122,10 +121,6 @@ export function Bookshelf() {
         setMenuKey(null);
         return true;
       }
-      if (moreOpen) {
-        setMoreOpen(false);
-        return true;
-      }
       if (searchOpen) {
         setSearchOpen(false);
         setQuery("");
@@ -134,7 +129,7 @@ export function Bookshelf() {
       return false;
     });
     return unregister;
-  }, [renameTarget, menuKey, moreOpen, searchOpen]);
+  }, [renameTarget, menuKey, searchOpen]);
 
   const openGroup = (g: StoryGroup) => {
     setActive(g.latest.id);
@@ -221,13 +216,6 @@ export function Bookshelf() {
             aria-label="搜索故事"
           >
             <Search size={18} />
-          </button>
-          <button
-            className="nx-iconbtn"
-            onClick={() => setMoreOpen(true)}
-            aria-label="更多"
-          >
-            <MoreHorizontal size={20} />
           </button>
         </div>
       </div>
@@ -448,31 +436,6 @@ export function Bookshelf() {
         </div>
       )}
 
-      {moreOpen && (
-        <div className="nx-sheetmask anim-overlay-in" onClick={() => setMoreOpen(false)}>
-          <div className="nx-sheet nx-sheet-in" role="dialog" aria-label="更多" onClick={(e) => e.stopPropagation()}>
-            <h3>灵叙</h3>
-            <p>本地写作，故事存在这台设备上。</p>
-            <div className="nx-menu">
-              <button className="nx-menu-item" onClick={() => { setMoreOpen(false); openSettings("home"); }}>设置</button>
-              <button
-                className="nx-menu-item"
-                onClick={() => {
-                  setMoreOpen(false);
-                  createBlankSession();
-                  setSimpleRoute("chat");
-                }}
-              >
-                开一个自由聊天
-              </button>
-            </div>
-            <div className="nx-sheet-ops">
-              <button className="nx-btn nx-btn--ghost" onClick={() => setMoreOpen(false)}>关闭</button>
-            </div>
-          </div>
-        </div>
-      )}
-
       {renameTarget && (
         <div className="nx-sheetmask anim-overlay-in" onClick={() => setRenameTarget(null)}>
           <div className="nx-sheet nx-sheet-in" role="dialog" aria-label="重命名" onClick={(e) => e.stopPropagation()}>
@@ -501,18 +464,20 @@ export function Bookshelf() {
         </div>
       )}
 
-      {undo && (
-        <div className="nx-toast" role="status">
-          <span>
-            {undo.kind === "delete"
-              ? `已删除「${undo.title}」${undo.hadFavorite ? "（已取消收藏）" : ""}`
-               : `已把「${undo.title}」移出收藏`}
-          </span>
-          <button className="nx-toast-undo" onClick={handleUndo}>
-            <Undo2 size={14} /> 撤销
-          </button>
-        </div>
-      )}
+      {undo &&
+        createPortal(
+          <div className="nx-toast" role="status">
+            <span>
+              {undo.kind === "delete"
+                ? `已删除「${undo.title}」${undo.hadFavorite ? "（已取消收藏）" : ""}`
+                 : `已把「${undo.title}」移出收藏`}
+            </span>
+            <button className="nx-toast-undo" onClick={handleUndo}>
+              <Undo2 size={14} /> 撤销
+            </button>
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }

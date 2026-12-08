@@ -376,7 +376,11 @@ function ClassicDialogue() {
   const openingDoneRef = useRef(false);
   useEffect(() => {
     if (openingDoneRef.current) return;
-    if (allVisible.some((m) => m.role === "assistant" && m.content) && !streaming) {
+    // 正文已写出，或这一轮已经报了错（连不上服务/密钥失效等）都要收掉开局状态条，
+    // 否则失败后「世界生成中」会一直挂着
+    const hasContent = allVisible.some((m) => m.role === "assistant" && m.content);
+    const hasError = allVisible.some((m) => !!m.error);
+    if ((hasError && !streaming) || (hasContent && !streaming)) {
       openingDoneRef.current = true;
       setOpeningDone(true);
     }

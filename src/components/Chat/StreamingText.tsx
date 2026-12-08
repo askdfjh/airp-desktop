@@ -1,15 +1,17 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, type ReactNode } from "react";
 
 interface StreamingTextProps {
   content: string;
   active: boolean;
   /** 实时追赶模式（思考过程等场景）：积压超过阈值时直接跳到最新内容，避免显示长期滞后 */
   live?: boolean;
+  /** 打字机输出后的渲染方式（正文传 renderNovelText，保持段落/旁白样式；不传则按纯文本） */
+  render?: (text: string) => ReactNode;
   style?: React.CSSProperties;
   className?: string;
 }
 
-export function StreamingText({ content, active, live, style, className }: StreamingTextProps) {
+export function StreamingText({ content, active, live, render, style, className }: StreamingTextProps) {
   const [count, setCount] = useState(active ? 0 : content.length);
   const rafRef = useRef<number | null>(null);
   const countRef = useRef(count);
@@ -65,6 +67,15 @@ export function StreamingText({ content, active, live, style, className }: Strea
   const shown = content.slice(0, count);
   const head = shown.slice(0, -1);
   const tail = count > 0 ? shown.slice(-1) : "";
+
+  // 正文：把已输出部分按段落/旁白渲染，避免“纯文本 → 富文本”在流式结束时跳变
+  if (render) {
+    return (
+      <div className={className} style={{ ...style, wordBreak: "break-word", margin: 0 }}>
+        {render(shown)}
+      </div>
+    );
+  }
 
   return (
     <div

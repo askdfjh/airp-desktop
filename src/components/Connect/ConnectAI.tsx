@@ -6,6 +6,7 @@ import { openExternalUrl, type ChatErrorInfo } from "@/lib/friendlyError";
 import { useUIStore, type ConnectRequest } from "@/stores/uiStore";
 import { useSessionStore } from "@/stores/sessionStore";
 import { registerBackHandler } from "@/lib/androidBack";
+import { readClipboard } from "@/lib/clipboard";
 import type { ProviderType } from "@/types";
 
 /**
@@ -138,17 +139,13 @@ export function ConnectAI({ request, onFinished, onCancel }: Props) {
   };
 
   const pasteKey = async () => {
-    try {
-      const text = await navigator.clipboard.readText();
-      if (text && text.trim()) {
-        setApiKey(text);
-        return;
-      }
-    } catch {
-      /* 剪贴板不可用 → 聚焦输入框让用户手动 Ctrl+V */
+    const text = await readClipboard();
+    if (text && text.trim()) {
+      setApiKey(text.trim());
+      return;
     }
     keyInputRef.current?.focus();
-    useUIStore.getState().notify("按 Ctrl+V 粘贴");
+    useUIStore.getState().notify("没读到剪贴板内容，长按输入框用系统粘贴");
   };
 
   const doConnect = async (manual?: string) => {

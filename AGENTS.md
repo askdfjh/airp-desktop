@@ -74,3 +74,5 @@ adb install -r app\build\outputs\apk\arm64\release\app-arm64-release.apk
 3. **gradle 增量缓存会漏 jniLibs**：改 .so 后 clean 或 --rerun-tasks
 4. **本机只有 npm.cmd 无 npm.bat**：Tauri gradle rust 任务（BuildTask.kt）启动 npm 失败，一律 `-x rustBuild*` 跳过
 5. 改 tauri.conf.json（CSP 等）后必须重编 Rust 才生效（配置也由 generate_context! 嵌入）
+6. **tauri crate 版本必须与 gen/android 的 Kotlin 绑定同版**：`Cargo.toml` 已锁 `tauri = "=2.11.5"`。tauri 2.13 改了 JNI 导出（`create`/`start`/`wryCreate` → `onFirstActivityCreate` 等），而 gen/android 里 Kotlin 仍是 2.11.5 生成的绑定，且 `tauri.settings.gradle` 指向的 mobile/android 也是 2.11.5 —— 一旦 cargo update 把 tauri 升上去，APK 打开即 `UnsatisfiedLinkError: Rust.create`（符号名对不上）。同理 `tauri-plugin-clipboard-manager` 锁 `=2.3.3`（2.5.0 要求 tauri 2.13）。
+7. 排查 JNI 符号：`llvm-nm -D --defined-only libairp_desktop_lib.so | grep Rust_`，正常情况下必须能看到 `Java_com_airp_app_Rust_create`

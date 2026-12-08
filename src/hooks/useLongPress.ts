@@ -1,5 +1,6 @@
 import type { TouchEvent as ReactTouchEvent } from "react";
 import { openContextMenuAt, type CtxMenuItem } from "@/stores/contextMenuStore";
+import { editableOf } from "@/lib/contextMenu";
 
 /** 触屏设备判定：与项目其他位置的 Android 判定保持一致 */
 export const isTouchDevice =
@@ -24,6 +25,9 @@ export function longPressHandlers(getItems: () => CtxMenuItem[], delay = 500) {
   return {
     onTouchStart: (e: ReactTouchEvent) => {
       if (!isTouchDevice) return;
+      // 输入框 / 文本域 / contenteditable 交给系统长按（选择、复制、粘贴、全选），
+      // 否则自绘菜单会和输入法的选择菜单叠在一起
+      if (editableOf(e.target)) return;
       const t = e.touches[0];
       if (!t) return;
       start = { x: t.clientX, y: t.clientY };

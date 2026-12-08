@@ -25,8 +25,16 @@ export function ModelSheet({
   const setActiveModel = useProviderStore((s) => s.setActiveModel);
   const updateSessionModel = useSessionStore((s) => s.updateSessionModel);
   const [selected, setSelected] = useState(session.model || activeModel);
+  // 面板内切换服务商必须走本地状态：会话自身的 providerId 优先级高于全局，
+  // 只用 setActiveProvider 会被 session.providerId 解析盖住，表现为"点了没反应"
+  const [pid, setPid] = useState(
+    () => session.providerId || activeProviderId || providers[0]?.id || "",
+  );
 
-  const provider = providers.find((p) => p.id === session.providerId) ?? providers.find((p) => p.id === activeProviderId) ?? providers[0];
+  const provider =
+    providers.find((p) => p.id === pid) ??
+    providers.find((p) => p.id === activeProviderId) ??
+    providers[0];
   const models = (provider?.models ?? []).filter((m) => !isNonChatModel(m));
   const recommended = models.slice(0, 2);
 
@@ -74,7 +82,7 @@ export function ModelSheet({
                 key={p.id}
                 type="button"
                 className={"nx-chip" + (p.id === provider?.id ? " on" : "")}
-                onClick={() => setActiveProvider(p.id)}
+                onClick={() => setPid(p.id)}
               >
                 {p.name}
               </button>
