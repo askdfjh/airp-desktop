@@ -35,7 +35,7 @@ _fix_bar.js
 # Release APK 产物（本地保存，不入库）
 releases/
 
-# 发布产物与图标备份
-release_*
+# 发布产物与图标备份（仅项目根目录下的 release_x.y.z/）
+/release_*/
 src-tauri/icons_backup_*
 
