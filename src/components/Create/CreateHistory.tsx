@@ -40,6 +40,7 @@ export function CreateHistory({ onClose }: Props) {
       onClick={onClose}
     >
       <div
+        className="nr-mo-surface"
         onClick={(e) => e.stopPropagation()}
         style={{
           position: "absolute", top: isAndroid ? 0 : 40, right: 0, bottom: 0, width: 280,

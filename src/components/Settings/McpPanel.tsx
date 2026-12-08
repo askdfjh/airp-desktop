@@ -233,7 +233,7 @@ export function McpPanel(_props: McpPanelProps) {
                   {isActive ? "已启用" : "启用"}
                 </button>
                 <button className="nx-btn nx-btn--ghost" onClick={() => void handleTest(server.id)} aria-label="测试连接" style={{ width: 38, padding: 0, justifyContent: "center" }}>
-                  <RefreshCw size={13} style={{ animation: testingThis ? "spin 1s linear infinite" : "none" }} />
+                  <RefreshCw data-motion-essential size={13} style={{ animation: testingThis ? "spin 1s linear infinite" : "none" }} />
                 </button>
                 <button className="nx-btn nx-btn--ghost" onClick={() => void removeServer(server.id)} aria-label="删除" style={{ width: 38, padding: 0, justifyContent: "center" }}>
                   <Trash2 size={13} />

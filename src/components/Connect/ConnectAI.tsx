@@ -401,7 +401,7 @@ export function ConnectAI({ request, onFinished, onCancel }: Props) {
                         {st === "done" ? (
                           <Check size={15} className="nx-checklist-ok" />
                         ) : st === "running" ? (
-                          <span className="nx-spin" />
+                          <span data-motion-essential className="nx-spin" />
                         ) : (
                           <span className="nx-checklist-dot" />
                         )}

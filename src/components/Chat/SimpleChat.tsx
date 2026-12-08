@@ -541,7 +541,7 @@ export function SimpleChat() {
 
       {compressing && (
         <div className="nx-chat-progress">
-          <span className="nx-chat-progress-dot" />
+          <span data-motion-essential className="nx-chat-progress-dot" />
           <span>
             正在整理成第 {volumeNo + 1} 卷……{compressStage === "extracting" ? "（记录角色中）" : compressStage === "summarizing" ? "（生成摘要中）" : ""}
           </span>
@@ -715,7 +715,7 @@ export function SimpleChat() {
                           </div>
                         )
                       ) : (
-                        <div className="nx-typing">AI 正在构思<span className="nx-dots"><i /><i /><i /></span></div>
+                        <div className="nx-typing">AI 正在构思<span className="nx-dots"><i data-motion-essential /><i data-motion-essential /><i data-motion-essential /></span></div>
                       )}
 
                       {m.tools && m.tools.length > 0 && (
@@ -783,7 +783,7 @@ export function SimpleChat() {
               否则开局会同时出现两条一模一样的提示 */}
           {openingPending && !hasErrorMsg && !(streaming || busy) && (
             <div className="nx-opening">
-              <span className="nx-opening-spinner" />
+              <span data-motion-essential className="nx-opening-spinner" />
               AI 正在构思……
               {waitSlow && <span className="nx-wait-slow">有点慢，请再等一会儿</span>}
             </div>

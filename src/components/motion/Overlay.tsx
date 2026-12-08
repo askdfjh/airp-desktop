@@ -225,7 +225,7 @@ export function Overlay({
     >
       <div
         ref={ref}
-        className={className}
+        className={className ? `${className} nr-mo-surface` : "nr-mo-surface"}
         data-mo={mo}
         data-state={state}
         data-owned={idRef.current}

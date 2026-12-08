@@ -249,7 +249,6 @@ export function MessageBubble({ message, streaming, onDelete, onEdit, onRegenera
           border: `1px solid ${isUser ? "var(--bubble-user-border)" : "var(--bubble-ai-border)"}`,
           backdropFilter: "var(--blur-bubble)",
           WebkitBackdropFilter: "var(--blur-bubble)",
-          willChange: "backdrop-filter",
           maxWidth: "78%",
           minWidth: 0,
         }}
@@ -327,7 +326,7 @@ export function MessageBubble({ message, streaming, onDelete, onEdit, onRegenera
                     <span>{isThinkingStreaming ? "规划中" : "规划完成"}</span>
                     {isThinkingStreaming && (
                       <span className="flex items-center gap-1" style={{ marginLeft: 2 }}>
-                        <span className="typing-dot inline-b" style={{ width: 4, height: 4, borderRadius: "50%" }} />
+                        <span data-motion-essential className="typing-dot inline-b" style={{ width: 4, height: 4, borderRadius: "50%" }} />
                       </span>
                     )}
                     <ChevronDown size={10} style={{

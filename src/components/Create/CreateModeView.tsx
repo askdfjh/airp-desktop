@@ -543,7 +543,7 @@ export function CreateModeView({ open }: { open: boolean }) {
                   }}
                 >
                   {generating ? (
-                    <><Loader2 size={14} style={{ animation: "mo-spin 0.9s linear infinite" }} />停止</>
+                    <><Loader2 data-motion-essential size={14} style={{ animation: "mo-spin 0.9s linear infinite" }} />停止</>
                   ) : (
                     <><Wand2 size={14} />生成{label}设定</>
                   )}
@@ -568,7 +568,7 @@ export function CreateModeView({ open }: { open: boolean }) {
                 }}
               >
                 {generating ? (
-                  <><Loader2 size={14} style={{ animation: "mo-spin 0.9s linear infinite" }} />停止</>
+                  <><Loader2 data-motion-essential size={14} style={{ animation: "mo-spin 0.9s linear infinite" }} />停止</>
                 ) : (
                   <><Wand2 size={14} />生成{label}设定</>
                 )}

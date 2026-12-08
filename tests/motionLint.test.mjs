@@ -8,7 +8,8 @@ import { dirname, join, relative } from "node:path";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "src");
 const MOTION_CSS = "styles/motion.css";
-const ALLOW_REDUCED_MOTION = new Set(["styles/motion.css", "lib/motion/heroTransition.ts"]);
+// M5-3：系统「减少动态」的媒体查询只在 motionPref.ts 里查，其余地方一律看根节点 data-motion
+const ALLOW_REDUCED_MOTION = new Set(["lib/motion/motionPref.ts"]);
 
 function walk(dir) {
   const out = [];
@@ -65,7 +66,7 @@ test("组件里不允许内联 @keyframes", () => {
   assert.equal(hits.length, 0, `动画定义只能放在 CSS 文件里\n${hits.join("\n")}`);
 });
 
-test("prefers-reduced-motion 只在 motion.css 出现", () => {
+test("prefers-reduced-motion 只在 lib/motion/motionPref.ts 出现", () => {
   const hits = [];
   for (const f of files) {
     if (ALLOW_REDUCED_MOTION.has(rel(f))) continue;
@@ -74,7 +75,7 @@ test("prefers-reduced-motion 只在 motion.css 出现", () => {
       if (line.includes("prefers-reduced-motion")) hits.push(`${rel(f)}:${i + 1}: ${line.trim()}`);
     });
   }
-  assert.equal(hits.length, 0, `减少动态只允许在 motion.css 定义\n${hits.join("\n")}`);
+  assert.equal(hits.length, 0, `减少动态只允许在 motionPref.ts 判断，CSS/组件只看 data-motion\n${hits.join("\n")}`);
 });
 
 test("动效参数变量只在 motion.css 定义", () => {
@@ -218,4 +219,57 @@ test("startViewTransition 只能出现在 heroTransition.ts", () => {
     });
   }
   assert.equal(hits.length, 0, `共享元素过渡只能从 heroTransition 发起\n${hits.join("\n")}`);
+});
+// ---------------- M5 追加：性能与降级 ----------------
+
+test("will-change / willChange 只能写在 motion.css 的状态选择器里", () => {
+  const hits = [];
+  const animNeedles = ["[data-state=", "[data-transitioning]", "[data-vt"];
+  for (const f of files) {
+    const lines = readFileSync(f, "utf8").split("\n");
+    lines.forEach((line, i) => {
+      if (!/will-?change\s*[:=]/.test(line)) return;
+      if (line.trim().startsWith("*") || line.trim().startsWith("//")) return;
+      if (rel(f) !== MOTION_CSS) {
+        hits.push(`${rel(f)}:${i + 1}: ${line.trim()}（常驻 will-change 会多一个合成层）`);
+        return;
+      }
+      // motion.css 里：允许声明本身出现，但规则的选择器得带状态
+      const isDecl = /^\s*will-change\s*:/i.test(line);
+      if (!isDecl) return;
+      // 往回找这条规则的选择器（最多 4 行）
+      let sel = "";
+      for (let j = i; j >= 0 && i - j <= 4; j--) {
+        const prev = lines[j];
+        if (prev.includes("{")) {
+          sel = lines.slice(j, i + 1).join(" ").split("{")[0];
+          break;
+        }
+      }
+      if (!animNeedles.some((n) => sel.includes(n))) {
+        hits.push(`${rel(f)}:${i + 1}: 选择器缺少状态（${sel.trim()}）`);
+      }
+    });
+  }
+  assert.equal(hits.length, 0, `will-change 只在动画期间加\n${hits.join("\n")}`);
+});
+
+test("motion.css 的减少动态只能用 :root[data-motion=\"reduced\"]，不能再写媒体查询", () => {
+  const src = readFileSync(join(root, MOTION_CSS), "utf8");
+  assert.equal(
+    src.includes("@media (prefers-reduced-motion"),
+    false,
+    "减少动态改由根节点 data-motion 驱动，不要在 CSS 里再查系统设置",
+  );
+  const lines = src.split("\n");
+  const hits = [];
+  lines.forEach((line, i) => {
+    if (line.includes("data-motion=\"reduced\"")) return;
+    // 减少动态段落里不允许再出现第二条自己判断的规则
+    if (/animation-duration:\s*0\.01ms/.test(line) && i > 0) {
+      const ctx = lines.slice(Math.max(0, i - 6), i + 1).join(" ");
+      if (!ctx.includes("data-motion=\"reduced\"")) hits.push(`motion.css:${i + 1}: 压时长规则缺少 data-motion 前缀`);
+    }
+  });
+  assert.equal(hits.length, 0, hits.join("\n"));
 });

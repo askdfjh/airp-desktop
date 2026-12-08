@@ -364,19 +364,67 @@
   overscroll-behavior: contain;
 }
 
-/* ---------- 减少动态（全项目只保留这一处，见 M0-5） ---------- */
-@media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after {
-    /* 把时长压到不可见，但保留 animationend / transitionend 事件，
-       依赖这些事件关闭的浮层才能正常关掉；不要改成 animation: none */
-    animation-duration: 0.01ms !important;
-    animation-delay: 0ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
-    transition-delay: 0ms !important;
-    scroll-behavior: auto !important;
-  }
+/* ---------- M5-1 Android：弹层一律不用毛玻璃 ---------- */
+/* 动画中每帧重算模糊是掉帧主因；WebView 还有黑色伪影/不显示的渲染异常。
+   行内样式里有十几处 blur，必须 !important 才盖得住。 */
+[data-platform="android"] [data-mo],
+[data-platform="android"] [data-mo] *,
+[data-platform="android"] .nr-mo-mask,
+[data-platform="android"] .nx-setmodal-mask,
+[data-platform="android"] .nr-mo-surface,
+[data-platform="android"] .nr-mo-surface * {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
 }
+/* 去掉模糊后半透明面板会透出下层文字：Android 上面板底改为接近不透明的纯色。
+   浮层内容统一带 .nr-mo-surface（Overlay 里加），行内 background 也一起盖掉。 */
+[data-platform="android"] .nr-mo-surface {
+  background: color-mix(in srgb, var(--nr-surface) 97%, transparent) !important;
+}
+
+/* ---------- M5-2 will-change 只在动画期间加 ---------- */
+/* 常驻会让每个元素单独占一个合成层（几百条消息 = 几百个层）。
+   entering/exiting 之外不加，动画一结束浏览器自己撤掉。 */
+[data-mo][data-state="entering"],
+[data-mo][data-state="exiting"] {
+  will-change: transform, opacity;
+}
+
+/* ---------- 减少动态（唯一一处；是否生效由 lib/motion/motionPref.ts 写到根节点） ---------- */
+/* 1) 普通的小过渡和循环动画：压到不可见，但保留 animationend / transitionend 事件。
+       “正在加载 / 正在生成”的指示用 [data-motion-essential] 标出来，整条规则排除它们，
+       这样它们自己的动画时长和无限循环保持原样（不用 revert，revert 会退到 0s） */
+:root[data-motion="reduced"] *:not([data-motion-essential]),
+:root[data-motion="reduced"] *:not([data-motion-essential])::before,
+:root[data-motion="reduced"] *:not([data-motion-essential])::after {
+  animation-duration: 0.01ms !important;
+  animation-delay: 0ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  transition-delay: 0ms !important;
+  scroll-behavior: auto !important;
+}
+/* 2) “正在加载 / 正在生成”的指示必须一直动，否则看起来像卡死 */
+:root[data-motion="reduced"] [data-motion-essential] {
+  animation-iteration-count: infinite !important;
+  animation-delay: 0ms !important;
+}
+/* 3) 弹层和页面：改为短淡入淡出，不做位移和缩放（选择器更具体，压过上一条） */
+:root[data-motion="reduced"] [data-mo][data-state="entering"],
+:root[data-motion="reduced"] .nr-screen[data-role="enter"] {
+  animation: mo-scrim-in var(--dur-fast) var(--ease-standard) both !important;
+}
+:root[data-motion="reduced"] [data-mo][data-state="exiting"],
+:root[data-motion="reduced"] .nr-screen[data-role="exit"] {
+  animation: mo-scrim-out var(--dur-fast) var(--ease-standard) both !important;
+}
+/* 页面变暗遮罩不再出现 */
+:root[data-motion="reduced"] .nr-screen::after {
+  animation: none !important;
+  opacity: 0 !important;
+}
+/* 4) 底栏进出对话页：直接切换位置 */
+:root[data-motion="reduced"] .nr-tabbar { transition: none !important; }
 
 /* ============================================================
  * M2b 书架卡片 → 对话页（共享元素过渡）
@@ -462,12 +510,10 @@
   animation-duration: var(--dur-medium);
 }
 
-/* 减少动态：整段直接切，不留过渡 */
-@media (prefers-reduced-motion: reduce) {
-  ::view-transition-group(*),
-  ::view-transition-old(*),
-  ::view-transition-new(*),
-  ::view-transition-image-pair(*) {
-    animation: none !important;
-  }
+/* 减少动态：整段直接切，不留过渡（兜底；减少时 heroDecision 已经不会走展开过渡） */
+:root[data-motion="reduced"] ::view-transition-group(*),
+:root[data-motion="reduced"] ::view-transition-old(*),
+:root[data-motion="reduced"] ::view-transition-new(*),
+:root[data-motion="reduced"] ::view-transition-image-pair(*) {
+  animation: none !important;
 }
