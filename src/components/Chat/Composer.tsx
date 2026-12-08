@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Plus, ArrowUp, Square, Image as ImageIcon, FileText, Globe, Check, X } from "lucide-react";
 import { AttachmentPicker, type Attachment } from "./AttachmentPicker";
 import { fitTextarea } from "@/lib/autoGrow";
+import { keyboardInset, subscribeKeyboard } from "@/lib/motion/keyboardInset";
 import { Popover, Sheet } from "@/components/motion";
 
 /**
@@ -49,25 +50,25 @@ export function Composer({
   const composingRef = useRef(false);
   // UI6-5：Android 上「+」菜单用底部弹层，返回键先关菜单；支持下滑关闭
   const isAndroid = typeof navigator !== "undefined" && /Android/i.test(navigator.userAgent);
-  const plusSheetRef = useRef<HTMLDivElement>(null);
   const plusBtnRef = useRef<HTMLButtonElement>(null);
-  const plusDragY = useRef<number | null>(null);
-  const onPlusTouchStart = (e: React.TouchEvent) => {
-    plusDragY.current = e.touches[0]?.clientY ?? null;
-  };
-  const onPlusTouchMove = (e: React.TouchEvent) => {
-    if (plusDragY.current == null || !plusSheetRef.current) return;
-    const dy = Math.max(0, (e.touches[0]?.clientY ?? plusDragY.current) - plusDragY.current);
-    plusSheetRef.current.style.transform = dy > 0 ? `translateY(${dy}px)` : "";
-  };
-  const onPlusTouchEnd = (e: React.TouchEvent) => {
-    const start = plusDragY.current;
-    plusDragY.current = null;
-    if (!plusSheetRef.current) return;
-    plusSheetRef.current.style.transform = "";
-    const dy = start == null ? 0 : (e.changedTouches[0]?.clientY ?? start) - start;
-    if (dy > 56) setMenuOpen(false);
-  };
+
+  useEffect(() => {
+    let timer = 0;
+    let last = keyboardInset();
+    const unsub = subscribeKeyboard(() => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        const now = keyboardInset();
+        if (now === last) return;
+        last = now;
+        if (now > 0) inputRef.current?.scrollIntoView({ block: "nearest" });
+      }, 100);
+    });
+    return () => {
+      unsub();
+      window.clearTimeout(timer);
+    };
+  }, []);
 
   useEffect(() => {
     if (readOnly) return;
@@ -227,15 +228,7 @@ export function Composer({
               maskClassName="nx-plusmask"
               role="menu"
             >
-              <div
-                ref={plusSheetRef}
-                onMouseDown={(e) => e.stopPropagation()}
-                onTouchStart={onPlusTouchStart}
-                onTouchMove={onPlusTouchMove}
-                onTouchEnd={onPlusTouchEnd}
-              >
-                {plusMenuItems}
-              </div>
+              {plusMenuItems}
             </Sheet>
           ) : (
             <Popover
@@ -267,10 +260,6 @@ export function Composer({
           onChange={(e) => onChange(e.target.value)}
           onInput={(e) => fitTextarea(e.currentTarget, 144)}
           onKeyDown={handleKeyDown}
-          onFocus={() => {
-            // UI6-5：Android 键盘弹出后把输入框滚回可视区
-            window.setTimeout(() => inputRef.current?.scrollIntoView({ block: "nearest" }), 260);
-          }}
           onCompositionStart={() => {
             composingRef.current = true;
           }}

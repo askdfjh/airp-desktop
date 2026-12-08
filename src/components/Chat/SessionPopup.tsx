@@ -3,7 +3,6 @@ import type { Session } from "@/types";
 import { useSessionStore } from "@/stores/sessionStore";
 import { useUIStore } from "@/stores/uiStore";
 import { TRASH_RETENTION_MS } from "@/lib/db";
-import { useKeyboardShift } from "@/hooks/useKeyboardShift";
 import { Modal } from "@/components/motion";
 
 interface Props {
@@ -12,7 +11,6 @@ interface Props {
 }
 
 export function SessionPopup({ open, onClose }: Props) {
-  const kbdShift = useKeyboardShift();
   const sessions = useSessionStore((s) => s.sessions);
   const trash = useSessionStore((s) => s.trash);
   const activeId = useSessionStore((s) => s.activeId);
@@ -297,7 +295,6 @@ export function SessionPopup({ open, onClose }: Props) {
         backdropFilter: "blur(8px)",
         WebkitBackdropFilter: "blur(8px)",
         paddingTop: 0,
-        paddingBottom: kbdShift > 0 ? kbdShift + 16 : 0,
       }}
       contentStyle={{
         width: "min(480px, 94vw)",

@@ -1,6 +1,5 @@
 import { useState, useEffect, useRef } from "react";
 import { useSessionStore } from "@/stores/sessionStore";
-import { useKeyboardShift } from "@/hooks/useKeyboardShift";
 import { Modal } from "@/components/motion";
 
 interface Props {
@@ -13,7 +12,6 @@ interface Props {
  * 样式与 SessionPopup 一致（seed-* 设计 token + 全屏遮罩 + 居中面板）。
  */
 export function SearchPanel({ open, onClose }: Props) {
-  const kbdShift = useKeyboardShift();
   const results = useSessionStore((s) => s.searchResults);
   const searching = useSessionStore((s) => s.searching);
   const doSearch = useSessionStore((s) => s.doSearch);
@@ -107,7 +105,6 @@ export function SearchPanel({ open, onClose }: Props) {
         backdropFilter: "blur(8px)",
         WebkitBackdropFilter: "blur(8px)",
         paddingTop: 0,
-        paddingBottom: kbdShift > 0 ? kbdShift + 16 : 0,
       }}
       contentStyle={{
         width: "min(560px, 94vw)",

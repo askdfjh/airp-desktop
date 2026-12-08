@@ -80,13 +80,13 @@
  * 进场由「pre → entering」两帧切换触发，退场播完才卸载。
  * ============================================================ */
 @keyframes mo-scrim-in  { from { opacity: 0; } to { opacity: 1; } }
-@keyframes mo-scrim-out { from { opacity: 1; } to { opacity: 0; } }
+@keyframes mo-scrim-out { from { opacity: var(--mo-from-opacity, 1); } to { opacity: 0; } }
 
 @keyframes mo-sheet-in  { from { transform: translate3d(0, 100%, 0); } to { transform: translate3d(0, 0, 0); } }
-@keyframes mo-sheet-out { from { transform: translate3d(0, 0, 0); } to { transform: translate3d(0, 100%, 0); } }
+@keyframes mo-sheet-out { from { transform: translate3d(0, var(--mo-from-y, 0px), 0); } to { transform: translate3d(0, 100%, 0); } }
 
 @keyframes mo-sheet-top-in  { from { transform: translate3d(0, -100%, 0); } to { transform: translate3d(0, 0, 0); } }
-@keyframes mo-sheet-top-out { from { transform: translate3d(0, 0, 0); } to { transform: translate3d(0, -100%, 0); } }
+@keyframes mo-sheet-top-out { from { transform: translate3d(0, calc(-1 * var(--mo-from-y, 0px)), 0); } to { transform: translate3d(0, -100%, 0); } }
 
 @keyframes mo-modal-in {
   from { opacity: 0; transform: scale(var(--scale-modal)); }
@@ -436,6 +436,98 @@
 :root[data-motion="reduced"] .nr-tabbar { transition: none !important; }
 
 /* ============================================================
+ * M3 元素细节动画
+ * ============================================================ */
+
+/* ---------- M3-1 列表 FLIP ---------- */
+/* 残影和位移都只在列表容器里发生；容器必须能当定位父级 */
+.nx-flip-list { position: relative; }
+[data-flipping] > * { will-change: transform; }
+
+/* ---------- M3-2 收藏星标 ---------- */
+@keyframes mo-star-pop {
+  0%   { transform: scale(0.4) rotate(-20deg); opacity: 0; }
+  60%  { transform: scale(1.15) rotate(6deg);  opacity: 1; }
+  100% { transform: scale(1) rotate(0); }
+}
+.nx-row-star[data-just-favorited] {
+  animation: mo-star-pop var(--dur-medium) var(--ease-spring) both;
+}
+
+/* ---------- M3-3 选中指示 ---------- */
+.nx-tab-ind {
+  position: absolute;
+  pointer-events: none;
+  z-index: 0;
+}
+/* 胶囊型：和新外壳的选中底色一致 */
+.nx-tab-ind--pill {
+  border-radius: 9px;
+  background: var(--nr-surface, var(--seed-hover-bg));
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+}
+/* 下划线型：高级设置那种底部一条线 */
+.nx-tab-ind--underline {
+  height: 2px !important;
+  bottom: 0;
+  border-radius: 2px;
+  background: var(--nr-accent, var(--seed-accent));
+}
+/* 老界面的胶囊：原来是 accent 底色 + accent 边框 */
+.nx-tab-ind--classic {
+  background: var(--seed-accent-bg);
+  border: 1px solid var(--seed-accent-border);
+  box-shadow: none;
+  box-sizing: border-box;
+}
+/* 侧栏型：和 rail 选中底色一致 */
+.nx-tab-ind--rail {
+  border-radius: 10px;
+  background: var(--nr-accent-soft);
+  box-shadow: none;
+}
+/* 有了指示块以后，选中项自己不再画底色（文字颜色照旧） */
+.nx-tabs[data-tabind] .nx-tab.on,
+.nx-adv-tabs[data-tabind] .nx-adv-tab.on {
+  background: transparent;
+  box-shadow: none;
+  border-color: transparent;
+}
+.nr-rail-nav[data-tabind] button.on { background: transparent; }
+/* 指示块在下、按钮文字在上 */
+.nx-tabs[data-tabind] .nx-tab,
+.nx-adv-tabs[data-tabind] .nx-adv-tab,
+.nr-rail-nav[data-tabind] button { position: relative; z-index: 1; }
+
+/* ---------- M3-4 按下反馈 ---------- */
+:root { --press-scale: 0.97; }
+/* 整行类元素缩得少一点 */
+:is(.nx-row, .nx-continue, .nx-set-row--btn) { --press-scale: 0.985; }
+:is(.nx-btn, .nx-iconbtn, .nx-row, .nx-continue, .nx-set-row--btn, .nr-tabbar button,
+    .nr-rail-nav button, .nr-rail-recent button, .nx-chip, .nx-menu-item):not(:disabled) {
+  transition: var(--tr-colors), transform var(--dur-fast) var(--ease-spring);
+}
+:is(.nx-btn, .nx-iconbtn, .nx-row, .nx-continue, .nx-set-row--btn, .nr-tabbar button,
+    .nr-rail-nav button, .nr-rail-recent button, .nx-chip, .nx-menu-item):not(:disabled):active {
+  transform: scale(var(--press-scale));
+  transition-duration: var(--dur-instant);
+}
+
+/* ---------- M3-5 提示条 ---------- */
+@keyframes mo-toast-in  { from { opacity: 0; transform: translate(-50%, 12px); } to { opacity: 1; transform: translate(-50%, 0); } }
+@keyframes mo-toast-out { from { opacity: 1; transform: translate(-50%, 0); } to { opacity: 0; transform: translate(-50%, 6px); } }
+[data-mo="toast"][data-state="entering"] {
+  animation: mo-toast-in var(--dur-base) var(--ease-spring) both;
+}
+[data-mo="toast"][data-state="exiting"] {
+  animation: mo-toast-out var(--dur-fast) var(--ease-exit) both;
+}
+
+/* ---------- M3-6 新消息出现 ---------- */
+@keyframes mo-msg-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+[data-msg-new] { animation: mo-msg-in var(--dur-base) var(--ease-enter) both; }
+
+/* ============================================================
  * M2b 书架卡片 → 对话页（共享元素过渡）
  * 名字由 lib/motion/heroTransition.ts 在过渡前临时加，这里只定义播放规则。
  * 方向由 documentElement 上的 data-vt 决定：hero-forward / hero-back。
@@ -525,4 +617,45 @@
 :root[data-motion="reduced"]::view-transition-new(*),
 :root[data-motion="reduced"]::view-transition-image-pair(*) {
   animation: none !important;
+}
+
+/* ============================================================
+ * M4 手势：弹层拖动 + 把手 + 键盘抬升
+ * ============================================================ */
+
+/* ---------- M4-2 把手 ---------- */
+/* 把手本身 4px，外面上下各 6px 透明区都算把手（不改原来的整体高度） */
+.nx-sheet-handle[data-sheet-handle] {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  width: auto;
+  height: auto;
+  margin: -4px 0 0;
+  padding: 6px 0;
+  border-radius: 0;
+  background: none;
+  touch-action: none;
+}
+.nx-sheet-handle[data-sheet-handle]::after {
+  content: "";
+  width: 36px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--seed-border, var(--nr-line));
+}
+.nx-sheet-handle--bottom { margin: 0 0 -4px; }
+
+/* 拖动中：只要合成层，不常驻 */
+[data-dragging] { will-change: transform; }
+/* 拖动时内容元素自己的过渡要停掉，由 useSheetDrag 直接写 transform */
+[data-dragging] { transition: none !important; }
+
+/* ---------- M4-3 键盘抬升（只在 overlay 模式生效） ---------- */
+/* 用独立的 translate 属性，不和 transform（进出场/拖动）抢同一个属性 */
+[data-kbd-mode="overlay"] .nx-composer,
+[data-kbd-mode="overlay"] [data-mo="sheet"],
+[data-kbd-mode="overlay"] [data-mo="modal"] {
+  translate: 0 calc(-1 * var(--kbd-inset, 0px));
+  transition: translate var(--dur-base) var(--ease-standard);
 }

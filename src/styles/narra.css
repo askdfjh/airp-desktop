@@ -214,14 +214,13 @@ body {
   transition: color var(--motion-2) var(--ease-out), transform var(--motion-1) var(--ease-out);
   -webkit-tap-highlight-color: transparent;
 }
-.nr-tabbar button:active { transform: scale(0.94); }
 .nr-tabbar button.on { color: var(--nr-accent); font-weight: 600; }
 .nr-tabbar .nr-tab-icon {
   display: flex;
   align-items: center;
   justify-content: center;
   height: 22px;
-  transition: transform var(--motion-3) var(--ease-drawer);
+  transition: transform var(--dur-base) var(--ease-spring);
 }
 .nr-tabbar button.on .nr-tab-icon { transform: translateY(-1px); }
 
@@ -320,7 +319,6 @@ body {
   transition: filter var(--motion-2) var(--ease-out), background var(--motion-2) var(--ease-out), border-color var(--motion-2) var(--ease-out), transform var(--motion-1) var(--ease-out);
   -webkit-tap-highlight-color: transparent;
 }
-.nx-btn:active:not(:disabled) { transform: scale(0.98); }
 .nx-btn:disabled { opacity: 0.4; cursor: default; }
 .nx-btn--primary {
   background: var(--nr-accent);
@@ -379,8 +377,6 @@ body {
 @media (hover: hover) {
   .nx-iconbtn:hover { background: var(--nr-surface-2); color: var(--nr-ink); }
 }
-
-.nx-iconbtn:active { transform: scale(0.94); }
 
 .nx-input {
   height: 48px;
@@ -552,7 +548,6 @@ body {
   .nx-continue:hover { filter: brightness(0.985); }
 }
 
-.nx-continue:active { transform: scale(0.994); }
 .nx-continue-k {
   font-size: 11px;
   letter-spacing: 0.04em;

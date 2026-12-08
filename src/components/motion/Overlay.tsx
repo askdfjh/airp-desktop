@@ -1,4 +1,4 @@
-import { useEffect, useRef, type CSSProperties, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { usePresence } from "@/hooks/usePresence";
 import { registerBackHandler } from "@/lib/androidBack";
@@ -9,6 +9,7 @@ import {
   updateLayerDismissible,
 } from "@/lib/motion/layers";
 import { OVERLAY_ROOT_ID } from "./OverlayHost";
+import { useSheetDrag } from "./useSheetDrag";
 
 export type MotionKind =
   | "sheet"
@@ -44,6 +45,8 @@ export interface OverlayProps {
   zIndex?: number;
   /** 是否把 Tab 焦点限制在浮层内（对话框用） */
   trapFocus?: boolean;
+  /** M4-2：底部/顶部弹层可拖动关闭（只在 Android 开启） */
+  draggable?: boolean;
   children: ReactNode;
 }
 
@@ -83,6 +86,7 @@ export function Overlay({
   ariaModal,
   zIndex,
   trapFocus,
+  draggable = false,
   children,
 }: OverlayProps) {
   const idRef = useRef<string>("");
@@ -93,6 +97,27 @@ export function Overlay({
   const { mounted, state, ref } = usePresence<HTMLDivElement>(open);
   const lastActive = useRef<HTMLElement | null>(null);
   const exitNotified = useRef(false);
+
+  // M4-2：拖动关闭（只在 Android 的 Sheet 上开启）
+  const contentElRef = useRef<HTMLDivElement | null>(null);
+  const setContentRef = useCallback(
+    (node: HTMLDivElement | null) => {
+      contentElRef.current = node;
+      ref(node);
+    },
+    [ref],
+  );
+  const getContentEl = useCallback(() => contentElRef.current, []);
+  const dragApi = useSheetDrag({
+    enabled: draggable && mounted && state === "entered",
+    side: mo === "sheet-top" ? "top" : "bottom",
+    getEl: getContentEl,
+    onClose,
+  });
+  const requestClose = useCallback(() => {
+    dragApi.beforeClose();
+    onClose();
+  }, [dragApi, onClose]);
 
   // 内容缓存：关闭后父组件常立刻把数据清空，退场期间要还能画出内容
   const contentRef = useRef<ReactNode>(children);
@@ -126,10 +151,10 @@ export function Overlay({
     if (!open) return;
     return registerBackHandler(() => {
       if (!isTopLayer(idRef.current)) return false;
-      onClose();
+      requestClose();
       return true;
     });
-  }, [open, onClose]);
+  }, [open, requestClose]);
 
   // Esc：只关栈顶
   useEffect(() => {
@@ -138,11 +163,11 @@ export function Overlay({
       if (e.key !== "Escape") return;
       if (!isTopLayer(idRef.current)) return;
       e.preventDefault();
-      onClose();
+      requestClose();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
+  }, [open, requestClose]);
 
   // 焦点：进来自动聚焦，退出去还回原来的元素
   useEffect(() => {
@@ -217,7 +242,7 @@ export function Overlay({
     ? {
         onClick: (e: React.MouseEvent) => {
           if (e.target !== e.currentTarget) return;
-          onClose();
+          requestClose();
         },
       }
     : {};
@@ -231,7 +256,7 @@ export function Overlay({
       {...maskHandlers}
     >
       <div
-        ref={ref}
+        ref={setContentRef}
         className={[className, surface ? "nr-mo-surface" : ""].filter(Boolean).join(" ") || undefined}
         data-mo={mo}
         data-state={state}

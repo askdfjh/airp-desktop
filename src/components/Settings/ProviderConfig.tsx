@@ -13,6 +13,7 @@ import type { ProviderType, ProviderConfig } from "@/types";
 import { visionModelsOf } from "@/lib/vision";
 import { PRESETS, PRESET_ORDER } from "@/lib/providerPresets";
 import { applyProviderSmartDefaults } from "@/lib/smartDefaults";
+import { TabIndicator } from "@/components/motion";
 import { DataPanel } from "./DataPanel";
 import { CharacterPanel } from "./CharacterPanel";
 import { WorldPanel } from "./WorldPanel";
@@ -1323,6 +1324,8 @@ export function ProviderConfigPanel({
   const setSettingsOpen = useUIStore((s) => s.setSettingsOpen);
   const { activeProviderId } = useProviderStore();
   const visibleItems = NAV_ITEMS.filter((item) => !hiddenTabs.includes(item.key));
+  const uiMode = useUIStore((s) => s.uiMode);
+  const tabsRef = useRef<HTMLDivElement | null>(null);
   const [activeTab, setActiveTab] = useState<NavKey>(
     initialTab && visibleItems.some((i) => i.key === initialTab) ? initialTab : (visibleItems[0]?.key ?? "models")
   );
@@ -1375,7 +1378,9 @@ export function ProviderConfigPanel({
               <div className="nx-topbar-title">高级设置</div>
             </div>
             <div className="nx-adv-toolbar">
-              <div className="nx-adv-tabs" role="tablist" aria-label="高级设置分区">
+              <div className="nx-adv-tabs" role="tablist" aria-label="高级设置分区" ref={tabsRef} data-tabind>
+                <TabIndicator listRef={tabsRef} activeKey={activeTab} variant={uiMode === "classic" ? "pill" : "underline"}
+            className={uiMode === "classic" ? "nx-tab-ind--classic" : undefined} />
                 {visibleItems.map((item) => (
                   <button
                     key={item.key}
@@ -1383,6 +1388,7 @@ export function ProviderConfigPanel({
                     role="tab"
                     aria-selected={activeTab === item.key}
                     className={"nx-adv-tab" + (activeTab === item.key ? " on" : "")}
+                    data-tab-key={item.key}
                     onClick={() => pickTab(item.key)}
                   >
                     {item.label}

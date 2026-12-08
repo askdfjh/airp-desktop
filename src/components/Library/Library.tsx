@@ -1,10 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ChevronRight, X } from "lucide-react";
 import { useUIStore } from "@/stores/uiStore";
 import { useCharacterStore } from "@/stores/characterStore";
 import { useWorldStore } from "@/stores/worldStore";
 import { registerBackHandler } from "@/lib/androidBack";
-import { Sheet } from "@/components/motion";
+import { Sheet, TabIndicator } from "@/components/motion";
 import type { Character } from "@/types";
 import type { WorldBook } from "@/types";
 
@@ -19,6 +19,7 @@ export function Library() {
   const books = useWorldStore((s) => s.books);
   const [detailChar, setDetailChar] = useState<Character | null>(null);
   const [detailBook, setDetailBook] = useState<WorldBook | null>(null);
+  const tabsRef = useRef<HTMLDivElement | null>(null);
 
   // Android 返回手势：先关详情，再交给外壳回书架
   useEffect(() => registerBackHandler(() => {
@@ -43,11 +44,12 @@ export function Library() {
         </div>
       </header>
       <div className="nx-page-scroll">
-        <div className="nx-tabs">
-          <button className={`nx-tab ${tab === "character" ? "on" : ""}`} onClick={() => setTab("character")}>
+        <div className="nx-tabs" ref={tabsRef} data-tabind>
+          <TabIndicator listRef={tabsRef} activeKey={tab} />
+          <button className={`nx-tab ${tab === "character" ? "on" : ""}`} data-tab-key="character" onClick={() => setTab("character")}>
             角色 · {characters.length}
           </button>
-          <button className={`nx-tab ${tab === "world" ? "on" : ""}`} onClick={() => setTab("world")}>
+          <button className={`nx-tab ${tab === "world" ? "on" : ""}`} data-tab-key="world" onClick={() => setTab("world")}>
             世界 · {books.length}
           </button>
         </div>

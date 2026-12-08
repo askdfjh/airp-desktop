@@ -88,6 +88,8 @@ interface UIState {
   longStoryHint: { sessionId: string } | null;
   setLongStoryHint: (p: { sessionId: string } | null) => void;
   toast: string | null;
+  /** 每次 notify 自增：让提示条能分清「换了一条」还是「还是那条」 */
+  toastId: number;
   toastAction: "settings" | null;
   notify: (msg: string, action?: "settings" | null) => void;
   // Onboarding state
@@ -255,9 +257,10 @@ export const useUIStore = create<UIState>()(
       longStoryHint: null,
       setLongStoryHint: (p) => set({ longStoryHint: p }),
       toast: null,
+      toastId: 0,
       toastAction: null,
       notify: (msg, action) => {
-        set({ toast: msg, toastAction: action ?? null });
+        set((s) => ({ toast: msg, toastId: s.toastId + 1, toastAction: action ?? null }));
         if (toastTimer) clearTimeout(toastTimer);
         toastTimer = setTimeout(() => set({ toast: null, toastAction: null }), 2200);
       },

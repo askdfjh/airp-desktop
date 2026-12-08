@@ -41,24 +41,7 @@ export function MessageActions({
   const btnRef = useRef<HTMLButtonElement>(null);
   // UI6-5：Android 上消息菜单改成底部弹层，支持下滑关闭
   const isAndroid = typeof navigator !== "undefined" && /Android/i.test(navigator.userAgent);
-  const sheetRef = useRef<HTMLDivElement>(null);
-  const dragY = useRef<number | null>(null);
-  const onSheetTouchStart = (e: React.TouchEvent) => {
-    dragY.current = e.touches[0]?.clientY ?? null;
-  };
-  const onSheetTouchMove = (e: React.TouchEvent) => {
-    if (dragY.current == null || !sheetRef.current) return;
-    const dy = Math.max(0, (e.touches[0]?.clientY ?? dragY.current) - dragY.current);
-    sheetRef.current.style.transform = dy > 0 ? `translateY(${dy}px)` : "";
-  };
-  const onSheetTouchEnd = (e: React.TouchEvent) => {
-    const start = dragY.current;
-    dragY.current = null;
-    if (!sheetRef.current) return;
-    sheetRef.current.style.transform = "";
-    const dy = start == null ? 0 : (e.changedTouches[0]?.clientY ?? start) - start;
-    if (dy > 56) onOpenChange(false);
-  };
+
 
   const itemNodes = items.map((it) => (
     <div key={it.label}>
@@ -105,23 +88,14 @@ export function MessageActions({
           className="nx-msg-menu nx-msg-menu--sheet"
           maskClassName="nx-sheetmask"
           role="menu"
-          initialFocus={sheetRef}
+
         >
-          <div
-            ref={sheetRef}
-            tabIndex={-1}
-            onTouchStart={onSheetTouchStart}
-            onTouchMove={onSheetTouchMove}
-            onTouchEnd={onSheetTouchEnd}
-          >
-            <div className="nx-sheet-handle" />
-            {preview && (
-              <div className="nx-sheet-preview">
-                <p className="nx-sheet-preview-text">{preview}</p>
-              </div>
-            )}
-            {itemNodes}
-          </div>
+          {preview && (
+            <div className="nx-sheet-preview">
+              <p className="nx-sheet-preview-text">{preview}</p>
+            </div>
+          )}
+          {itemNodes}
         </Sheet>
       ) : (
         <Popover

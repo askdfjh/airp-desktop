@@ -8,6 +8,7 @@ import { AutoInput } from "@/lib/autoGrow";
 import type { Character, CharacterArc, CharacterCard } from "@/types";
 import { EditDialog } from "@/components/Layout/EditDialog";
 import { UndoToast } from "@/components/Layout/UndoToast";
+import { useFlipList } from "@/hooks/useFlipList";
 import { registerPendingWrite } from "@/lib/pendingWrites";
 
 function formatTime(ts: number): string {
@@ -54,6 +55,13 @@ export function CharacterPanel({ simple = false }: { simple?: boolean }) {
   const [pendingDelId, setPendingDelId] = useState<string | null>(null);
   const [undoMsg, setUndoMsg] = useState<{ text: string; run: () => void } | null>(null);
   const pendingTimerRef = useRef<{ id: string; timer: number; unregister: () => void } | null>(null);
+  // M3-1：三个列表各自 FLIP（我的角色 / 提取角色卡 / 回收站）
+  const charListRef = useRef<HTMLDivElement | null>(null);
+  const cardListRef = useRef<HTMLDivElement | null>(null);
+  const trashListRef = useRef<HTMLDivElement | null>(null);
+  const charFlip = useFlipList(charListRef);
+  const cardFlip = useFlipList(cardListRef);
+  const trashFlip = useFlipList(trashListRef);
 
   const setCreateMode = useUIStore((s) => s.setCreateMode);
   const openCreateMode = () => {
@@ -138,6 +146,8 @@ export function CharacterPanel({ simple = false }: { simple?: boolean }) {
   const handleDelete = async (id: string) => {
     const c = characters.find(x => x.id === id);
     if (!c) return;
+    charFlip.capture();
+    trashFlip.capture();
     if (!simple) {
       if (!confirm(`确定删除角色「${c.name}」？`)) return;
       await removeCharacter(id);
@@ -162,6 +172,7 @@ export function CharacterPanel({ simple = false }: { simple?: boolean }) {
     setUndoMsg({
       text: `已删除角色「${c.name}」`,
       run: () => {
+        charFlip.capture();
         const p = pendingTimerRef.current;
         if (p && p.id === id) {
           window.clearTimeout(p.timer);
@@ -322,6 +333,7 @@ export function CharacterPanel({ simple = false }: { simple?: boolean }) {
                     const isSelected = selectedChars.has(c.id);
                     return (
                       <div key={c.id}
+                        data-flip-key={c.id}
                         onClick={() => { toggleChar(c.id); }}
                         className={"nx-pick" + (isSelected ? " on" : "")}>
                         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
@@ -342,7 +354,7 @@ export function CharacterPanel({ simple = false }: { simple?: boolean }) {
               )}
 
               {myChars.length > 0 && (
-                <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                <div ref={charListRef} className="nx-flip-list" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                   <div style={{ fontSize: 11, fontWeight: 600, color: "var(--seed-muted)", textTransform: "uppercase", letterSpacing: "0.06em", padding: "2px 2px 0" }}>
                     我的角色 · {myChars.length}
                   </div>
@@ -350,6 +362,7 @@ export function CharacterPanel({ simple = false }: { simple?: boolean }) {
                     const isSelected = selectedChars.has(c.id);
                     return (
                       <div key={c.id}
+                        data-flip-key={c.id}
                         onClick={() => { toggleChar(c.id); }}
                         className={"nx-pick" + (isSelected ? " on" : "")}>
                         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
@@ -410,14 +423,14 @@ export function CharacterPanel({ simple = false }: { simple?: boolean }) {
         )}
 
         {viewTab === "extracted" && (
-          <div style={{ flex: 1, overflowY: "auto", display: "flex", flexDirection: "column", gap: 8 }}>
+          <div ref={cardListRef} className="nx-flip-list" style={{ flex: 1, overflowY: "auto", display: "flex", flexDirection: "column", gap: 8 }}>
             {extractedCards.length === 0 && (
               <div style={{ padding: "30px 12px", textAlign: "center", color: "var(--seed-muted)", fontSize: "var(--fs-12)" }}>
                 暂无提取角色卡。{simple ? "故事写长以后，整理时会自动记录出场的重要角色。" : "对话足够长时点击底栏「保存记忆」，将自动记录出场的重要角色。"}
               </div>
             )}
             {extractedCards.map((c) => (
-              <div key={c.id} style={{ padding: 12, borderRadius: 14, background: "var(--seed-surface)", border: "1px solid var(--seed-border)", display: "flex", flexDirection: "column", gap: 8 }}>
+              <div key={c.id} data-flip-key={c.id} style={{ padding: 12, borderRadius: 14, background: "var(--seed-surface)", border: "1px solid var(--seed-border)", display: "flex", flexDirection: "column", gap: 8 }}>
                 <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
                   <span style={{ fontSize: 13, flexShrink: 0 }}>{c.emoji || "🎭"}</span>
                   <span style={{ fontSize: "var(--fs-12)", fontWeight: 600, color: "var(--seed-fg)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{c.name}</span>
@@ -457,14 +470,14 @@ export function CharacterPanel({ simple = false }: { simple?: boolean }) {
         )}
 
         {viewTab === "trash" && (
-          <div style={{ flex: 1, overflowY: "auto", display: "flex", flexDirection: "column", gap: 8 }}>
+          <div ref={trashListRef} className="nx-flip-list" style={{ flex: 1, overflowY: "auto", display: "flex", flexDirection: "column", gap: 8 }}>
             {trashCards.length === 0 && (
               <div style={{ padding: "30px 12px", textAlign: "center", color: "var(--seed-muted)", fontSize: "var(--fs-12)" }}>
                 回收站为空。删除角色卡后将在这里保留 30 天。
               </div>
             )}
             {trashCards.map((c) => (
-              <div key={c.id} style={{ padding: 12, borderRadius: 14, background: "var(--seed-surface)", border: "1px solid var(--seed-border)", display: "flex", flexDirection: "column", gap: 8 }}>
+              <div key={c.id} data-flip-key={c.id} style={{ padding: 12, borderRadius: 14, background: "var(--seed-surface)", border: "1px solid var(--seed-border)", display: "flex", flexDirection: "column", gap: 8 }}>
                 <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
                   <span style={{ fontSize: 14, flexShrink: 0 }}>{c.emoji || "🎭"}</span>
                   <span style={{ fontSize: "var(--fs-12)", fontWeight: 600, color: "var(--seed-fg)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flex: 1 }}>{c.name}</span>
@@ -477,13 +490,17 @@ export function CharacterPanel({ simple = false }: { simple?: boolean }) {
                 </div>
                 <div style={{ display: "flex", gap: 6, justifyContent: "flex-end" }}>
                   <button
-                    onClick={() => restoreCardFromTrash(c.id)}
+                    onClick={() => {
+                      trashFlip.capture();
+                      cardFlip.capture();
+                      void restoreCardFromTrash(c.id);
+                    }}
                     style={{ padding: "5px 12px", borderRadius: 8, fontSize: "var(--fs-11)", fontFamily: "inherit", color: "var(--seed-accent)", background: "var(--seed-accent-bg)", border: "1px solid color-mix(in srgb, var(--seed-accent) 40%, transparent)", cursor: "pointer" }}
                   >
                     恢复
                   </button>
                   <button
-                    onClick={() => { if (confirm(`彻底删除角色「${c.name}」？此操作不可恢复，相关绑定将一并清除。`)) purgeCardFromTrash(c.id); }}
+                    onClick={() => { if (confirm(`彻底删除角色「${c.name}」？此操作不可恢复，相关绑定将一并清除。`)) { trashFlip.capture(); void purgeCardFromTrash(c.id); } }}
                     style={{ padding: "5px 12px", borderRadius: 8, fontSize: "var(--fs-11)", fontFamily: "inherit", color: "var(--danger)", background: "transparent", border: "1px solid var(--seed-border)", cursor: "pointer" }}
                   >
                     彻底删除
@@ -624,9 +641,12 @@ export function CharacterPanel({ simple = false }: { simple?: boolean }) {
         )}
       </div>
 
-      {undoMsg && (
-        <UndoToast message={undoMsg.text} onUndo={undoMsg.run} onClose={() => setUndoMsg(null)} />
-      )}
+      <UndoToast
+        open={!!undoMsg}
+        message={undoMsg?.text ?? ""}
+        onUndo={() => undoMsg?.run()}
+        onClose={() => setUndoMsg(null)}
+      />
 
       <EditDialog
         open={!!editTarget}

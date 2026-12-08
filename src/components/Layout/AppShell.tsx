@@ -18,7 +18,7 @@ import { DialogueNovel } from "@/components/Chat/DialogueNovel";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { ConfirmDialog } from "@/components/Layout/ConfirmDialog";
 import { isAndroid, registerBackHandler, dispatchBack } from "@/lib/androidBack";
-import { OverlayHost, Sheet, Overlay, RouteTransition } from "@/components/motion";
+import { OverlayHost, Sheet, Overlay, RouteTransition, TabIndicator, Toast } from "@/components/motion";
 import { screenKeyOf } from "@/lib/motion/navDirection";
 import { TitleBar } from "@/components/Layout/TitleBar";
 import { CreateModeView } from "@/components/Create/CreateModeView";
@@ -33,6 +33,7 @@ import { installContextMenuGuard } from "@/lib/contextMenu";
 import { flushSync } from "react-dom";
 import { configureHero, logHeroCapability, markHeroSource } from "@/lib/motion/heroTransition";
 import { startMotionPrefSync } from "@/lib/motion/motionPref";
+import { startKeyboardSync } from "@/lib/motion/keyboardInset";
 
 // M2b：共享元素过渡要 React 同步刷新 DOM 才能截到新画面
 configureHero({ flush: (fn) => flushSync(fn) });
@@ -68,6 +69,7 @@ export function AppShell() {
   const showModeIntro = useUIStore((s) => s.showModeIntro);
   const readerFont = useUIStore((s) => s.readerFont);
   const uiToast = useUIStore((s) => s.toast);
+  const uiToastId = useUIStore((s) => s.toastId);
   const simpleRoute = useUIStore((s) => s.simpleRoute);
   const setSimpleRoute = useUIStore((s) => s.setSimpleRoute);
   const openSettings = useUIStore((s) => s.openSettings);
@@ -109,6 +111,7 @@ export function AppShell() {
   const connectOpen = !!connectRequest;
   const [dbReady, setDbReady] = useState<boolean | null>(null);
   const [showExitConfirm, setShowExitConfirm] = useState(false);
+  const railNavRef = useRef<HTMLElement | null>(null);
   const exitConfirmRef = useRef(false);
   const lastBackRef = useRef(0);
 
@@ -292,8 +295,7 @@ export function AppShell() {
 
   useEffect(() => {
     if (!isAndroid) return;
-    let disposed = false;
-    let unlisten: (() => void) | undefined;
+    let disposed = false;    let unlisten: (() => void) | undefined;
     import("@tauri-apps/api/app").then(({ onBackButtonPress }) => {
       if (disposed) return;
       onBackButtonPress(async () => {
@@ -459,6 +461,9 @@ export function AppShell() {
     );
   }, []);
 
+  // M4-3：键盘占位（只在 Android 上启动），算出 --kbd-inset / data-kbd / data-kbd-mode
+  useEffect(() => startKeyboardSync(), []);
+
   const chatRoute = simpleRoute === "chat";  // 页面转场：当前应显示的页面 + 底栏是否滑下去（对话页不显示底栏）
   const screenKey = screenKeyOf({ simpleRoute, settingsOpen });
   const tabbarHidden = chatRoute && !settingsOpen;
@@ -538,9 +543,10 @@ export function AppShell() {
 
       {/* 桌面侧栏 */}
       <aside className="nr-rail">
-        <nav className="nr-rail-nav">
+        <nav className="nr-rail-nav" ref={railNavRef} data-tabind>
+          <TabIndicator listRef={railNavRef} activeKey={navKey} orientation="vertical" variant="pill" className="nx-tab-ind--rail" />
           {NAV_ITEMS.map(({ key, label, icon: Icon }) => (
-            <button key={key} className={navKey === key ? "on" : ""} onClick={() => goNav(key)}
+            <button key={key} data-tab-key={key} className={navKey === key ? "on" : ""} onClick={() => goNav(key)}
               onMouseDown={(e) => e.button === 1 && e.preventDefault()}>
               <Icon size={19} strokeWidth={1.7} />
               {label}
@@ -576,14 +582,14 @@ export function AppShell() {
           inert={tabbarHidden || undefined}
         >
           {NAV_ITEMS.map(({ key, label, icon: Icon }) => (
-            <button key={key} className={navKey === key ? "on" : ""} onClick={() => goNav(key)}>
+            <button key={key} data-tab-key={key} className={navKey === key ? "on" : ""} onClick={() => goNav(key)}>
               <span className="nr-tab-icon"><Icon size={21} strokeWidth={navKey === key ? 2 : 1.7} /></span>
               {label}
             </button>
           ))}
         </nav>
 
-        {uiToast && <div className="nx-globaltoast" role="status">{uiToast}</div>}
+        <Toast open={!!uiToast} toastKey={uiToastId} className="nx-globaltoast" role="status">{uiToast ?? ""}</Toast>
       </main>
 
       <ModeIntroSheet open={showModeIntro && !settingsOpen} />

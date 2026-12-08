@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { Globe, Trash2, Edit3, FileText, Copy, Search, Wand2 } from "lucide-react";
 import { useWorldStore } from "@/stores/worldStore";
 import { useUIStore } from "@/stores/uiStore";
@@ -7,6 +7,7 @@ import { AutoTextarea, AutoInput } from "@/lib/autoGrow";
 import type { WorldBook, WorldBookEntry, PromptRole } from "@/types";
 import { defaultPromptInjection } from "@/lib/promptInjectionConfig";
 import { UndoToast } from "@/components/Layout/UndoToast";
+import { useFlipList } from "@/hooks/useFlipList";
 
 function injectionForEntry(entry: WorldBookEntry) {
   return entry.injection ?? {
@@ -43,8 +44,15 @@ export function WorldPanel({ simple = false }: { simple?: boolean }) {
   const [editingEntry, setEditingEntry] = useState<WorldBookEntry | null>(null);
   // UI6-3（简洁素材库）：删除世界直接进回收站，给 5 秒撤销
   const [undoBook, setUndoBook] = useState<{ text: string; run: () => void } | null>(null);
+  // M3-1：世界列表与回收站的 FLIP
+  const bookListRef = useRef<HTMLDivElement | null>(null);
+  const bookTrashRef = useRef<HTMLDivElement | null>(null);
+  const bookFlip = useFlipList(bookListRef);
+  const bookTrashFlip = useFlipList(bookTrashRef);
 
   const handleRemoveBook = async (book: WorldBook) => {
+    bookFlip.capture();
+    bookTrashFlip.capture();
     await removeBook(book.id);
     await loadTrashFromDb();
     if (!simple) return;
@@ -58,7 +66,11 @@ export function WorldPanel({ simple = false }: { simple?: boolean }) {
     setUndoBook({
       text: `已删除世界「${book.name}」`,
       run: () => {
-        if (trash) void restoreBookFromTrash(trash.id);
+        if (trash) {
+          bookFlip.capture();
+          bookTrashFlip.capture();
+          void restoreBookFromTrash(trash.id);
+        }
         setUndoBook(null);
       },
     });
@@ -211,6 +223,7 @@ export function WorldPanel({ simple = false }: { simple?: boolean }) {
                     const isSelected = selectedBookId === book.id;
                     return (
                       <div key={book.id}
+                        data-flip-key={book.id}
                         onClick={() => selectBook(book.id)}
                         className={"nx-pick" + (isSelected ? " on" : "")}>
                         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
@@ -229,7 +242,7 @@ export function WorldPanel({ simple = false }: { simple?: boolean }) {
                             </div>
                           </div>
                           <button
-                            onClick={(e) => { e.stopPropagation(); duplicateBook(book.id); }}
+                            onClick={(e) => { e.stopPropagation(); bookFlip.capture(); duplicateBook(book.id); }}
                             title="复制副本（可编辑）"
                             aria-label="复制副本"
                             style={iconBtn}
@@ -251,7 +264,7 @@ export function WorldPanel({ simple = false }: { simple?: boolean }) {
               )}
 
               {myBooks.length > 0 && (
-                <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                <div ref={bookListRef} className="nx-flip-list" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                   <div style={{ fontSize: "var(--fs-11)", fontWeight: 600, color: "var(--seed-muted)", textTransform: "uppercase", letterSpacing: "0.06em", padding: "2px 2px 0" }}>
                     我的{simple ? "世界" : "规则书"} · {myBooks.length}
                   </div>
@@ -260,6 +273,7 @@ export function WorldPanel({ simple = false }: { simple?: boolean }) {
                     const isSelected = selectedBookId === book.id;
                     return (
                       <div key={book.id}
+                        data-flip-key={book.id}
                         onClick={() => selectBook(book.id)}
                         className={"nx-pick" + (isSelected ? " on" : "")}>
                         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
@@ -325,7 +339,7 @@ export function WorldPanel({ simple = false }: { simple?: boolean }) {
           </>
         ) : (
           /* Trash list */
-          <div style={{ flex: 1, overflowY: "auto", display: "flex", flexDirection: "column", gap: 8 }}>
+          <div ref={bookTrashRef} className="nx-flip-list" style={{ flex: 1, overflowY: "auto", display: "flex", flexDirection: "column", gap: 8 }}>
             {trashBooks.length === 0 && (
               <div style={{ padding: "30px 12px", textAlign: "center", color: "var(--seed-muted)", fontSize: "var(--fs-12)" }}>
                 回收站为空。删除{simple ? "世界" : "规则书"}后将在这里保留 30 天。
@@ -339,15 +353,15 @@ export function WorldPanel({ simple = false }: { simple?: boolean }) {
               } catch { /* ignore */ }
               const daysLeft = Math.max(0, Math.ceil((t.expiredAt - Date.now()) / 86400000));
               return (
-                <div key={t.id} style={{ padding: 12, borderRadius: 14, background: "var(--seed-surface)", border: "1px solid var(--seed-border)", display: "flex", flexDirection: "column", gap: 8 }}>
+                <div key={t.id} data-flip-key={t.id} style={{ padding: 12, borderRadius: 14, background: "var(--seed-surface)", border: "1px solid var(--seed-border)", display: "flex", flexDirection: "column", gap: 8 }}>
                   <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
                     <Globe size={12} style={{ color: "var(--seed-muted)", flexShrink: 0 }} />
                     <span style={{ fontSize: "var(--fs-12)", fontWeight: 600, color: "var(--seed-fg)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flex: 1 }}>{name}</span>
                     <span style={{ fontSize: "var(--fs-10)", color: "var(--seed-muted)", flexShrink: 0 }}>剩余 {daysLeft} 天</span>
                   </div>
                   <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
-                    <button onClick={() => restoreBookFromTrash(t.id)} style={btnAccent}>恢复</button>
-                    <button onClick={() => { if (confirm(`彻底删除「${name}」？此操作不可恢复。`)) purgeBookFromTrash(t.id); }} style={btnDanger}>彻底删除</button>
+                    <button onClick={() => { bookFlip.capture(); bookTrashFlip.capture(); void restoreBookFromTrash(t.id); }} style={btnAccent}>恢复</button>
+                    <button onClick={() => { if (confirm(`彻底删除「${name}」？此操作不可恢复。`)) { bookTrashFlip.capture(); void purgeBookFromTrash(t.id); } }} style={btnDanger}>彻底删除</button>
                   </div>
                 </div>
               );
@@ -526,9 +540,12 @@ export function WorldPanel({ simple = false }: { simple?: boolean }) {
         )}
       </div>
 
-      {undoBook && (
-        <UndoToast message={undoBook.text} onUndo={undoBook.run} onClose={() => setUndoBook(null)} />
-      )}
+      <UndoToast
+        open={!!undoBook}
+        message={undoBook?.text ?? ""}
+        onUndo={() => undoBook?.run()}
+        onClose={() => setUndoBook(null)}
+      />
     </div>
   );
 }

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import { Toast } from "@/components/motion";
 import { ChevronRight, MessageSquare, MoreHorizontal, Search, Sparkles, Star, Trash2, Undo2, X } from "lucide-react";
 import { useSessionStore } from "@/stores/sessionStore";
 import { useUIStore } from "@/stores/uiStore";
@@ -10,6 +10,7 @@ import { takePendingGroupUndo } from "@/lib/groupUndo";
 import { registerBackHandler } from "@/lib/androidBack";
 import { ctxHandler } from "@/lib/contextMenu";
 import { longPressHandlers } from "@/hooks/useLongPress";
+import { useFlipList } from "@/hooks/useFlipList";
 import { Sheet } from "@/components/motion";
 import { markHeroSource } from "@/lib/motion/heroTransition";
 
@@ -68,6 +69,13 @@ export function Bookshelf() {
     | null
   >(null);
   const undoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // M3-1：删除 / 撤销 / 收藏后的列表增删重排
+  const shelfListRef = useRef<HTMLDivElement | null>(null);
+  const trashListRef = useRef<HTMLDivElement | null>(null);
+  const shelfFlip = useFlipList(shelfListRef);
+  const trashFlip = useFlipList(trashListRef);
+  // M3-2：只有“刚收藏的那一行”才让星标弹一下
+  const [justFavoritedKey, setJustFavoritedKey] = useState<string | null>(null);
   // 继续阅读卡片：最近一卷的章节号与最后一段正文（按需从库里读一次）
   const [preview, setPreview] = useState<Record<string, { chapterNo: number; text: string }>>({});
 
@@ -142,6 +150,8 @@ export function Bookshelf() {
 
   const handleDelete = (g: StoryGroup) => {
     setMenuKey(null);
+    shelfFlip.capture();
+    trashFlip.capture();
     const ids = removeGroup(g.key);
     if (ids.length === 0) return;
     if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
@@ -151,6 +161,8 @@ export function Bookshelf() {
 
   const handleUndo = () => {
     if (!undo) return;
+    shelfFlip.capture();
+    trashFlip.capture();
     if (undo.kind === "delete") {
       restoreGroup(undo.ids);
       // 撤销时把删除时自动取消的收藏一起恢复，保证「完整恢复」
@@ -165,7 +177,9 @@ export function Bookshelf() {
   /** UI6-3：移出收藏不弹确认，给 5 秒撤销 */
   const handleToggleFavorite = (g: StoryGroup) => {
     const next = !g.favorite;
+    shelfFlip.capture();
     favoriteGroup(g.key, next);
+    setJustFavoritedKey(next ? g.key : null);
     setMenuKey(null);
     if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
     if (next) {
@@ -335,12 +349,14 @@ export function Bookshelf() {
                 </div>
               )}
 
+              <div className="nx-flip-list" ref={shelfListRef}>
               {shown.map((g) => (
                 <div
                   key={g.key}
                   className="nx-row"
                   role="button"
                   tabIndex={0}
+                  data-flip-key={g.key}
                   data-vt-group={g.key}
                   onClick={(e) => openGroup(g, e.currentTarget)}
                   onKeyDown={(e) => {
@@ -352,7 +368,16 @@ export function Bookshelf() {
                   <span className="nx-row-ic">{g.kind === "story" ? g.title.slice(0, 1) : <MessageSquare size={15} />}</span>
                   <span className="nx-row-b">
                     <span className="nx-row-t">
-                      {g.favorite && <Star size={13} className="nx-row-star" />}
+                      {g.favorite && (
+                        <Star
+                          size={13}
+                          className="nx-row-star"
+                          data-just-favorited={justFavoritedKey === g.key ? "" : undefined}
+                          onAnimationEnd={() => {
+                            if (justFavoritedKey === g.key) setJustFavoritedKey(null);
+                          }}
+                        />
+                      )}
                       <span className="nx-row-t-text" data-vt-part="title">{g.title}</span>
                     </span>
                     <span className="nx-row-m">
@@ -372,6 +397,7 @@ export function Bookshelf() {
                   </button>
                 </div>
               ))}
+              </div>
               {shown.length === 0 && (
                 <div className="nx-list-empty">
                   <p className="nx-muted">没有找到相关的故事</p>
@@ -388,8 +414,9 @@ export function Bookshelf() {
                   <div className="nx-sec-head">
                     <span>最近删除 · 30 天内可以恢复</span>
                   </div>
+                  <div className="nx-flip-list" ref={trashListRef}>
                   {trashGroups.map((g) => (
-                    <div key={g.key} className="nx-row nx-row--static">
+                    <div key={g.key} className="nx-row nx-row--static" data-flip-key={g.key}>
                       <span className="nx-row-ic"><Trash2 size={16} /></span>
                       <span className="nx-row-b">
                         <span className="nx-row-t">{g.title}</span>
@@ -397,12 +424,18 @@ export function Bookshelf() {
                       </span>
                       <button
                         className="nx-btn nx-btn--text nx-row-restore"
-                        onClick={() => restoreGroup(g.volumes.map((v) => v.id))}
+                        onClick={() => {
+                          // 恢复：回收站这一行淡出，同时书架列表里那本淡入
+                          trashFlip.capture();
+                          shelfFlip.capture();
+                          restoreGroup(g.volumes.map((v) => v.id));
+                        }}
                       >
                         恢复
                       </button>
                     </div>
                   ))}
+                  </div>
                 </div>
               )}
             </>
@@ -475,9 +508,14 @@ export function Bookshelf() {
         </div>
       </Sheet>
 
-      {undo &&
-        createPortal(
-          <div className="nx-toast" role="status">
+      <Toast
+        open={!!undo}
+        toastKey={undo ? `${undo.kind}:${undo.title}` : ""}
+        className="nx-toast"
+        role="status"
+      >
+        {undo && (
+          <>
             <span>
               {undo.kind === "delete"
                 ? `已删除「${undo.title}」${undo.hadFavorite ? "（已取消收藏）" : ""}`
@@ -486,9 +524,9 @@ export function Bookshelf() {
             <button className="nx-toast-undo" onClick={handleUndo}>
               <Undo2 size={14} /> 撤销
             </button>
-          </div>,
-          document.body,
+          </>
         )}
+      </Toast>
     </div>
   );
 }

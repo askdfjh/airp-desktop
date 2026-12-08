@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect } from "react";
 import { useContextMenuStore } from "@/stores/contextMenuStore";
 import { isTouchDevice } from "@/hooks/useLongPress";
 import { Popover, Sheet } from "@/components/motion";
@@ -11,8 +11,6 @@ import { Popover, Sheet } from "@/components/motion";
  */
 export function ContextMenuHost() {
   const { open, x, y, items, source, preview, hide } = useContextMenuStore();
-  const sheetRef = useRef<HTMLDivElement>(null);
-  const dragY = useRef<number | null>(null);
   const sheetMode = isTouchDevice || source === "longpress";
 
   // 滚动时直接关掉（菜单会脱锚）
@@ -57,37 +55,15 @@ export function ContextMenuHost() {
         className="nx-ctx nx-ctx--sheet"
         maskClassName="nx-ctx-mask"
         role="menu"
-        initialFocus={sheetRef}
+
       >
-        <div
-          ref={sheetRef}
-          tabIndex={-1}
-          onTouchStart={(e) => {
-            dragY.current = e.touches[0]?.clientY ?? null;
-          }}
-          onTouchMove={(e) => {
-            if (dragY.current == null || !sheetRef.current) return;
-            const dy = Math.max(0, (e.touches[0]?.clientY ?? dragY.current) - dragY.current);
-            sheetRef.current.style.transform = dy > 0 ? `translateY(${dy}px)` : "";
-          }}
-          onTouchEnd={(e) => {
-            const start = dragY.current;
-            dragY.current = null;
-            if (!sheetRef.current) return;
-            sheetRef.current.style.transform = "";
-            const dy = start == null ? 0 : (e.changedTouches[0]?.clientY ?? start) - start;
-            if (dy > 56) hide();
-          }}
-        >
-          <div className="nx-sheet-handle" />
-          {preview && (
-            <div className="nx-sheet-preview">
-              <span className="nx-sheet-preview-label">这一段</span>
-              <p className="nx-sheet-preview-text">{preview}</p>
-            </div>
-          )}
-          {nodes}
-        </div>
+        {preview && (
+          <div className="nx-sheet-preview">
+            <span className="nx-sheet-preview-label">这一段</span>
+            <p className="nx-sheet-preview-text">{preview}</p>
+          </div>
+        )}
+        {nodes}
       </Sheet>
     );
   }

@@ -10,6 +10,7 @@ import { screenKeyOf, type ScreenKey } from "./navDirection";
 import { expectChat, isChatBusy, waitChatReady, currentChatKey } from "./chatReady";
 import { setNextRouteInstant } from "./instantRoute";
 import { isAndroid } from "@/lib/androidBack";
+import { isKeyboardOpen } from "./keyboardInset";
 import { logInfo, logWarn } from "@/lib/appLog";
 import { isReducedMotion } from "./motionPref";
 import type { SimpleRoute } from "@/stores/uiStore";
@@ -339,8 +340,8 @@ function reducedMotionNow(): boolean {
 }
 
 function keyboardOpenNow(): boolean {
-  if (typeof window === "undefined" || !window.visualViewport) return false;
-  return window.visualViewport.height < window.innerHeight * 0.8;
+  // M4-3：统一走基准高度算法，窗口跟着缩小（A 情况）时也能判断出来
+  return isKeyboardOpen();
 }
 
 /**

@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, ChevronRight, Search } from "lucide-react";
 import { useUIStore } from "@/stores/uiStore";
 import { registerBackHandler } from "@/lib/androidBack";
 import { ProviderConfigPanel } from "./ProviderConfig";
+import { TabIndicator } from "@/components/motion";
 
 /** 高级设置里的标签页键（与 ProviderConfig 的 NavKey 一致） */
 type AdvTab = "models" | "character" | "world" | "generation" | "tools" | "plugins" | "data" | "about";
@@ -49,6 +50,8 @@ const SEARCH_INDEX: Array<{ label: string; tab: AdvTab; keywords: string }> = [
  */
 export function AdvancedSettings({ onBack }: { onBack: () => void }) {
   const [tab, setTab] = useState<AdvTab>("models");
+  const uiMode = useUIStore((s) => s.uiMode);
+  const tabsRef = useRef<HTMLDivElement | null>(null);
   const [query, setQuery] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
   const advNoteSeen = useUIStore((s) => s.advNoteSeen);
@@ -140,7 +143,9 @@ export function AdvancedSettings({ onBack }: { onBack: () => void }) {
       )}
 
       <div className="nx-adv-toolbar">
-        <div className="nx-adv-tabs" role="tablist" aria-label="高级设置分区">
+        <div className="nx-adv-tabs" role="tablist" aria-label="高级设置分区" ref={tabsRef} data-tabind>
+          <TabIndicator listRef={tabsRef} activeKey={tab} variant={uiMode === "classic" ? "pill" : "underline"}
+            className={uiMode === "classic" ? "nx-tab-ind--classic" : undefined} />
           {ADV_TABS.map((t) => (
             <button
               key={t.key}
@@ -148,6 +153,7 @@ export function AdvancedSettings({ onBack }: { onBack: () => void }) {
               role="tab"
               aria-selected={tab === t.key}
               className={"nx-adv-tab" + (tab === t.key ? " on" : "")}
+              data-tab-key={t.key}
               onClick={() => setTab(t.key)}
             >
               {t.label}

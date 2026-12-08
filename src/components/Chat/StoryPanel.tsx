@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { X, MapPin, Clock, Users, Sparkles, BookOpen, Link2, Check } from "lucide-react";
 import type { Message, Session } from "@/types";
 import { parseSceneAnalysis } from "@/lib/sceneAnalyzer";
@@ -7,7 +7,7 @@ import { useWorldStore } from "@/stores/worldStore";
 import { useGenerationStore } from "@/stores/generationStore";
 import { useSessionStore, ensureSessionHydrated } from "@/stores/sessionStore";
 import { useUIStore } from "@/stores/uiStore";
-import { Drawer } from "@/components/motion";
+import { Drawer, TabIndicator } from "@/components/motion";
 import { resolveAutoStyleForSession } from "@/lib/styleMatcher";
 
 type Tab = "scene" | "cast" | "world" | "style";
@@ -35,6 +35,7 @@ export function StoryPanel({
   onClose: () => void;
 }) {
   const [tab, setTab] = useState<Tab>("scene");
+  const tabsRef = useRef<HTMLDivElement | null>(null);
   const [cast, setCast] = useState<CastItem[]>([]);
   const [castOpen, setCastOpen] = useState<string | null>(null);
   const activeBook = useWorldStore((s) => s.activeBook);
@@ -130,7 +131,8 @@ export function StoryPanel({
           </button>
         </div>
 
-        <div className="nx-tabs nx-panel-tabs">
+        <div className="nx-tabs nx-panel-tabs" ref={tabsRef} data-tabind>
+          <TabIndicator listRef={tabsRef} activeKey={tab} />
           {([
             ["scene", "当前场景"],
             ["cast", "出场角色"],
@@ -141,6 +143,7 @@ export function StoryPanel({
               key={k}
               type="button"
               className={"nx-tab" + (tab === k ? " on" : "")}
+              data-tab-key={k}
               onClick={() => setTab(k)}
             >
               {label}

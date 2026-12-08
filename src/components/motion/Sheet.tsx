@@ -1,5 +1,6 @@
 import type { CSSProperties, ReactNode } from "react";
 import { Overlay } from "./Overlay";
+import { isAndroid } from "@/lib/androidBack";
 
 export interface SheetProps {
   open: boolean;
@@ -17,6 +18,10 @@ export interface SheetProps {
   surface?: boolean;
   initialFocus?: React.RefObject<HTMLElement | null>;
   onExited?: () => void;
+  /** 是否可以拖动关闭（M4-2）：默认 Android 上为 true，桌面 false */
+  draggable?: boolean;
+  /** 是否显示把手：默认跟 draggable 一致 */
+  handle?: boolean;
   children: ReactNode;
 }
 
@@ -35,8 +40,12 @@ export function Sheet({
   surface = true,
   initialFocus,
   onExited,
+  draggable,
+  handle,
   children,
 }: SheetProps) {
+  const canDrag = dismissible === false ? false : draggable ?? isAndroid;
+  const showHandle = handle ?? canDrag;
   return (
     <Overlay
       open={open}
@@ -53,8 +62,11 @@ export function Sheet({
       surface={surface}
       initialFocus={initialFocus}
       onExited={onExited}
+      draggable={canDrag}
     >
+      {showHandle && !top && <div className="nx-sheet-handle" data-sheet-handle />}
       {children}
+      {showHandle && top && <div className="nx-sheet-handle nx-sheet-handle--bottom" data-sheet-handle />}
     </Overlay>
   );
 }

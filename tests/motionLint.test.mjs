@@ -224,7 +224,7 @@ test("startViewTransition 只能出现在 heroTransition.ts", () => {
 
 test("will-change / willChange 只能写在 motion.css 的状态选择器里", () => {
   const hits = [];
-  const animNeedles = ["[data-state=", "[data-transitioning]", "[data-vt"];
+  const animNeedles = ["[data-state=", "[data-transitioning]", "[data-vt", "[data-flipping", "[data-dragging"];
   for (const f of files) {
     const lines = readFileSync(f, "utf8").split("\n");
     lines.forEach((line, i) => {
@@ -324,4 +324,73 @@ test("“必须一直动”的两份类名清单必须一致", () => {
       .sort()
       .join(",");
   assert.equal(norm(notBlock[1]), norm(isBlock[1]), "两份“正在加载”清单不一致，改一处必须同步另一处");
+});
+
+// ---------------- M3 追加：元素动画回归约束 ----------------
+
+test("Web Animations（element.animate）只能出现在 lib/motion 与 TabIndicator", () => {
+  const ALLOW = new Set(["components/motion/TabIndicator.tsx", "components/motion/useSheetDrag.ts"]);
+  const hits = [];
+  for (const f of files.filter((p) => p.endsWith(".tsx") || p.endsWith(".ts"))) {
+    const lines = readFileSync(f, "utf8").split("\n");
+    lines.forEach((line, i) => {
+      if (!/\.animate\(/.test(line)) return;
+      if (line.trim().startsWith("//")) return;
+      const name = rel(f);
+      if (!name.startsWith("lib/motion/") && !ALLOW.has(name)) {
+        hits.push(`${name}:${i + 1}: ${line.trim()}（命令式动画只走 lib/motion 的封装或 TabIndicator）`);
+      }
+    });
+  }
+  assert.equal(hits.length, 0, `element.animate 只能在一处封装\n${hits.join("\n")}`);
+});
+
+test("提示条只能由 Toast 原语渲染，不再手写 div", () => {
+  const TOAST_CLASSES = ["nx-toast", "nx-globaltoast", "nx-slowbar"];
+  const hits = [];
+  for (const f of files.filter((p) => p.endsWith(".tsx"))) {
+    if (rel(f).startsWith("components/motion/")) continue;
+    const lines = readFileSync(f, "utf8").split("\n");
+    lines.forEach((line, i) => {
+      if (!/<div[^>]*className=/.test(line)) return;
+      for (const c of TOAST_CLASSES) {
+        if (line.includes(c)) hits.push(`${rel(f)}:${i + 1}: ${line.trim()}（${c} 交给 components/motion/Toast 渲染）`);
+      }
+    });
+  }
+  assert.equal(hits.length, 0, `提示条不再手写容器\n${hits.join("\n")}`);
+});
+
+// ---------------- M4 追加：手势与键盘回归约束 ----------------
+
+test("touchmove / onTouchMove 只在动效原语与长按里出现", () => {
+  const hits = [];
+  for (const f of files.filter((p) => p.endsWith(".tsx") || p.endsWith(".ts"))) {
+    const name = rel(f);
+    if (name.startsWith("components/motion/") || name === "hooks/useLongPress.ts" || name === "main.tsx") continue;
+    // 长按菜单的触摸处理由 useLongPress 提供，业务组件只是把它挂到元素上
+    if (readFileSync(f, "utf8").includes("LongPress")) continue;
+    const lines = readFileSync(f, "utf8").split("\n");
+    lines.forEach((line, i) => {
+      if (line.trim().startsWith("//") || line.trim().startsWith("*")) return;
+      if (/addEventListener\(\s*["']touchmove["']/.test(line) || /\bonTouchMove\b/.test(line)) {
+        hits.push(`${name}:${i + 1}: ${line.trim()}（拖动手势统一走 components/motion/useSheetDrag）`);
+      }
+    });
+  }
+  assert.equal(hits.length, 0, `touchmove 只能出现在动效原语里\n${hits.join("\n")}`);
+});
+
+test("visualViewport 只在 lib/motion/keyboardInset.ts 读取", () => {
+  const hits = [];
+  for (const f of files.filter((p) => p.endsWith(".tsx") || p.endsWith(".ts"))) {
+    const name = rel(f);
+    if (name === "lib/motion/keyboardInset.ts") continue;
+    const lines = readFileSync(f, "utf8").split("\n");
+    lines.forEach((line, i) => {
+      if (line.trim().startsWith("//") || line.trim().startsWith("*")) return;
+      if (/window\.visualViewport/.test(line)) hits.push(`${name}:${i + 1}: ${line.trim()}（键盘判断统一走 keyboardInset）`);
+    });
+  }
+  assert.equal(hits.length, 0, `visualViewport 只在一处读\n${hits.join("\n")}`);
 });

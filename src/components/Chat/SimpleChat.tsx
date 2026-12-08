@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import { X, RotateCcw, Sparkles } from "lucide-react";
 import { useChat } from "@/hooks/useChat";
 import { useSessionStore } from "@/stores/sessionStore";
 import { useUIStore } from "@/stores/uiStore";
 import { useProviderStore } from "@/stores/providerStore";
 import { ErrorCard } from "./ErrorCard";
+import { diffNewIds } from "@/lib/motion/newMessages";
+import { subscribeKeyboard } from "@/lib/motion/keyboardInset";
 import { openExternalUrl, topupUrlOf } from "@/lib/friendlyError";
 import { StreamingText } from "./StreamingText";
 import { renderNovelText } from "./NovelText";
@@ -22,7 +23,7 @@ import { ChatTips } from "./ChatTips";
 import { ModelSheet } from "./ModelSheet";
 import type { Attachment } from "./AttachmentPicker";
 import { ConfirmDialog } from "@/components/Layout/ConfirmDialog";
-import { Sheet } from "@/components/motion";
+import { Sheet, Toast } from "@/components/motion";
 import { parseSceneAnalysis, type SceneAnalysis } from "@/lib/sceneAnalyzer";
 import { groupSessions } from "@/lib/storyGroups";
 import { exportStoryToFile } from "@/lib/exportStory";
@@ -73,6 +74,9 @@ export function SimpleChat() {
 
   const { messages, streaming, busy, loadingMessages, getDeletePairIds, commitDeleteMessages, regenerate, editMessage, editAndSend, sendMessage, stopStreaming } = useChat();
 
+  const seenMsgIdsRef = useRef<Set<string>>(new Set());
+  const seenSessionRef = useRef<string | null>(null);
+  const [newMsgIds, setNewMsgIds] = useState<Set<string>>(new Set());
   const [input, setInput] = useState("");
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [storyOpen, setStoryOpen] = useState(false);
@@ -300,6 +304,22 @@ export function SimpleChat() {
     el.scrollTop = m.atBottom || m.streaming ? el.scrollHeight : m.top;
   }, [onChatRoute, streaming]);
 
+  // M3-6：新到的最后几条播一次进场；载入历史、切会话都不播
+  useEffect(() => {
+    if (loadingMessages) return;
+    const ids = messages.map((m) => m.id);
+    const sid = activeSession?.id ?? null;
+    if (sid !== seenSessionRef.current) {
+      seenSessionRef.current = sid;
+      seenMsgIdsRef.current = new Set(ids);
+      if (newMsgIds.size) setNewMsgIds(new Set());
+      return;
+    }
+    const fresh = diffNewIds(seenMsgIdsRef.current, ids);
+    seenMsgIdsRef.current = new Set(ids);
+    if (fresh.length) setNewMsgIds((cur) => new Set([...cur, ...fresh]));
+  }, [messages, loadingMessages, activeSession, newMsgIds.size]);
+
   // M2b-3.6：告诉过渡控制“现在打开的是哪本书、消息是否已经加载完”
   useLayoutEffect(() => {
     setChatReady(activeSession ? storyGroupKey(activeSession) : null, !!onChatRoute && !loadingMessages);
@@ -319,6 +339,15 @@ export function SimpleChat() {
     if (nearBottom || streaming) stickToBottom();
   }, [messages.length, streaming, loadingMessages, onChatRoute, stickToBottom]);
 
+  // M4-3：键盘弹出/收起时，原本停在底部的仍然贴着底部（不额外跳一次）
+  useEffect(() => {
+    return subscribeKeyboard(() => {
+      const el = scrollRef.current;
+      if (!el) return;
+      const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+      if (nearBottom) stickToBottom();
+    });
+  }, [stickToBottom]);
   // 搜索跳转：滚到目标消息并短暂高亮
   useEffect(() => {
     if (!targetMessageId) return;
@@ -666,6 +695,10 @@ export function SimpleChat() {
                 <div
                   key={m.id}
                   data-msg-id={m.id}
+                  data-msg-new={newMsgIds.has(m.id) ? "" : undefined}
+                  onAnimationEnd={() => {
+                    if (newMsgIds.has(m.id)) setNewMsgIds((cur) => { const n = new Set(cur); n.delete(m.id); return n; });
+                  }}
                   className={"nx-msg nx-msg--" + m.role + (highlight ? " nx-msg-highlight" : "")}
                   onMouseEnter={() => { if (!showActions) setMenuMsgId((cur) => (cur === null ? cur : cur)); }}
                   onContextMenu={ctxHandler(() => menuItemsFor(m))}
@@ -820,10 +853,10 @@ export function SimpleChat() {
       )}
 
       {waitSlow && !hasErrorMsg && !thinkingActive && (busy || openingPending) && (
-        <div className="nx-slowbar" role="status">
+        <Toast open={!!waitSlow} className="nx-slowbar" role="status">
           <span>还在想，网络或 AI 服务可能有点慢……</span>
           <button type="button" className="nx-linkbtn" onClick={requestStop}>先停下</button>
-        </div>
+        </Toast>
       )}
 
       {stopConfirm && (busy || streaming) && (
@@ -862,14 +895,14 @@ export function SimpleChat() {
         <ChatTips step={tipStep} onNext={nextChatTip} onSkip={finishChatTips} />
       )}
 
-      {undo &&
-        createPortal(
-          <div className="nx-toast" role="status">
+      <Toast open={!!undo} toastKey={undo?.title ?? ""} className="nx-toast" role="status">
+        {undo && (
+          <>
             <span>已删除「{undo.title}」</span>
             <button type="button" className="nx-toast-undo" onClick={handleUndoDelete}>撤销</button>
-          </div>,
-          document.body,
+          </>
         )}
+      </Toast>
 
       <Sheet
         open={renameOpen}
