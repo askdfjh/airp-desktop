@@ -41,6 +41,6 @@ src-tauri/icons_backup_*
 
 
 # 动效批次回报与验证截图（本地保留，不入库）
-docs/motion/
+docs/
 scripts/tmp-*.mjs
 scripts/probe-*.mjs
