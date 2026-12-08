@@ -554,7 +554,7 @@ function ActionBtn({
           border: "none",
           cursor: "pointer",
           padding: 0,
-          transition: "all 0.12s ease",
+          transition: "var(--tr-colors), transform var(--dur-fast) var(--ease-standard)",
         }}
         onMouseOver={(e) => {
           if (!active) e.currentTarget.style.background = "var(--bg-hover)";

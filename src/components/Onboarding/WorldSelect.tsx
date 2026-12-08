@@ -312,7 +312,7 @@ export function WorldSelect({ onRandomStart }: { onRandomStart?: (filter: WorldA
                 background: active ? "var(--seed-accent-bg)" : "transparent",
                 color: active ? "var(--seed-accent)" : "var(--seed-muted)",
                 border: active ? "1px solid color-mix(in srgb, var(--seed-accent) 40%, transparent)" : "1px solid var(--seed-border)",
-                transition: "all 0.15s",
+                transition: "var(--tr-colors), transform var(--dur-fast) var(--ease-standard)",
               }}
             >
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">{t.icon}</svg>

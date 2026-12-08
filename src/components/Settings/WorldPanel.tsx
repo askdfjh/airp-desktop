@@ -119,7 +119,7 @@ export function WorldPanel({ simple = false }: { simple?: boolean }) {
     cursor: "pointer", border: "none",
     background: active ? "var(--seed-accent)" : "transparent",
     color: active ? "#fff" : "var(--seed-muted)",
-    transition: "all 0.15s",
+    transition: "var(--tr-colors), transform var(--dur-fast) var(--ease-standard)",
   });
 
   // 统一按钮体系：主操作（紫色胶囊）/ 次操作（透明胶囊）/ 强调（紫色细边）/ 危险（红色细边）
@@ -132,21 +132,21 @@ export function WorldPanel({ simple = false }: { simple?: boolean }) {
   const btnSecondary: React.CSSProperties = {
     display: "inline-flex", alignItems: "center", gap: 5, padding: "7px 16px", borderRadius: 999,
     border: "1px solid var(--seed-border)", background: "transparent", color: "var(--seed-muted)",
-    fontSize: "var(--fs-11)", fontFamily: "inherit", cursor: "pointer", transition: "all 0.15s",
+    fontSize: "var(--fs-11)", fontFamily: "inherit", cursor: "pointer", transition: "var(--tr-colors), transform var(--dur-fast) var(--ease-standard)",
     flexShrink: 0,
   };
   const btnAccent: React.CSSProperties = {
     display: "inline-flex", alignItems: "center", gap: 5, padding: "6px 14px", borderRadius: 999,
     border: "1px solid color-mix(in srgb, var(--seed-accent) 40%, transparent)",
     background: "var(--seed-accent-bg)", color: "var(--seed-accent)", fontSize: "var(--fs-11)",
-    fontWeight: 500, fontFamily: "inherit", cursor: "pointer", transition: "all 0.15s",
+    fontWeight: 500, fontFamily: "inherit", cursor: "pointer", transition: "var(--tr-colors), transform var(--dur-fast) var(--ease-standard)",
     flexShrink: 0,
   };
   const btnDanger: React.CSSProperties = {
     display: "inline-flex", alignItems: "center", gap: 5, padding: "6px 14px", borderRadius: 999,
     border: "1px solid color-mix(in srgb, var(--danger) 35%, transparent)",
     background: "transparent", color: "var(--danger)", fontSize: "var(--fs-11)",
-    fontFamily: "inherit", cursor: "pointer", transition: "all 0.15s",
+    fontFamily: "inherit", cursor: "pointer", transition: "var(--tr-colors), transform var(--dur-fast) var(--ease-standard)",
     flexShrink: 0,
   };
   const iconBtn: React.CSSProperties = {

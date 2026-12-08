@@ -159,7 +159,7 @@ export function TemplatePicker({ open, onClose, onInsert, anchorRef }: TemplateP
                 background: showNewForm ? "var(--seed-accent-bg)" : "transparent",
                 color: showNewForm ? "var(--seed-accent)" : "var(--seed-muted)",
                 border: showNewForm ? "1px solid var(--seed-accent-border)" : "1px solid var(--seed-border)",
-                transition: "all 0.15s ease",
+                transition: "var(--tr-colors), transform var(--dur-fast) var(--ease-standard)",
               }}
             >
               <Plus size={11} /> 新建
@@ -281,7 +281,7 @@ export function TemplatePicker({ open, onClose, onInsert, anchorRef }: TemplateP
                 background: activeCategory === cat ? "var(--seed-accent-bg)" : "transparent",
                 color: activeCategory === cat ? "var(--seed-accent)" : "var(--seed-muted)",
                 border: activeCategory === cat ? "1px solid var(--seed-accent-border)" : "1px solid var(--seed-border)",
-                whiteSpace: "nowrap", transition: "all 0.15s ease", fontWeight: activeCategory === cat ? 600 : 400,
+                whiteSpace: "nowrap", transition: "var(--tr-colors), transform var(--dur-fast) var(--ease-standard)", fontWeight: activeCategory === cat ? 600 : 400,
               }}
             >
               {cat}

@@ -497,11 +497,10 @@ export function AppShell() {
             width: 30, height: 30, borderRadius: "50%",
             border: "2px solid var(--seed-accent)",
             borderTopColor: "transparent",
-            animation: "spin 0.8s linear infinite",
+            animation: "mo-spin 0.8s linear infinite",
           }} />
           <span style={{ fontSize: 12.5, color: "var(--seed-muted)", letterSpacing: "0.06em" }}>正在加载…</span>
         </div>
-        <style>{`@keyframes spin { to { transform: rotate(360deg); } }`}</style>
       </div>
     );
   }

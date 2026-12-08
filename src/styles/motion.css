@@ -1,0 +1,81 @@
+/* ============================================================
+ * 灵叙 Narra 动效参数（唯一来源）
+ * 规划：docs/motion/过渡动画重构规划 第三节
+ * 本文件必须在最后导入（main.tsx），让兼容层与“减少动态”规则生效。
+ * ============================================================ */
+:root {
+  /* 时长 */
+  --dur-instant: 80ms;   /* 按压反馈 */
+  --dur-fast:    140ms;  /* hover、小淡出、popover 关闭 */
+  --dur-base:    220ms;  /* popover 打开、列表项、toast */
+  --dur-medium:  280ms;  /* modal 打开、页面前进/后退 */
+  --dur-slow:    360ms;  /* 底部弹层打开、共享元素过渡 */
+
+  /* 缓动 */
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --ease-enter:    cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-exit:     cubic-bezier(0.4, 0, 1, 1);
+  --ease-sheet:    cubic-bezier(0.32, 0.72, 0, 1);
+  --ease-spring:   var(--ease-enter);
+
+  /* 位移 */
+  --shift-page-in:  24px;
+  --shift-page-out: 0px;
+  --shift-pop:      6px;
+  --scale-modal:    0.96;
+
+  /* 常用组合：只过渡颜色类属性（替代 transition: all） */
+  --tr-colors:
+    background-color var(--dur-fast) var(--ease-standard),
+    border-color     var(--dur-fast) var(--ease-standard),
+    color            var(--dur-fast) var(--ease-standard),
+    box-shadow       var(--dur-fast) var(--ease-standard),
+    opacity          var(--dur-fast) var(--ease-standard);
+
+  /* ---------- 兼容层：旧变量 → 新参数（M6 迁移完后删除） ---------- */
+  --motion-1: var(--dur-instant);
+  --motion-2: var(--dur-fast);
+  --motion-3: var(--dur-base);
+  --motion-4: var(--dur-medium);
+  --motion-5: var(--dur-slow);
+  --ease-out:    var(--ease-enter);
+  --ease-in:     var(--ease-exit);
+  --ease-drawer: var(--ease-sheet);
+  --anim-micro:    var(--dur-fast);
+  --anim-base:     var(--dur-base);
+  --anim-panel:    var(--dur-medium);
+  --anim-ease-out: var(--ease-enter);
+  --anim-ease-in:  var(--ease-exit);
+}
+
+/* Chromium 113+：用 linear() 模拟弹簧，增加“灵动感” */
+@supports (animation-timing-function: linear(0, 1)) {
+  :root {
+    --ease-spring: linear(0, 0.009, 0.035 2.1%, 0.141 4.4%, 0.723 12.9%, 0.938 16.7%,
+                          1.017 20.5%, 1.043 24.5%, 1.035 28.4%, 1.007 36%, 0.998 41.2%, 1);
+  }
+}
+
+/* Android 调参：页面横向推入 */
+[data-platform="android"] {
+  --shift-page-in:  100%;
+  --shift-page-out: -30%;
+}
+
+/* ---------- 通用 keyframes（统一用 mo- 前缀） ---------- */
+@keyframes mo-spin  { to { transform: rotate(360deg); } }
+@keyframes mo-pulse { 0%, 100% { opacity: 0.35; } 50% { opacity: 1; } }
+
+/* ---------- 减少动态（全项目只保留这一处，见 M0-5） ---------- */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    /* 把时长压到不可见，但保留 animationend / transitionend 事件，
+       依赖这些事件关闭的浮层才能正常关掉；不要改成 animation: none */
+    animation-duration: 0.01ms !important;
+    animation-delay: 0ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    transition-delay: 0ms !important;
+    scroll-behavior: auto !important;
+  }
+}

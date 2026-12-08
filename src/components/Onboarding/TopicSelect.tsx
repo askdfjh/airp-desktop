@@ -470,7 +470,7 @@ export function TopicSelect() {
                           : "1px solid var(--seed-border)",
                         color: isSelected ? "var(--seed-accent)" : "var(--seed-muted)",
                         fontWeight: isSelected ? 600 : 400,
-                        transition: "all 0.2s",
+                        transition: "var(--tr-colors), transform var(--dur-fast) var(--ease-standard)",
                       }}
                     >
                       {worldFoundationLabel(baseId)}

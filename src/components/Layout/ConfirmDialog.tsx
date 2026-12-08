@@ -90,7 +90,7 @@ export function ConfirmDialog({
               background: "transparent",
               border: "1px solid var(--seed-border)",
               cursor: "pointer",
-              transition: "all 0.15s",
+              transition: "var(--tr-colors), transform var(--dur-fast) var(--ease-standard)",
               minWidth: 100,
             }}
             onMouseEnter={(e) => {
@@ -115,7 +115,7 @@ export function ConfirmDialog({
               background: "var(--seed-accent)",
               color: "#fff",
               cursor: "pointer",
-              transition: "all 0.15s",
+              transition: "var(--tr-colors), transform var(--dur-fast) var(--ease-standard)",
               boxShadow: "0 0 16px var(--seed-accent-glow)",
               minWidth: 100,
             }}

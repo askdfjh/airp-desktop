@@ -266,7 +266,7 @@ export function CharacterPanel({ simple = false }: { simple?: boolean }) {
     cursor: "pointer", border: "none",
     background: active ? "var(--seed-accent)" : "transparent",
     color: active ? "#fff" : "var(--seed-muted)",
-    transition: "all 0.15s",
+    transition: "var(--tr-colors), transform var(--dur-fast) var(--ease-standard)",
   });
 
   return (

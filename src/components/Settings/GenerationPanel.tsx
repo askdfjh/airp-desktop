@@ -133,7 +133,7 @@ export function GenerationPanel() {
               background: p.id === activePresetId ? "var(--seed-accent-bg)" : "var(--seed-surface)",
               border: "1px solid " + (p.id === activePresetId ? "var(--seed-accent-border)" : "var(--seed-border)"),
               boxShadow: p.id === activePresetId ? "inset 3px 0 0 0 var(--seed-accent)" : "none",
-              transition: "all 0.12s ease",
+              transition: "var(--tr-colors), transform var(--dur-fast) var(--ease-standard)",
               display: "flex",
               flexDirection: "column",
               gap: 4,

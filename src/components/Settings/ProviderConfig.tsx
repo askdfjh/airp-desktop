@@ -445,7 +445,7 @@ function ModelsSection() {
                   background: isSelected ? 'var(--seed-accent-bg)' : 'transparent',
                   border: '1px solid transparent',
                   boxShadow: isSelected ? 'inset 3px 0 0 0 var(--seed-accent)' : 'none',
-                  marginBottom: 2, cursor: 'pointer', transition: 'all 0.12s ease',
+                  marginBottom: 2, cursor: 'pointer', transition: "var(--tr-colors), transform var(--dur-fast) var(--ease-standard)",
                 }}
                 onMouseEnter={(e) => { if (!isSelected) e.currentTarget.style.background = 'var(--seed-hover-bg)'; }}
                 onMouseLeave={(e) => { if (!isSelected) e.currentTarget.style.background = 'transparent'; }}

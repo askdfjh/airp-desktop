@@ -561,7 +561,7 @@ export function CreateModeView({ phase = "in" }: { phase?: AnimPhase }) {
                   }}
                 >
                   {generating ? (
-                    <><Loader2 size={14} style={{ animation: "spin 0.9s linear infinite" }} />停止</>
+                    <><Loader2 size={14} style={{ animation: "mo-spin 0.9s linear infinite" }} />停止</>
                   ) : (
                     <><Wand2 size={14} />生成{label}设定</>
                   )}
@@ -586,7 +586,7 @@ export function CreateModeView({ phase = "in" }: { phase?: AnimPhase }) {
                 }}
               >
                 {generating ? (
-                  <><Loader2 size={14} style={{ animation: "spin 0.9s linear infinite" }} />停止</>
+                  <><Loader2 size={14} style={{ animation: "mo-spin 0.9s linear infinite" }} />停止</>
                 ) : (
                   <><Wand2 size={14} />生成{label}设定</>
                 )}
@@ -667,8 +667,6 @@ export function CreateModeView({ phase = "in" }: { phase?: AnimPhase }) {
         </div>,
         document.body
       )}
-
-      <style>{`@keyframes spin { to { transform: rotate(360deg); } }`}</style>
     </div>
   );
 }

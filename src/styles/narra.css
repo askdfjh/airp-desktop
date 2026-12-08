@@ -5,6 +5,14 @@
    ============================================================ */
 
 /* ---------- 1. 设计变量 ---------- */
+/* 字体这两个 token 只挂在 :root 上：AppShell 会把 --reader-font 写进 html 的
+   inline style，如果 .theme-light（挂在 .nr-app）里也声明一次，就会把用户的
+   选择盖回默认宋体，字体设置永远不生效。 */
+:root {
+  --font: var(--nr-ui);
+  --reader-font: var(--nr-serif);
+}
+
 .theme-light,
 :root {
   --nr-ui: "HarmonyOS Sans SC", "MiSans", "PingFang SC", "Noto Sans SC", "Microsoft YaHei", system-ui, sans-serif;
@@ -42,23 +50,10 @@
   --nr-shadow-sheet: 0 -12px 44px rgba(16, 20, 18, 0.16);
   --nr-shadow-pop: 0 16px 44px rgba(16, 20, 18, 0.14);
 
-  --font: var(--nr-ui);
-  --reader-font: var(--nr-serif);
   --radius-sm: 8px;
   --radius-md: 10px;
   --radius-lg: 14px;
   --radius-xl: 18px;
-
-  /* ---------- 动效 token（5 档时长 + 4 条曲线，全站只用这套） ---------- */
-  --motion-1: 100ms;  /* 即时反馈：按下、图标变色 */
-  --motion-2: 140ms;  /* 小元素：hover 底色、边框、颜色 */
-  --motion-3: 200ms;  /* 标准容器：卡片、遮罩淡入 */
-  --motion-4: 260ms;  /* 页面/像素较大的位移：换页、面板推入 */
-  --motion-5: 300ms;  /* 底部大抽屉 */
-  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);   /* 入场：起步就快，收尾缓 */
-  --ease-in: cubic-bezier(0.4, 0, 1, 1);       /* 退场：急加速离场 */
-  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1); /* 屏幕内位移 */
-  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1); /* 抽屉/侧滑，带一点回弹感 */
 }
 
 .theme-dark {
@@ -184,7 +179,14 @@ body {
   animation: none;
 }
 /* 覆盖层页面（我的/设置）与普通页面共用同一条进场动画 */
-.nx-settings--page-in { animation: nr-screen-in var(--motion-4) var(--ease-drawer) backwards; }
+.nx-settings--page-in { animation: nr-cover-in var(--motion-4) var(--ease-drawer) backwards; }
+/* 覆盖层进场不做淡入：底下垫着书架，淡入会先透出书架，看起来像“闪一下书架页”。
+   改成纯位移，首帧就已经是实心页面。 */
+@keyframes nr-cover-in {
+  from { transform: translateY(10px); }
+  to { transform: none; }
+}
+.nx-settings.anim-init { opacity: 1; }
 .nx-settings--page-out { animation: nr-screen-out var(--motion-3) var(--ease-in) forwards; pointer-events: none; }
 
 /* 底部导航（手机 / 窄窗）：跟在内容后面，不遮挡页面底部的操作栏 */
@@ -424,7 +426,7 @@ body {
   font-family: var(--nr-ui);
   font-size: 12.5px;
   cursor: pointer;
-  transition: all var(--motion-2) var(--ease-out);
+  transition: var(--tr-colors), transform var(--dur-fast) var(--ease-standard);
 }
 
 @media (hover: hover) {
@@ -449,7 +451,7 @@ body {
   font-family: var(--nr-ui);
   font-size: 12.5px;
   cursor: pointer;
-  transition: all var(--motion-2) var(--ease-out);
+  transition: var(--tr-colors), transform var(--dur-fast) var(--ease-standard);
 }
 
 @media (hover: hover) {
@@ -485,9 +487,14 @@ body {
   border-radius: 50%;
   background: #fff;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.18);
-  transition: left var(--motion-3) var(--ease-drawer);
+  /* 用 transform 位移代替过渡 left：left 会触发重新布局，安卓上掉帧 */
+  transform: translateX(0);
+  transition: transform var(--dur-base) var(--ease-sheet);
 }
-.nx-switch.on .nx-switch-dot { left: calc(100% - 24px); }
+.nx-switch.on .nx-switch-dot {
+  /* 轨道 46 - 圆点 21 - 左右各 3 = 19px */
+  transform: translateX(19px);
+}
 
 /* ---------- 5. 书架 ---------- */
 .nx-shelf { background: var(--seed-bg); }
@@ -1599,7 +1606,7 @@ body {
   font-family: var(--nr-ui);
   font-size: 11.5px;
   cursor: pointer;
-  transition: all var(--motion-2) var(--ease-out);
+  transition: var(--tr-colors), transform var(--dur-fast) var(--ease-standard);
 }
 
 @media (hover: hover) {
@@ -1675,7 +1682,7 @@ body {
   line-height: 1.6;
   text-align: left;
   cursor: pointer;
-  transition: all var(--motion-2) var(--ease-out);
+  transition: var(--tr-colors), transform var(--dur-fast) var(--ease-standard);
 }
 
 @media (hover: hover) {
@@ -1700,8 +1707,8 @@ body {
 .nx-edit-ops { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
 
 .nx-opening { display: flex; align-items: center; gap: 8px; margin-bottom: 16px; font-size: 11.5px; color: var(--nr-ink-3); }
-.nx-opening-spinner { width: 10px; height: 10px; border: 2px solid var(--nr-ink-3); border-top-color: transparent; border-radius: 50%; animation: nx-spin 900ms linear infinite; }
-@keyframes nx-spin { to { transform: rotate(360deg); } }
+.nx-opening-spinner { width: 10px; height: 10px; border: 2px solid var(--nr-ink-3); border-top-color: transparent; border-radius: 50%; animation: mo-spin 900ms linear infinite; }
+
 
 .nx-chat-empty { padding: 68px 16px 32px; text-align: center; color: var(--nr-ink-3); }
 .nx-chat-empty h2 { margin: 0 0 8px; font-family: var(--nr-serif); font-size: 21px; font-weight: 600; color: var(--seed-fg); }
@@ -1940,8 +1947,8 @@ body {
 
 /* 章节进度 / 长故事提示 */
 .nx-chat-progress { flex: 0 0 auto; display: flex; align-items: center; gap: 8px; padding: 8px 18px; border-bottom: 1px solid var(--nr-line-soft); font-size: 11.5px; color: var(--nr-ink-3); }
-.nx-chat-progress-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--nr-accent); animation: nx-pulse 1.4s ease-in-out infinite; }
-@keyframes nx-pulse { 0%, 100% { opacity: 0.35; } 50% { opacity: 1; } }
+.nx-chat-progress-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--nr-accent); animation: mo-pulse 1.4s ease-in-out infinite; }
+
 .nx-longtip {
   display: flex;
   align-items: center;
@@ -2382,20 +2389,9 @@ body {
   cursor: pointer;
 }
 
-/* 焦点 / 减少动态 */
+/* 焦点 */
 :focus-visible { outline: 2px solid var(--nr-accent); outline-offset: 2px; }
-@media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after {
-    /* 保留动画事件（animationend/transitionend）以便依赖它们的浮层能正常关，
-       只把时长压到不可见，不用 animation:none 直接砍掉 */
-    animation-duration: 0.01ms !important;
-    animation-delay: 0ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
-    transition-delay: 0ms !important;
-    scroll-behavior: auto !important;
-  }
-}
+/* “减少动态”只在 src/styles/motion.css 里定义一处（M0-5） */
 
 /* ---------- 12. 页面骨架收口：未连接提示 + 行式排版 ---------- */
 /*

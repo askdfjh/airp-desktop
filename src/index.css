@@ -453,7 +453,7 @@ code { font-family:var(--font-mono); font-size:var(--fs-12); }
 .right-2 { right:8px; }
 .z-50 { z-index:50; }
 
-.tr-all { transition:all 0.15s ease; }
+.tr-all { transition: var(--tr-colors), transform var(--dur-fast) var(--ease-standard); }
 .tr-bg { transition:background-color 0.15s,color 0.15s,border-color 0.15s; }
 .tr-op { transition:opacity 0.15s; }
 .d150 { transition-duration:0.15s; }
@@ -539,7 +539,7 @@ button.ghost { background:transparent; border:none; padding:4px; border-radius:6
 button.ghost:hover { color:var(--seed-accent); }
 .btn-ghost{background:transparent;border:none;padding:4px;border-radius:6px;cursor:pointer;color:var(--seed-muted);transition:color .15s,background .15s;appearance:none}
 .btn-ghost:hover{color:var(--seed-accent);background:var(--seed-hover-bg)}
-.btn-ghost-accent{background:var(--seed-accent-bg);border:none;padding:6px 12px;border-radius:6px;cursor:pointer;color:var(--seed-accent);font-size:var(--fs-12);font-weight:500;transition:all .15s;appearance:none}
+.btn-ghost-accent{background:var(--seed-accent-bg);border:none;padding:6px 12px;border-radius:6px;cursor:pointer;color:var(--seed-accent);font-size:var(--fs-12);font-weight:500;transition: var(--tr-colors), transform var(--dur-fast) var(--ease-standard);appearance:none}
 .btn-ghost-accent:hover{background:color-mix(in srgb, var(--seed-accent) 15%, transparent)}
 /* 椤舵爮涓婚鎺у埗 - 浣跨敤涓婚鍙橀噺 + 姣涚幓鐠冩晥鏋?*/
 .header-dark {
@@ -572,21 +572,6 @@ button.ghost:hover { color:var(--seed-accent); }
 @keyframes seed-typing-pulse {
   0%, 60%, 100% { opacity: 0.2; transform: scale(0.8); }
   30% { opacity: 0.8; transform: scale(1); }
-}
-
-@keyframes seed-icon-pulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.7; }
-}
-
-@keyframes seed-slide-in-right {
-  from { opacity: 0; transform: translateX(40px); }
-  to { opacity: 1; transform: translateX(0); }
-}
-
-@keyframes seed-slide-out-left {
-  from { opacity: 1; transform: translateX(0); }
-  to { opacity: 0; transform: translateX(-40px); }
 }
 
 /* 鈺愨晲鈺?ONBOARDING LAYOUT 鈺愨晲鈺?*/
@@ -1027,7 +1012,7 @@ button.ghost:hover { color:var(--seed-accent); }
   background: var(--seed-input-bg);
   border: 1px solid var(--seed-border);
   cursor: pointer;
-  transition: all 0.12s ease;
+  transition: var(--tr-colors), transform var(--dur-fast) var(--ease-standard);
 }
 .seed-suggest-chip:hover:not(:disabled) {
   border-color: var(--seed-accent-border);
@@ -1176,7 +1161,7 @@ mark.seed-hl {
   color: var(--seed-muted);
   border-radius: 6px;
   cursor: pointer;
-  transition: all 0.12s ease;
+  transition: var(--tr-colors), transform var(--dur-fast) var(--ease-standard);
 }
 .seed-msg-action-btn:hover {
   background: var(--seed-hover-bg);
@@ -1254,7 +1239,7 @@ mark.seed-hl {
   font-size: 13px;
   font-weight: 500;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: var(--tr-colors), transform var(--dur-fast) var(--ease-standard);
 }
 .seed-edit-btn--cancel {
   background: transparent;
@@ -1452,7 +1437,7 @@ details > :not(summary) { margin-top: 6px; }
   border-radius: 50%;
   border: 2px solid color-mix(in srgb, var(--seed-accent) 25%, transparent);
   border-top-color: var(--seed-accent);
-  animation: seed-spin 0.8s linear infinite;
+  animation: mo-spin 0.8s linear infinite;
 }
 .seed-opening-check {
   display: inline-flex;
@@ -1463,9 +1448,6 @@ details > :not(summary) { margin-top: 6px; }
   border-radius: 50%;
   background: var(--seed-accent);
   color: #fff;
-}
-@keyframes seed-spin {
-  to { transform: rotate(360deg); }
 }
 
 /* Custom titlebar for undecorated window (decorations: false) */
@@ -2542,14 +2524,8 @@ details > :not(summary) { margin-top: 6px; }
    - 时长分级：菜单 < 弹窗 < 全屏面板
    - 进入用 --anim-ease-out（快起慢落），退出用 --anim-ease-in（干脆利落）
    - 退出动画类统一 pointer-events:none，防止动画期间重复点击
-   - 配合 useAnimatedVisibility hook 使用（负责延迟卸载） */
-:root {
-  --anim-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
-  --anim-ease-in: cubic-bezier(0.4, 0, 1, 1);
-  --anim-micro: 140ms;
-  --anim-base: 220ms;
-  --anim-panel: 300ms;
-}
+   - 配合 useAnimatedVisibility hook 使用（负责延迟卸载）
+   参数定义已迁移到 src/styles/motion.css（M0-1），这里只留使用处。 */
 
 /* --- 遮罩：纯淡入淡出 --- */
 /* init：挂载初始静止透明（不播动画），避免打开时闪现 */
@@ -2623,17 +2599,7 @@ details > :not(summary) { margin-top: 6px; }
 @keyframes anim-sheet-in-android  { from { opacity: 0; transform: translateY(28px); } to { opacity: 1; transform: translateY(0); } }
 @keyframes anim-sheet-out-android { from { opacity: 1; transform: translateY(0); } to { opacity: 0; transform: translateY(24px); } }
 
-/* --- 尊重系统"减少动态效果"：全部动画关闭（配合 hook 的 0ms 卸载）--- */
-@media (prefers-reduced-motion: reduce) {
-  .anim-overlay-in, .anim-overlay-out,
-  .anim-modal-in, .anim-modal-out,
-  .anim-sheet-in, .anim-sheet-out,
-  .anim-pop-in, .anim-pop-out,
-  .anim-drawer-in, .anim-drawer-out,
-  .anim-content-in, .anim-content-out {
-    animation: none;
-  }
-}
+/* “减少动态”只在 src/styles/motion.css 里定义一处（M0-5） */
 
 /* --- 附件选择器样式 --- */
 .seed-attachment-picker {
@@ -2797,13 +2763,9 @@ details > :not(summary) { margin-top: 6px; }
 }
 
 .seed-spin {
-  animation: seed-spin 1s linear infinite;
+  animation: mo-spin 1s linear infinite;
 }
 
-@keyframes seed-spin {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
-}
 
 /* --- 消息中的图片样式 --- */
 .seed-msg-images {
@@ -3176,10 +3138,9 @@ details > :not(summary) { margin-top: 6px; }
   border-radius: 50%;
   border: 2px solid var(--seed-accent-border);
   border-top-color: var(--seed-accent);
-  animation: nx-spin 0.8s linear infinite;
+  animation: mo-spin 0.8s linear infinite;
   flex: 0 0 auto;
 }
-@keyframes nx-spin { to { transform: rotate(360deg); } }
 
 /* 成功卡片（原型 .ok-card） */
 .nx-okcard {
@@ -3442,10 +3403,7 @@ details > :not(summary) { margin-top: 6px; }
 .nx-connectbanner--flow ~ .seed-onboarding .seed-onboarding-content { padding-top: 116px !important; }
 
 /* 底部引导弹窗进出场（配 useAnimatedVisibility 240ms） */
-.nx-sheet-in { animation: nx-sheet-up 240ms ease-out both; }
-.nx-sheet-out { animation: nx-sheet-down 200ms ease-in both; }
-@keyframes nx-sheet-up { from { transform: translateY(100%); } to { transform: translateY(0); } }
-@keyframes nx-sheet-down { from { transform: translateY(0); } to { transform: translateY(100%); } }
+
 
 /* ===== 第 3 批：书架 / 快速开始 / 素材库（规范 UI3-4/UI3-5/UI3-7） ===== */
 .nx-page { display: flex; flex-direction: column; height: 100%; min-height: 0; background: var(--seed-bg); color: var(--seed-fg); font-family: var(--font); }
@@ -3609,8 +3567,7 @@ details > :not(summary) { margin-top: 6px; }
 
 /* 整理进度 */
 .nx-chat-progress { flex: 0 0 auto; display: flex; align-items: center; gap: 8px; padding: 8px 14px; font-size: 12px; color: var(--seed-muted); border-bottom: 1px solid var(--seed-border); }
-.nx-chat-progress-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--seed-accent); animation: nx-pulse 1.4s ease-in-out infinite; }
-@keyframes nx-pulse { 0%,100% { opacity: .35; } 50% { opacity: 1; } }
+.nx-chat-progress-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--seed-accent); animation: mo-pulse 1.4s ease-in-out infinite; }
 
 /* ---- 正文区 ---- */
 .nx-chat-scroll { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; -webkit-overflow-scrolling: touch; }
@@ -3619,7 +3576,6 @@ details > :not(summary) { margin-top: 6px; }
 .nx-vol-divider { margin: 6px 0 22px; text-align: center; font-size: 12px; letter-spacing: .18em; color: var(--seed-muted); }
 .nx-msg { position: relative; margin-bottom: 22px; }
 .nx-msg-highlight, .nx-msg-jump { animation: nx-msg-flash 1.6s ease-out; border-radius: 10px; }
-@keyframes nx-msg-flash { from { background: var(--seed-accent-bg); } to { background: transparent; } }
 
 .nx-msg-ai { position: relative; }
 .nx-msg-head { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
@@ -3638,10 +3594,6 @@ details > :not(summary) { margin-top: 6px; }
 
 .nx-typing { display: inline-flex; align-items: center; gap: 6px; color: var(--seed-muted); font-size: 13px; padding: 6px 0; }
 .nx-dots { display: inline-flex; gap: 3px; }
-.nx-dots i { width: 4px; height: 4px; border-radius: 50%; background: currentColor; animation: nx-dot 1.2s infinite; }
-.nx-dots i:nth-child(2) { animation-delay: .2s; }
-.nx-dots i:nth-child(3) { animation-delay: .4s; }
-@keyframes nx-dot { 0%,100% { opacity: .25; transform: translateY(0); } 50% { opacity: 1; transform: translateY(-2px); } }
 
 .nx-msg-tools { margin: 8px 0 0; font-size: 11.5px; color: var(--seed-muted); }
 .nx-msg-images { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 0; }
@@ -3681,8 +3633,7 @@ details > :not(summary) { margin-top: 6px; }
 .nx-edit-ops { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
 
 .nx-opening { display: flex; align-items: center; gap: 8px; margin-bottom: 16px; font-size: 12px; color: var(--seed-muted); }
-.nx-opening-spinner { width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--seed-muted); border-top-color: transparent; animation: nx-spin 900ms linear infinite; }
-@keyframes nx-spin { to { transform: rotate(360deg); } }
+.nx-opening-spinner { width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--seed-muted); border-top-color: transparent; animation: mo-spin 900ms linear infinite; }
 
 .nx-chat-empty { text-align: center; padding: 72px 16px 32px; color: var(--seed-muted); }
 .nx-chat-empty h2 { margin: 0 0 8px; font-size: 20px; font-weight: 600; color: var(--seed-fg); }
@@ -3848,7 +3799,7 @@ details > :not(summary) { margin-top: 6px; }
 .nx-set-label { flex: 1; min-width: 120px; font-size: 14px; color: var(--seed-fg); display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .nx-set-custom { padding: 1px 6px; border-radius: 6px; background: var(--seed-hover-bg); border: 1px solid var(--seed-border); color: var(--seed-muted); font-size: 10.5px; font-weight: 400; }
 .nx-set-seg { display: flex; flex-wrap: wrap; gap: 6px; flex: 0 0 auto; }
-.nx-set-seg button { height: 40px; min-width: 48px; padding: 0 13px; border-radius: 10px; border: 1px solid var(--seed-border); background: transparent; color: var(--seed-muted); font-size: 13px; font-family: inherit; cursor: pointer; transition: all .12s ease; }
+.nx-set-seg button { height: 40px; min-width: 48px; padding: 0 13px; border-radius: 10px; border: 1px solid var(--seed-border); background: transparent; color: var(--seed-muted); font-size: 13px; font-family: inherit; cursor: pointer; transition: var(--tr-colors), transform var(--dur-fast) var(--ease-standard); }
 .nx-set-seg button.on { color: var(--seed-fg); border-color: var(--seed-accent-border); background: var(--seed-hover-bg); }
 .nx-set-seg button:hover { color: var(--seed-fg); }
 .nx-set-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--seed-border); flex: 0 0 auto; }
@@ -3882,8 +3833,8 @@ details > :not(summary) { margin-top: 6px; }
 /* 开关 */
 .nx-switch { width: 46px; height: 26px; flex: 0 0 auto; position: relative; border: none; border-radius: 13px; padding: 0; background: var(--seed-border); cursor: pointer; transition: background .2s ease; }
 .nx-switch.on { background: var(--seed-accent); }
-.nx-switch-dot { position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.25); transition: left .2s ease; }
-.nx-switch.on .nx-switch-dot { left: calc(100% - 23px); }
+.nx-switch-dot { position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.25); transform: translateX(0); transition: transform var(--dur-base) var(--ease-sheet); }
+.nx-switch.on .nx-switch-dot { transform: translateX(20px); }
 
 /* 高级设置 */
 .nx-adv-head { flex: 0 0 auto; padding: 12px 24px 14px; border-bottom: 1px solid var(--seed-border); }
@@ -4122,14 +4073,7 @@ details > :not(summary) { margin-top: 6px; }
 /* 文本输入不画焦点框（会变成套在圆角容器里的直角方框）：改由容器 focus-within 表现 */
 input:focus-visible, textarea:focus-visible, [contenteditable="true"]:focus-visible { outline: none; }
 .nx-btn:focus-visible, .nx-iconbtn:focus-visible, .nx-msg-morebtn:focus-visible { outline-offset: 3px; }
-@media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after {
-    animation-duration: .01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: .01ms !important;
-    scroll-behavior: auto !important;
-  }
-}
+/* “减少动态”只在 src/styles/motion.css 里定义一处（M0-5） */
 
 @media (max-width: 1099px) {
   .nx-chatroute--wide { margin-left: 0; width: 100%; }
