@@ -119,6 +119,11 @@ export function Overlay({
     onClose();
   }, [dragApi, onClose]);
 
+  // R5：退场中途被重新打开（exiting → entering，不卸载）时，清掉上一次拖动留下的起点与时长
+  useEffect(() => {
+    if (state === "entering") dragApi.reset();
+  }, [state, dragApi]);
+
   // 内容缓存：关闭后父组件常立刻把数据清空，退场期间要还能画出内容
   const contentRef = useRef<ReactNode>(children);
   if (open) contentRef.current = children;

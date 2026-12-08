@@ -14,6 +14,12 @@ function cssMs(name: string, fallback: number): number {
   return raw.endsWith("ms") ? n : n * 1000;
 }
 
+/** 缓动曲线也走 CSS 变量（`--ease-spring` 在支持 linear() 时是弹簧曲线） */
+function cssEase(name: string, fallback: string): string {
+  const raw = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  return raw || fallback;
+}
+
 /** 从触点往上找第一个能纵向滚动的祖先，读它的 scrollTop */
 function scrollEdge(el: HTMLElement, side: "bottom" | "top"): boolean {
   let node: HTMLElement | null = el;
@@ -33,6 +39,8 @@ function scrollEdge(el: HTMLElement, side: "bottom" | "top"): boolean {
 export interface SheetDragApi {
   /** 关闭前调用：正在拖动时把当前位置交给退场动画，避免先跳回原位 */
   beforeClose: () => void;
+  /** 重新进场时清除上一次拖动留下的起点/时长，避免退场从旧位置开始 */
+  reset: () => void;
 }
 
 export function useSheetDrag(opts: {
@@ -47,14 +55,29 @@ export function useSheetDrag(opts: {
   onCloseRef.current = onClose;
   const dragRef = useRef<{ offset: number; samples: DragSample[]; height: number } | null>(null);
 
-  const api = useRef<SheetDragApi>({ beforeClose: () => undefined });
+  const api = useRef<SheetDragApi>({ beforeClose: () => undefined, reset: () => undefined });
+
+  /** R5：清掉「从拖动位置开始退场」留下的起点与缩短后的时长 */
+  api.current.reset = () => {
+    const el = getEl();
+    if (!el) return;
+    el.style.removeProperty("--mo-from-y");
+    el.style.removeProperty("animation-duration");
+    el.style.removeProperty("transform");
+    const scrim = el.parentElement;
+    if (scrim) {
+      scrim.style.removeProperty("--mo-from-opacity");
+      scrim.style.removeProperty("animation-duration");
+      scrim.style.removeProperty("opacity");
+    }
+  };
 
   api.current.beforeClose = () => {
     const el = getEl();
     const drag = dragRef.current;
     if (!el || !drag || drag.offset <= 0) return;
     applyFromPosition(el, side, drag.offset, 1 - (0.6 * drag.offset) / Math.max(1, drag.height));
-    el.style.transform = "";
+    // R3：不再清行内 transform，退场动画会盖过它，避免中间一帧跳回原位
     dragRef.current = null;
   };
 
@@ -145,24 +168,36 @@ export function useSheetDrag(opts: {
       const velocity = velocityOf(used) * (side === "bottom" ? 1 : -1);
       const decision = releaseDecision({ offset, height, velocity });
 
-      if (decision === "snap" || isReducedMotion()) {
+      if (decision === "snap") {
+        // R2：先判决策，再判要不要播放弹回动画；减少动态时直接归位，但关闭阈值仍然有效
         if (isReducedMotion()) {
           resetStyles();
           dragRef.current = null;
-          if (decided === "drag") offset = 0;
           return;
         }
         const from = shiftOf(offset, side);
+        const dur = cssMs("--dur-base", 220);
+        const ease = cssEase("--ease-spring", "cubic-bezier(0.16, 1, 0.3, 1)");
         el.style.transition = "";
         const anim = el.animate(
           [{ transform: `translate3d(0, ${from}px, 0)` }, { transform: "none" }],
-          { duration: cssMs("--dur-base", 220), easing: "cubic-bezier(0.16, 1, 0.3, 1)", fill: "both" },
+          { duration: dur, easing: ease, fill: "forwards" },
         );
-        if (scrim) {
-          const op = scrim.style.opacity || "1";
-          scrim.animate([{ opacity: op }, { opacity: "1" }], { duration: cssMs("--dur-base", 220), fill: "both" });
-        }
-        anim.finished.catch(() => undefined).then(() => resetStyles());
+        const scrimAnim = scrim
+          ? scrim.animate([{ opacity: scrim.style.opacity || "1" }, { opacity: "1" }], {
+              duration: dur,
+              easing: ease,
+              fill: "forwards",
+            })
+          : null;
+        // R1：结束后既清行内样式、又把动画 cancel 掉，不留任何保持着终态的 Animation
+        anim.finished
+          .catch(() => undefined)
+          .then(() => {
+            resetStyles();
+            anim.cancel();
+            scrimAnim?.cancel();
+          });
         dragRef.current = null;
         return;
       }
@@ -174,15 +209,11 @@ export function useSheetDrag(opts: {
       applyFromPosition(el, side, offset, opacity);
       el.style.animationDuration = `${Math.round(dur)}ms`;
       if (scrim) scrim.style.animationDuration = `${Math.round(dur)}ms`;
-      if (isReducedMotion()) {
-        // 减少动态：保留行内 transform，M5 规则会把退场换成原地淡出，不会跳回原位
-        el.style.transition = "";
-      } else {
-        el.style.transition = "";
-        el.style.transform = "";
-      }
+      // R3：两种情况都不清行内 transform；CSS 退场动画优先级更高，会从这里接着滑走。
+      // 元素卸载时才由清理函数 resetStyles() 收尾。
+      el.style.transition = "";
       dragRef.current = null;
-      onClose();
+      onCloseRef.current();
     };
 
     const onEnd = () => finish();
@@ -204,7 +235,6 @@ export function useSheetDrag(opts: {
 
     };
     // onClose 只通过 onCloseRef 取最新值，故意不进依赖（否则每次渲染都会重挂监听，拖动会断）
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [enabled, side, getEl]);
 
   return api.current;
