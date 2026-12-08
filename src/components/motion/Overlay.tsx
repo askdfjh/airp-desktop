@@ -32,6 +32,12 @@ export interface OverlayProps {
   maskClassName?: string;
   contentStyle?: CSSProperties;
   maskStyle?: CSSProperties;
+  /**
+   * 内容元素本身是否就是“面板”（M5-1：Android 下刷实色底、去毛玻璃）。
+   * 传 false 用于“外层透明容器 + 里面才是面板”的结构，别把整块底板刷成实色。
+   * 默认 true。
+   */
+  surface?: boolean;
   role?: string;
   ariaModal?: boolean;
   /** 遮罩层 z-index（默认沿用 className 里的值） */
@@ -72,6 +78,7 @@ export function Overlay({
   maskClassName,
   contentStyle,
   maskStyle,
+  surface = true,
   role,
   ariaModal,
   zIndex,
@@ -225,7 +232,7 @@ export function Overlay({
     >
       <div
         ref={ref}
-        className={className ? `${className} nr-mo-surface` : "nr-mo-surface"}
+        className={[className, surface ? "nr-mo-surface" : ""].filter(Boolean).join(" ") || undefined}
         data-mo={mo}
         data-state={state}
         data-owned={idRef.current}

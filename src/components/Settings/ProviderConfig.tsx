@@ -68,7 +68,7 @@ export function PresetIcon({ type, size = 28, selected = false }: { type: Provid
 
 function StatusDot({ status }: { status: ConnectionStatus }) {
   if (status === "checking") {
-    return <Loader2 data-motion-essential size={10} style={{ color: "#f59e0b", animation: "spin 1s linear infinite" }} />;
+    return <Loader2 data-motion-essential size={10} style={{ color: "#f59e0b", animation: "mo-spin 1s linear infinite" }} />;
   }
   const colorMap: Record<string, string> = {
     unknown: "#9ca3af",
@@ -727,7 +727,7 @@ function ProviderDetail({
                 className="seed-btn-secondary"
                 style={{ padding: '5px 14px', fontSize: 'var(--fs-11)' }}
               >
-                {status === 'checking' ? <Loader2 data-motion-essential size={11} style={{ animation: 'spin 1s linear infinite' }} /> : <Wifi size={11} />}
+                {status === 'checking' ? <Loader2 data-motion-essential size={11} style={{ animation: 'mo-spin 1s linear infinite' }} /> : <Wifi size={11} />}
                 检测
               </button>
               <StatusDot status={status} />
@@ -1109,7 +1109,7 @@ function ProviderDetail({
             <div style={{ flex: 1, overflowY: 'auto', padding: 8 }}>
               {fetchingNow && (
                 <div style={{ padding: '30px 12px', textAlign: 'center', color: 'var(--seed-muted)' }}>
-                <Loader2 data-motion-essential size={18} style={{ margin: '0 auto 6px', animation: 'spin 1s linear infinite' }} />
+                <Loader2 data-motion-essential size={18} style={{ margin: '0 auto 6px', animation: 'mo-spin 1s linear infinite' }} />
                 <p style={{ fontSize: 'var(--fs-12)' }}>正在获取模型列表...</p>
                 </div>
               )}

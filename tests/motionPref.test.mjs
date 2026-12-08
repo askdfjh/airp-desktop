@@ -130,3 +130,50 @@ test("isSystemReduced / subscribeSystemMotion 跟着假 matchMedia 走", () => {
   env.mql.fire(!env.mql.matches);
   assert.equal(called, 1);
 });
+
+test("只有 motionPref 变化才重算（别的字段变化不该触碰根节点）", () => {
+  const { startMotionPrefSync } = mod;
+  // 假 store：和 AppShell 里的写法一样，只在 motionPref 变了才回调
+  const state = { motionPref: "reduced", other: 0 };
+  const listeners = new Set();
+  const store = {
+    getState: () => state,
+    set: (patch) => {
+      const prev = { ...state };
+      Object.assign(state, patch);
+      for (const fn of listeners) fn(state, prev);
+    },
+    subscribe: (fn) => {
+      listeners.add(fn);
+      return () => listeners.delete(fn);
+    },
+  };
+
+  let reads = 0;
+  const stop = startMotionPrefSync(
+    () => {
+      reads += 1;
+      return store.getState().motionPref;
+    },
+    (fn) =>
+      store.subscribe((s, prev) => {
+        if (s.motionPref !== prev.motionPref) fn();
+      }),
+  );
+  assert.equal(reads, 1);
+  assert.equal(globalThis.document.documentElement.dataset.motion, "reduced");
+
+  // 其他字段变化：不该重新读偏好、也不该重写根节点
+  store.set({ other: 1 });
+  store.set({ other: 2 });
+  assert.equal(reads, 1);
+
+  // 偏好真的变了：重算一次
+  store.set({ motionPref: "system" });
+  assert.equal(reads, 2);
+  // 当前假 matchMedia 是 reduce → 跟随系统仍是减少
+  assert.equal(globalThis.document.documentElement.dataset.motion, "reduced");
+
+  stop();
+  assert.equal(listeners.size, 0);
+});

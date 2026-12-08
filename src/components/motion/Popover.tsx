@@ -17,6 +17,8 @@ export interface PopoverProps {
   className?: string;
   maskClassName?: string;
   contentStyle?: CSSProperties;
+  /** 外层只是定位容器、里面才是面板时传 false（M5-1） */
+  surface?: boolean;
   labelledBy?: string;
   onExited?: () => void;
   children: ReactNode;
@@ -40,6 +42,7 @@ export function Popover({
   className,
   maskClassName = "nr-mo-mask nr-mo-mask--bare",
   contentStyle,
+  surface = true,
   labelledBy,
   onExited,
   children,
@@ -93,6 +96,7 @@ export function Popover({
       role="menu"
       labelledBy={labelledBy}
       contentStyle={{ ...style, ...contentStyle, ["--mo-origin" as string]: origin }}
+      surface={surface}
       onExited={onExited}
     >
       {children}

@@ -84,9 +84,10 @@ export function ChatHeader({
         onClose={() => setVolOpen(false)}
         anchor={volBtnRef.current}
         maxWidth={300}
+        surface={false}
         contentStyle={{ padding: 0, background: "transparent", border: "none", boxShadow: "none" }}
       >
-        <div className="nx-volpop">
+        <div className="nx-volpop nr-mo-surface">
           {volumes.map((v) => {
             const current = v.session.id === session.id;
             return (

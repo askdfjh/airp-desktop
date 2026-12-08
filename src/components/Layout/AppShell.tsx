@@ -451,7 +451,11 @@ export function AppShell() {
   useEffect(() => {
     return startMotionPrefSync(
       () => useUIStore.getState().motionPref,
-      (fn) => useUIStore.subscribe(fn),
+      // 只在「动画」偏好真的变了才重算，不然打字、切页面都会触发一次
+      (fn) =>
+        useUIStore.subscribe((s, prev) => {
+          if (s.motionPref !== prev.motionPref) fn();
+        }),
     );
   }, []);
 
@@ -500,6 +504,7 @@ export function AppShell() {
         maskClassName="nr-mo-mask nr-mo-mask--bare"
         zIndex={2450}
         className="nr-connect-full"
+        surface={false}
       >
         {connectRequest && <ConnectAI request={connectRequest} onFinished={handleConnectFinished} onCancel={handleConnectCancel} />}
       </Overlay>

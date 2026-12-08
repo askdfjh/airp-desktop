@@ -10,6 +10,8 @@ export interface DrawerProps {
   maskStyle?: CSSProperties;
   labelledBy?: string;
   contentStyle?: CSSProperties;
+  /** 外层只是定位容器、里面才是面板时传 false（M5-1） */
+  surface?: boolean;
   initialFocus?: React.RefObject<HTMLElement | null>;
   onExited?: () => void;
   children: ReactNode;
@@ -25,6 +27,7 @@ export function Drawer({
   maskStyle,
   labelledBy,
   contentStyle,
+  surface = true,
   initialFocus,
   onExited,
   children,
@@ -41,6 +44,7 @@ export function Drawer({
       ariaModal
       labelledBy={labelledBy}
       contentStyle={contentStyle}
+      surface={surface}
       initialFocus={initialFocus}
       onExited={onExited}
     >

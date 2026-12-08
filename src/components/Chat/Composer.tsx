@@ -244,9 +244,10 @@ export function Composer({
               anchor={plusBtnRef.current}
               prefer="up"
               maxWidth={320}
+              surface={false}
               contentStyle={{ padding: 0, background: "transparent", border: "none", boxShadow: "none" }}
             >
-              <div className="nx-plusmenu" onMouseDown={(e) => e.stopPropagation()}>
+              <div className="nx-plusmenu nr-mo-surface" onMouseDown={(e) => e.stopPropagation()}>
                 {plusMenuItems}
               </div>
             </Popover>

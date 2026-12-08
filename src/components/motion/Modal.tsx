@@ -12,6 +12,8 @@ export interface ModalProps {
   labelledBy?: string;
   role?: string;
   contentStyle?: CSSProperties;
+  /** 外层只是定位容器、里面才是面板时传 false（M5-1） */
+  surface?: boolean;
   initialFocus?: React.RefObject<HTMLElement | null>;
   onExited?: () => void;
   children: ReactNode;
@@ -28,6 +30,7 @@ export function Modal({
   labelledBy,
   role = "dialog",
   contentStyle,
+  surface = true,
   initialFocus,
   onExited,
   children,
@@ -45,6 +48,7 @@ export function Modal({
       ariaModal
       labelledBy={labelledBy}
       contentStyle={contentStyle}
+      surface={surface}
       initialFocus={initialFocus}
       onExited={onExited}
       trapFocus
