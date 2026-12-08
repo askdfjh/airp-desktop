@@ -1,5 +1,5 @@
 import type { Message } from "@/types";
-import { chatStream } from "@/providers/openai";
+import { streamChat } from "@/providers";
 import { parseJsonObject } from "./characterExtract";
 import type { WorldDraft, WorldEntryDraft } from "@/stores/createStore";
 import { isValidWorldBaseId, matchBaseByText } from "./worldBaseMatch";
@@ -147,18 +147,16 @@ export async function extractWorld(params: ExtractParams): Promise<WorldDraft | 
 
   let raw = "";
   try {
-    for await (const chunk of chatStream(
-      [
+    for await (const chunk of streamChat({
+      provider,
+      model: provider.model,
+      messages: [
         { role: "system", content: systemPrompt },
         { role: "user", content: userPrompt },
       ],
-      provider.model,
-      provider.baseUrl,
-      provider.apiKey,
-      false,
-      undefined,
+      thinking: false,
       signal,
-    )) {
+    })) {
       raw += chunk.content;
     }
   } catch (e) {

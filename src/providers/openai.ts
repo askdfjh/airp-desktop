@@ -1,7 +1,7 @@
 import type { ChatStreamChunk, ToolDefinition, ToolCall } from "@/types";
 import { logError, logWarn } from "@/lib/appLog";
-import { parseCommandError } from "@/lib/commandError";
 import { acquireRequestSlot } from "@/lib/requestGate";
+import { rustSseStream } from "./transport";
 
 export async function fetchAvailableModels(
   baseUrl: string,
@@ -98,6 +98,10 @@ export type ApiMessage = {
     function: { name: string; arguments: string };
   }>;
   tool_call_id?: string;
+  /** 本轮工具调用前模型的思考文本（DeepSeek 等要求同轮工具往返时带回去） */
+  reasoning_content?: string;
+  /** 原生协议（anthropic / gemini）的原样回放数据；发请求前必须去掉所有 `_` 开头字段 */
+  _replay?: { protocol: "anthropic" | "gemini"; data: unknown };
 };
 
 export const IMAGE_SIZE_LIMIT = 10 * 1024 * 1024;
@@ -221,82 +225,14 @@ export async function* chatStream(
   yield { content: "", done: true };
 }
 
-/** 单次流式请求（invoke Rust 后端 + Channel 收流 + SSE 解析），支持 400 重试时重建 */
+/** 单次流式请求（经通用传输层收 SSE，这里只做 OpenAI 格式解析），支持 400 重试时重建 */
 async function* readStream(
   body: Record<string, unknown>,
   url: string,
   apiKey: string,
   signal?: AbortSignal,
 ): AsyncGenerator<ChatStreamChunk> {
-  // 已中止：直接抛出统一的中止错误，不要当成正常空流返回
-  if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
-  // 同一中转站按 RPM 限流时，给上一次请求（通常是拉模型列表）留出间隔
-  await acquireRequestSlot(url, { signal });
-  if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
-  const requestId = crypto.randomUUID();
-
-  // 统一走 Rust 后端流式转发（chat_completions_stream）：绕过 WebView2 CORS，
-  // 所有 Provider 行为一致，错误信息明确（不再出现模糊的 Failed to fetch）
-  const { invoke, Channel } = await import("@tauri-apps/api/core");
-  // Rust 端已按 SSE 行解析并做增量 UTF-8 解码，这里收到的是 data 负载字符串（含 [DONE]）
-  const channel = new Channel<string>();
-  const queue: string[] = [];
-  let waiter: (() => void) | null = null;
-  let streamDone = false;
-  let streamError: Error | null = null;
-
-  const wake = () => {
-    if (waiter) {
-      const w = waiter;
-      waiter = null;
-      w();
-    }
-  };
-
-  channel.onmessage = (payload: string) => {
-    queue.push(payload);
-    wake();
-  };
-
-  const onAbort = () => {
-    void invoke("chat_stream_abort", { requestId });
-    wake();
-  };
-  signal?.addEventListener("abort", onAbort);
-
-  void invoke("chat_completions_stream", {
-    requestId,
-    url,
-    apiKey,
-    body: JSON.stringify(body),
-    onChunk: channel,
-  })
-    .then(() => { streamDone = true; wake(); })
-    .catch((err: unknown) => {
-      // 新后端返回结构化 { code, status, message }；统一转成可读 Error 供上层展示
-      const info = parseCommandError(err);
-      if (info.code !== "unknown") logError("chatStream", `Rust 流式失败 (${info.code}${info.status ? ` ${info.status}` : ""})`, info.message.slice(0, 300));
-      streamError = new Error(info.message);
-      streamDone = true;
-      wake();
-    });
-
-  // 事件驱动读取：无数据时挂起等待 Channel 唤醒，不做轮询
-  const next = async (): Promise<string | null> => {
-    for (;;) {
-      if (signal?.aborted) return null;
-      if (queue.length > 0) return queue.shift()!;
-      if (streamError) {
-        throw streamError;
-      }
-      if (streamDone) return null;
-      await new Promise<void>((resolve) => { waiter = resolve; });
-    }
-  };
-
   const toolCallsMap = new Map<number, PartialToolCall>();
-  // 是否已把整条流解析完：false 表示消费方提前 break（组件卸载/切会话），需要主动通知 Rust 中止
-  let parsedOk = false;
 
   const collectToolCalls = (): ToolCall[] => {
     const toolCalls: ToolCall[] = [];
@@ -373,44 +309,32 @@ async function* readStream(
     return { content, thinking, usage };
   };
 
-  try {
-    // 读流循环只负责累积工具调用增量，不提前返回（否则 arguments 会被截断）
-    let finished = false;
-    while (!finished) {
-      const payload = await next();
-      if (payload === null) break;
-      const out = handleData(payload);
-      if (out.usage) {
-        yield { content: "", done: false, usage: out.usage };
-      }
-      if (out.content || out.thinking) {
-        yield { content: out.content, thinking: out.thinking || undefined, done: false };
-      }
-      if (out.toolCalls) {
-        console.log("[chatStream] tool_calls received:", out.toolCalls.map((t) => t.function?.name));
-        parsedOk = true;
-        yield { content: "", done: true, toolCalls: out.toolCalls };
-        return;
-      }
-      if (out.done) { finished = true; break; }
+  // 读流循环只负责累积工具调用增量，不提前返回（否则 arguments 会被截断）
+  for await (const payload of rustSseStream({ url, apiKey, body: JSON.stringify(body), signal })) {
+    const out = handleData(payload);
+    if (out.usage) {
+      yield { content: "", done: false, usage: out.usage };
     }
-
-    // 中止：next() 因 abort 返回 null 时不能当正常结束，必须抛出统一中止错误
-    if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
-
-    // 兜底：部分服务商不返回 finish_reason，流真正结束后再统一输出已累积的工具调用
-    if (toolCallsMap.size > 0) {
-      const toolCalls = collectToolCalls();
-      console.log("[chatStream] tool_calls recovered (no finish_reason):", toolCalls.map((t) => t.function?.name));
-      parsedOk = true;
-      yield { content: "", done: true, toolCalls };
+    if (out.content || out.thinking) {
+      yield { content: out.content, thinking: out.thinking || undefined, done: false };
+    }
+    if (out.toolCalls) {
+      console.log("[chatStream] tool_calls received:", out.toolCalls.map((t) => t.function?.name));
+      yield { content: "", done: true, toolCalls: out.toolCalls };
       return;
     }
-    parsedOk = true;
-  } finally {
-    signal?.removeEventListener("abort", onAbort);
-    // 消费方提前 break（切会话/组件卸载）时流仍在上游，主动中止，避免连接与内存泄漏
-    if (!parsedOk) void invoke("chat_stream_abort", { requestId });
+    if (out.done) break;
+  }
+
+  // 中止：transport 因 abort 提前结束时不能当正常结束，必须抛出统一中止错误
+  if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
+
+  // 兜底：部分服务商不返回 finish_reason，流真正结束后再统一输出已累积的工具调用
+  if (toolCallsMap.size > 0) {
+    const toolCalls = collectToolCalls();
+    console.log("[chatStream] tool_calls recovered (no finish_reason):", toolCalls.map((t) => t.function?.name));
+    yield { content: "", done: true, toolCalls };
+    return;
   }
   yield { content: "", done: true };
 }

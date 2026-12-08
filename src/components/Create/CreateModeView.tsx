@@ -8,7 +8,7 @@ import { useCreateStore, createMessage } from "@/stores/createStore";
 import { buildCreateSystemPrompt, buildLocalOpening, GUIDE_LABEL, type GuideMode } from "@/lib/createGuide";
 import { extractCharacterForCreate } from "@/lib/characterExtract";
 import { extractWorld } from "@/lib/worldExtract";
-import { chatStream } from "@/providers/openai";
+import { streamChat } from "@/providers";
 import { getSendBlocker } from "@/hooks/useChat";
 import { surfaceAiBlocker } from "@/stores/uiStore";
 import { fitTextarea } from "@/lib/autoGrow";
@@ -191,15 +191,13 @@ export function CreateModeView({ open }: { open: boolean }) {
         { role: "system" as const, content: sys },
         ...useCreateStore.getState().messages.map((m) => ({ role: m.role as "user" | "assistant" | "system", content: m.content })),
       ];
-      for await (const chunk of chatStream(
-        apiMessages,
-        activeModel,
-        provider.baseUrl,
-        provider.apiKey,
-        false,
-        undefined,
-        ac.signal,
-      )) {
+      for await (const chunk of streamChat({
+        provider,
+        model: activeModel,
+        messages: apiMessages,
+        thinking: false,
+        signal: ac.signal,
+      })) {
         acc += chunk.content;
         useCreateStore.getState().updateLastAssistant(acc);
       }

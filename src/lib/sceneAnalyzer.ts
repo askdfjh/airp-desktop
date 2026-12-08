@@ -1,4 +1,4 @@
-import { chatStream, type ApiMessage } from "@/providers/openai";
+import { streamChat, type ApiMessage } from "@/providers";
 import { isMetaSuggestion } from "@/lib/sceneTemplate";
 import { logError } from "@/lib/appLog";
 
@@ -110,18 +110,16 @@ async function analyzeSceneOnce(params: {
   let contentOut = "";
   let thinkingOut = "";
   try {
-    for await (const chunk of chatStream(
-      messages,
+    for await (const chunk of streamChat({
+      provider: { baseUrl, apiKey },
       model,
-      baseUrl,
-      apiKey,
-      false,
-      undefined,
-      controller.signal,
-      { temperature: 0.3, max_tokens: 6000 },
+      messages,
+      thinking: false,
+      signal: controller.signal,
+      params: { temperature: 0.3, max_tokens: 6000 },
       // 显式关闭思考：部分 Gemini 中转默认开思考，会把 3000 token 预算全用在 reasoning 上
-      { thinkingParam: "send" },
-    )) {
+      options: { thinkingParam: "send" },
+    })) {
       if (controller.signal.aborted) break;
       if (chunk.done) break;
       // content 与 thinking 分开收集：思考内容里常含 {，混入正文会导致 JSON 解析失败

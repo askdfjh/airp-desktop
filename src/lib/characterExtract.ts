@@ -1,5 +1,5 @@
 import type { Message } from "@/types";
-import { chatStream } from "@/providers/openai";
+import { streamChat } from "@/providers";
 import type { CharacterDraft } from "@/stores/createStore";
 import {
   insertCharacterCard,
@@ -241,18 +241,16 @@ async function extractFromText(
     "对话记录如下（==== 之间）：\n====\n" + windowText + "\n====";
 
   let raw = "";
-  for await (const chunk of chatStream(
-    [
+  for await (const chunk of streamChat({
+    provider,
+    model: provider.model,
+    messages: [
       { role: "system", content: systemPrompt },
       { role: "user", content: userPrompt },
     ],
-    provider.model,
-    provider.baseUrl,
-    provider.apiKey,
-    false,
-    undefined,
+    thinking: false,
     signal,
-  )) {
+  })) {
     raw += chunk.content;
   }
   return parseJsonArray(raw);
@@ -510,18 +508,16 @@ export async function extractCharacterForCreate(params: CreateExtractParams): Pr
 
   let raw = "";
   try {
-    for await (const chunk of chatStream(
-      [
+    for await (const chunk of streamChat({
+      provider,
+      model: provider.model,
+      messages: [
         { role: "system", content: systemPrompt },
         { role: "user", content: userPrompt },
       ],
-      provider.model,
-      provider.baseUrl,
-      provider.apiKey,
-      false,
-      undefined,
+      thinking: false,
       signal,
-    )) {
+    })) {
       raw += chunk.content;
     }
   } catch (e) {

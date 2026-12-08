@@ -470,17 +470,34 @@ async fn chat_completions_stream(
     api_key: String,
     body: String,
     on_chunk: tauri::ipc::Channel<String>,
+    headers: Option<HashMap<String, String>>,
+    auth: Option<String>,
 ) -> Result<(), CommandError> {
     // 先登记：abort 可能早于本命令到达
     let token = token_for(&request_id);
-    let result = run_stream(&url, &api_key, body, &on_chunk, &token).await;
+    let result = run_stream(&url, &api_key, body, &on_chunk, &token, headers, auth).await;
     get_stream_cancels().lock().unwrap().remove(&request_id);
     println!(
         "[chat_stream] {} -> {}",
-        url.chars().take(80).collect::<String>(),
+        log_url(&url),
         if result.is_ok() { "ok" } else { "aborted/err" }
     );
     result.map_err(CommandError::from_message)
+}
+
+/// 日志里只留 scheme://host/path：查询参数可能带 key，绝不能打出来
+fn log_url(raw: &str) -> String {
+    match Url::parse(raw) {
+        Ok(u) => {
+            let mut s = format!("{}://{}", u.scheme(), u.host_str().unwrap_or(""));
+            if let Some(port) = u.port() {
+                s.push_str(&format!(":{}", port));
+            }
+            s.push_str(u.path());
+            s
+        }
+        Err(_) => "(invalid url)".to_string(),
+    }
 }
 
 async fn run_stream(
@@ -489,16 +506,33 @@ async fn run_stream(
     body: String,
     ch: &tauri::ipc::Channel<String>,
     token: &CancellationToken,
+    headers: Option<HashMap<String, String>>,
+    auth: Option<String>,
 ) -> Result<(), String> {
     if token.is_cancelled() {
         return Ok(());
     }
-    let send = stream_client()
-        .post(url)
-        .bearer_auth(key)
-        .header(CONTENT_TYPE, "application/json")
-        .body(body)
-        .send();
+    let use_bearer = auth.as_deref() != Some("none") && !key.is_empty();
+    let mut req = stream_client().post(url);
+    if use_bearer {
+        req = req.bearer_auth(key);
+    }
+    // 自定义头：跳过会破坏请求语义的 cookie/host/content-length；解析失败的头直接忽略
+    let custom = headers.unwrap_or_default();
+    let has_content_type = custom.keys().any(|k| k.eq_ignore_ascii_case("content-type"));
+    if !has_content_type {
+        req = req.header(CONTENT_TYPE, "application/json");
+    }
+    for (name, value) in custom {
+        let lower = name.to_ascii_lowercase();
+        if lower == "cookie" || lower == "host" || lower == "content-length" {
+            continue;
+        }
+        if let (Ok(n), Ok(v)) = (HeaderName::from_bytes(name.as_bytes()), HeaderValue::from_str(&value)) {
+            req = req.header(n, v);
+        }
+    }
+    let send = req.body(body).send();
     let mut resp = tokio::select! {
         _ = token.cancelled() => return Ok(()),
         r = send => r.map_err(|e| format!("请求失败: {}", e))?,

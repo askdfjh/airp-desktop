@@ -1,7 +1,7 @@
 // 角色状态 + 舞台局势的运行时接线：从库读 → 调模型拿 diff → 合并 → 落库。
 
 import { loadCharacterStates, loadStageState, saveCharacterStates, saveStageState } from "@/lib/db";
-import { chatStream } from "@/providers/openai";
+import { streamChat } from "@/providers";
 import { refreshCharacterStates, type RefreshResult } from "./stateService.ts";
 import { refreshStageState, type StageState } from "./stageState.ts";
 
@@ -20,19 +20,16 @@ export async function refreshStatesForTurn(params: {
     save: (changed) => saveCharacterStates(params.sessionId, changed),
     complete: async (system, user) => {
       let raw = "";
-      for await (const chunk of chatStream(
-        [
+      for await (const chunk of streamChat({
+        provider: params.provider,
+        model: params.model,
+        messages: [
           { role: "system", content: system },
           { role: "user", content: user },
         ],
-        params.model,
-        params.provider.baseUrl,
-        params.provider.apiKey,
-        false,
-        undefined,
-        undefined,
-        { temperature: 0.3, max_tokens: 400 },
-      )) {
+        thinking: false,
+        params: { temperature: 0.3, max_tokens: 400 },
+      })) {
         raw += chunk.content;
       }
       return raw;
@@ -60,19 +57,16 @@ export async function refreshStageForTurn(params: {
     save: (next) => saveStageState(params.sessionId, next),
     complete: async (system, user) => {
       let raw = "";
-      for await (const chunk of chatStream(
-        [
+      for await (const chunk of streamChat({
+        provider: params.provider,
+        model: params.model,
+        messages: [
           { role: "system", content: system },
           { role: "user", content: user },
         ],
-        params.model,
-        params.provider.baseUrl,
-        params.provider.apiKey,
-        false,
-        undefined,
-        undefined,
-        { temperature: 0.2, max_tokens: 160 },
-      )) {
+        thinking: false,
+        params: { temperature: 0.2, max_tokens: 160 },
+      })) {
         raw += chunk.content;
       }
       return raw;

@@ -1,5 +1,5 @@
 import type { Message, Session, SessionEntry } from "@/types";
-import { chatStream } from "@/providers/openai";
+import { streamChat } from "@/providers";
 import { loadMessages, hardDeleteSession, copyCharacterStates } from "./db";
 import { extractCharacters, saveExtractedCharacters, estimateTokens, type ExtractedCharacterInfo } from "./characterExtract";
 import { extractSessionEntries, mergeSessionEntries } from "./sessionEntryExtract";
@@ -165,18 +165,16 @@ async function summarizeChunk(
     `这是长对话的第 ${index}/${total} 段。请提取该段的剧情要点（300-500 字，按事件顺序，含角色行动与未解悬念），只输出要点正文：\n` +
     `====\n${chunkText}\n====`;
   let out = "";
-  for await (const chunk of chatStream(
-    [
+  for await (const chunk of streamChat({
+    provider,
+    model: provider.model,
+    messages: [
       { role: "system", content: "你是一位小说编辑，擅长把对话压缩成剧情要点。" },
       { role: "user", content: user },
     ],
-    provider.model,
-    provider.baseUrl,
-    provider.apiKey,
-    false,
-    undefined,
+    thinking: false,
     signal,
-  )) {
+  })) {
     out += chunk.content;
   }
   return out.trim();
@@ -234,18 +232,16 @@ async function generateArchive(
     (parentArchive ? "必须衔接上卷档案——上卷的重大事件结果与伏笔去向要纳入本卷（上卷档案见下）。\n上卷档案：\n" + parentArchive + "\n" : "（无上卷档案）\n") +
     "对话记录如下（==== 之间）：\n====\n" + windowText + "\n====";
   let out = "";
-  for await (const chunk of chatStream(
-    [
+  for await (const chunk of streamChat({
+    provider,
+    model: provider.model,
+    messages: [
       { role: "system", content: sys },
       { role: "user", content: user },
     ],
-    provider.model,
-    provider.baseUrl,
-    provider.apiKey,
-    false,
-    undefined,
+    thinking: false,
     signal,
-  )) {
+  })) {
     out += chunk.content;
   }
   return out.trim() || "（档案为空）";

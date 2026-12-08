@@ -13,6 +13,9 @@ export type ProviderType =
   | "opencode"
   | "custom";
 
+export type ThinkingLevel = "off" | "auto" | "low" | "medium" | "high" | "xhigh" | "max";
+export const THINKING_LEVELS: ThinkingLevel[] = ["off", "auto", "low", "medium", "high", "xhigh", "max"];
+
 export interface ProviderConfig {
   id: string;
   name: string;
@@ -20,6 +23,12 @@ export interface ProviderConfig {
   apiKey: string;
   baseUrl: string;
   models: string[];
+  /** 接口协议；缺失 = "openai"（与改动前完全一致） */
+  protocol?: "openai" | "anthropic" | "gemini";
+  /** 仅 anthropic：是否开启提示词缓存，默认关 */
+  promptCaching?: boolean;
+  /** 已确认「工具 + 思考」不能同时开启的模型（降级成功后写入） */
+  thinkingWithToolsUnsupportedModels?: string[];
   /** 支持视觉/图片输入的模型列表（模型级精确控制）。undefined = 旧数据，需走兼容逻辑 */
   visionModels?: string[];
   /** @deprecated 旧版服务商级开关，仅用于旧数据兼容，新数据一律用 visionModels */
@@ -116,6 +125,8 @@ export interface Session {
   providerId: string;
   model: string;
   thinkingEnabled: boolean;
+  /** 思考档位；旧数据缺失时按 thinkingEnabled 换算（true → auto，false → off） */
+  thinkingLevel?: ThinkingLevel;
   createdAt: number;
   updatedAt: number;
   deletedAt?: number;
@@ -180,6 +191,10 @@ export interface ChatStreamChunk {
   thinking?: string;
   done: boolean;
   toolCalls?: ToolCall[];
+  /** 本次响应累积的完整思考文本（只在带 toolCalls 的 done 分块上出现，供工具轮回传） */
+  reasoning?: string;
+  /** 原生协议的原样回放数据（工具轮次用，只在带 toolCalls 的 done 分块上出现） */
+  replay?: { protocol: "anthropic" | "gemini"; data: unknown };
   /** 服务端返回的真实用量（部分服务商在最后一条 chunk 给出） */
   usage?: { input: number; output: number };
 }

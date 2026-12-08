@@ -1,0 +1,77 @@
+import type { ChatStreamChunk, ProviderConfig, ThinkingLevel, ToolDefinition } from "@/types";
+import { normalizeThinkingLevel } from "@/lib/thinkingParams";
+import { chatStream, fetchAvailableModels, type ApiMessage, type ChatStreamOptions } from "./openai";
+
+export type { ApiMessage, ChatStreamOptions } from "./openai";
+
+/**
+ * 请求里需要的服务商字段。`type` 可选：辅助请求（场景分析、角色提取…）只带地址和 key。
+ * 缺失的协议字段一律按 OpenAI 兼容处理。
+ */
+export interface StreamProviderRef {
+  type?: ProviderConfig["type"];
+  baseUrl: string;
+  apiKey: string;
+  protocol?: ProviderConfig["protocol"];
+  thinkingParam?: ProviderConfig["thinkingParam"];
+  promptCaching?: ProviderConfig["promptCaching"];
+  thinkingWithToolsUnsupportedModels?: string[];
+}
+
+export interface StreamChatRequest {
+  provider: StreamProviderRef;
+  model: string;
+  messages: ApiMessage[];
+  /** 兼容旧调用：布尔值按 true → auto、false → off 换算 */
+  thinking: ThinkingLevel | boolean;
+  tools?: ToolDefinition[];
+  signal?: AbortSignal;
+  /** 原 genParams：temperature / top_p / max_tokens ... */
+  params?: Record<string, unknown>;
+  /** 原 thinkingParam / onDegraded */
+  options?: ChatStreamOptions;
+}
+
+export type ProviderProtocol = "openai" | "anthropic" | "gemini";
+
+/** 缺失协议字段一律按 OpenAI 兼容处理（与改动前完全一致） */
+export function resolveProtocol(provider: { protocol?: ProviderProtocol }): ProviderProtocol {
+  return provider.protocol ?? "openai";
+}
+
+/**
+ * 唯一的流式聊天入口：按协议分发，返回语义一致的 ChatStreamChunk 流。
+ * 业务代码不要直接 import chatStream，规划：PU-A2
+ */
+export async function* streamChat(req: StreamChatRequest): AsyncGenerator<ChatStreamChunk> {
+  const protocol = resolveProtocol(req.provider);
+  const level = normalizeThinkingLevel(req.thinking);
+
+  if (protocol === "openai") {
+    // A2 阶段行为不变：仍在 openai.ts 里把档位压成布尔（B2 起按服务商映射思考参数）
+    yield* chatStream(
+      req.messages,
+      req.model,
+      req.provider.baseUrl,
+      req.provider.apiKey,
+      level !== "off",
+      req.tools,
+      req.signal,
+      req.params,
+      req.options,
+    );
+    return;
+  }
+
+  throw new Error("该协议尚未实现");
+}
+
+export async function fetchModelsFor(
+  provider: Pick<ProviderConfig, "baseUrl" | "apiKey"> & { protocol?: ProviderConfig["protocol"] },
+  signal?: AbortSignal,
+): Promise<string[]> {
+  if (resolveProtocol(provider) === "openai") {
+    return fetchAvailableModels(provider.baseUrl, provider.apiKey, signal);
+  }
+  throw new Error("该协议尚未实现");
+}

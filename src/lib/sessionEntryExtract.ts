@@ -1,5 +1,5 @@
 import type { Message, SessionEntry } from "@/types";
-import { chatStream } from "@/providers/openai";
+import { streamChat } from "@/providers";
 
 /** 单条临时条目内容上限（字符） */
 export const SESSION_ENTRY_MAX_CHARS = 150;
@@ -117,18 +117,16 @@ export async function extractSessionEntries(params: ExtractSessionEntriesParams)
 
   let raw = "";
   try {
-    for await (const chunk of chatStream(
-      [
+    for await (const chunk of streamChat({
+      provider,
+      model: provider.model,
+      messages: [
         { role: "system", content: systemPrompt },
         { role: "user", content: userPrompt },
       ],
-      provider.model,
-      provider.baseUrl,
-      provider.apiKey,
-      false,
-      undefined,
+      thinking: false,
       signal,
-    )) {
+    })) {
       raw += chunk.content;
     }
   } catch (e) {

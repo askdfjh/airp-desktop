@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect, useCallback, useMemo } from "react";
 import type { Message, AttachedFile, ToolDefinition, ToolCall, ProviderConfig } from "@/types";
-import { chatStream } from "@/providers/openai";
+import { streamChat } from "@/providers";
 import type { ApiMessage } from "@/providers/openai";
 import { analyzeScene, parseSceneAnalysis, buildAnalyzePrompt } from "@/lib/sceneAnalyzer";
 import { estimateTokens } from "@/lib/characterExtract";
@@ -591,17 +591,16 @@ export function useChat() {
                 isBlank: sessionIsBlank,
               }),
             );
-            for await (const chunk of chatStream(
-              apiMessages,
-              activeModel,
-              activeProvider.baseUrl,
-              activeProvider.apiKey,
-              thinkingEnabled,
+            for await (const chunk of streamChat({
+              provider: activeProvider,
+              model: activeModel,
+              messages: apiMessages,
+              thinking: thinkingEnabled,
               tools,
               signal,
-              genParams,
-              { thinkingParam: activeProvider.thinkingParam, onDegraded: handleDegraded },
-            )) {
+              params: genParams,
+              options: { thinkingParam: activeProvider.thinkingParam, onDegraded: handleDegraded },
+            })) {
               if (signal.aborted) break;
               if (chunk.toolCalls && chunk.toolCalls.length > 0) {
                 resolvedToolCalls = chunk.toolCalls;

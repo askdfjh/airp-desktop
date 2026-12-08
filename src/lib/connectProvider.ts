@@ -2,7 +2,7 @@ import type { ProviderConfig, ProviderType } from "@/types";
 import { getPreset } from "@/lib/providerPresets";
 import { applyProviderSmartDefaults, pickProbeModel } from "@/lib/smartDefaults";
 import { classifyChatError, type ChatErrorInfo } from "@/lib/friendlyError";
-import { fetchAvailableModels, chatStream } from "@/providers/openai";
+import { fetchModelsFor, streamChat } from "@/providers";
 import { useProviderStore } from "@/stores/providerStore";
 
 /**
@@ -99,7 +99,7 @@ async function checkKeyAndFetchModels(
     let models: string[];
     try {
       if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
-      models = await fetchAvailableModels(url, apiKey, signal);
+      models = await fetchModelsFor({ baseUrl: url, apiKey }, signal);
       // 拉到了：空列表 = 不支持 /models，用预设模型继续
       return { ok: true, models, baseUrl: url };
     } catch (e) {
@@ -141,16 +141,14 @@ async function testWrite(
     signal?.addEventListener("abort", onOuterAbort);
     try {
       let got = false;
-      for await (const chunk of chatStream(
-        [{ role: "user", content: "请只回复：好" }],
+      for await (const chunk of streamChat({
+        provider: { type: providerType, baseUrl: url, apiKey },
         model,
-        url,
-        apiKey,
-        false, // 最小请求：不开思考
-        undefined,
-        controller.signal,
-        { max_tokens: 8 },
-      )) {
+        messages: [{ role: "user", content: "请只回复：好" }],
+        thinking: false, // 最小请求：不开思考
+        signal: controller.signal,
+        params: { max_tokens: 8 },
+      })) {
         if (chunk.content || chunk.thinking) {
           got = true;
           break;
