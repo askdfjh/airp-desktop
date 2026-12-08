@@ -17,7 +17,10 @@ const out = buildSync({
 const code = out.outputFiles[0].text;
 const mod = await import(`data:text/javascript;base64,${Buffer.from(code).toString("base64")}`);
 
-const { filterVisible, diffRects, pickAnimated } = mod;
+const { filterVisible, diffRects, pickAnimated, viewportInContainer, screenCenterInContainer } = mod;
+
+// R1：这两个函数要读窗口尺寸
+globalThis.window = { innerHeight: 800, innerWidth: 400 };
 
 const rect = (key, top, left = 0, height = 60) => ({ key, left, top, width: 300, height });
 
@@ -68,4 +71,24 @@ test("pickAnimated：没超上限就全播", () => {
   const { play, skip } = pickAnimated(items, { left: 0, top: 0 }, 3);
   assert.equal(play.length, 1);
   assert.equal(skip.length, 0);
+});
+
+test("R1：屏幕范围换算成容器坐标（滚了 2000px）", () => {
+  const vp = viewportInContainer({ top: -2000 });
+  assert.deepEqual(vp, { top: 2000, bottom: 2800 });
+  const rows = [rect("a", 1000), rect("d", 1200), rect("b", 2400), rect("e", 3600), rect("c", 4000)];
+  const kept = filterVisible(rows, vp, 800).map((r) => r.key);
+  assert.deepEqual(kept, ["d", "b", "e"]);
+});
+
+test("R1：屏幕中心换算成容器坐标，超上限时优先播屏幕中间的行", () => {
+  const center = screenCenterInContainer({ left: 0, top: -2000 });
+  assert.deepEqual(center, { left: 200, top: 2400 });
+  const items = [
+    { key: "list-mid", left: 0, top: 5000 },
+    { key: "screen-mid", left: 0, top: 2410 },
+    { key: "top", left: 0, top: 900 },
+  ];
+  const { play } = pickAnimated(items, center, 1);
+  assert.deepEqual(play.map((i) => i.key), ["screen-mid"]);
 });

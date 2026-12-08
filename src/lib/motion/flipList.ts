@@ -79,9 +79,20 @@ export interface FlipCapture {
   rects: FlipRect[];
   /** 旧节点引用：被删掉的那些要靠它做残影 */
   els: Map<string, HTMLElement>;
-  /** 容器相对视口的位置，用于算可见范围 */
-  viewport: { top: number; bottom: number };
   margin: number;
+}
+
+/**
+ * 屏幕范围（窗口上下沿）换算到容器坐标：行的 rect 都是相对容器算的，
+ * 直接拿窗口坐标去比会把整个列表都当成"在屏幕附近"（R1）。
+ */
+export function viewportInContainer(base: Pick<DOMRect, "top">): { top: number; bottom: number } {
+  return { top: -base.top, bottom: window.innerHeight - base.top };
+}
+
+/** 屏幕中心换算到容器坐标（挑"优先播哪些行"用） */
+export function screenCenterInContainer(base: Pick<DOMRect, "left" | "top">): { left: number; top: number } {
+  return { left: window.innerWidth / 2 - base.left, top: window.innerHeight / 2 - base.top };
 }
 
 function containerRect(el: HTMLElement): DOMRect {
@@ -109,7 +120,7 @@ export function readFlipEls(container: HTMLElement): HTMLElement[] {
 export function captureList(container: HTMLElement): FlipCapture {
   const base = containerRect(container);
   const margin = window.innerHeight;
-  const viewport = { top: base.top, bottom: base.bottom };
+  const viewport = viewportInContainer(base);
   if (getComputedStyle(container).position === "static") {
     container.style.position = "relative";
   }
@@ -121,7 +132,7 @@ export function captureList(container: HTMLElement): FlipCapture {
     all.push(rect);
   }
   const rects = filterVisible(all, viewport, margin);
-  return { container, rects, els, viewport, margin };
+  return { container, rects, els, margin };
 }
 
 function cssMs(name: string, fallbackMs: number): number {
@@ -194,11 +205,11 @@ export function playFlip(capture: FlipCapture, opts?: { max?: number }): boolean
   for (const el of readFlipEls(container)) {
     after.push(rectInContainer(el, base));
   }
-  const visibleAfter = filterVisible(after, capture.viewport, capture.margin);
+  const visibleAfter = filterVisible(after, viewportInContainer(base), capture.margin);
   const diff = diffRects(capture.rects, visibleAfter);
   if (diff.moved.length + diff.added.length + diff.removed.length === 0) return false;
 
-  const center = { left: base.width / 2, top: base.height / 2 };
+  const center = screenCenterInContainer(base);
   const baseMs = cssMs("--dur-base", 220);
   const fastMs = cssMs("--dur-fast", 140);
   const ease = cssEase();

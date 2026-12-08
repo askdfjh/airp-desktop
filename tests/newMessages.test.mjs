@@ -45,3 +45,8 @@ test("lastIdOf：空列表给 null", () => {
   assert.equal(lastIdOf([]), null);
   assert.equal(lastIdOf(["a", "b"]), "b");
 });
+
+test("R5：首次加载已完成、但当时一条消息都没有（新建会话）→ 之后来的算新", () => {
+  assert.deepEqual(diffNewIds(new Set(), ["m1"], 3, true), ["m1"]);
+  assert.deepEqual(diffNewIds(new Set(["m1"]), ["m1", "m2"], 3, true), ["m2"]);
+});

@@ -8,14 +8,17 @@ export const NEW_MSG_LIMIT = 3;
 
 /**
  * 和上一轮见过的 id 列表比对，返回需要播动画的 id（最后 limit 条）。
- * seen 为空表示首次载入（或刚切了会话），一律不播。
+ * `firstLoadDone`：该会话第一次加载是否已经结束（R5）。
+ * - 没结束（刚切进来、还在载入历史）→ 一律不播；
+ * - 已经结束、只是恰好一条消息都没有（新建的空会话）→ 之后来的都算新的。
  */
 export function diffNewIds(
   seen: ReadonlySet<string>,
   ids: readonly string[],
   limit: number = NEW_MSG_LIMIT,
+  firstLoadDone = false,
 ): string[] {
-  if (seen.size === 0) return [];
+  if (!firstLoadDone && seen.size === 0) return [];
   if (limit <= 0) return [];
   const fresh = ids.filter((id) => !seen.has(id));
   return fresh.slice(-limit);

@@ -76,6 +76,7 @@ export function SimpleChat() {
 
   const seenMsgIdsRef = useRef<Set<string>>(new Set());
   const seenSessionRef = useRef<string | null>(null);
+  const firstLoadDoneRef = useRef(false);
   const [newMsgIds, setNewMsgIds] = useState<Set<string>>(new Set());
   const [input, setInput] = useState("");
   const [attachments, setAttachments] = useState<Attachment[]>([]);
@@ -310,12 +311,14 @@ export function SimpleChat() {
     const ids = messages.map((m) => m.id);
     const sid = activeSession?.id ?? null;
     if (sid !== seenSessionRef.current) {
+      // 切会话（或首次进入）：把当前这批当基线，并标记「首次加载已结束」
       seenSessionRef.current = sid;
       seenMsgIdsRef.current = new Set(ids);
+      firstLoadDoneRef.current = true;
       if (newMsgIds.size) setNewMsgIds(new Set());
       return;
     }
-    const fresh = diffNewIds(seenMsgIdsRef.current, ids);
+    const fresh = diffNewIds(seenMsgIdsRef.current, ids, undefined, firstLoadDoneRef.current);
     seenMsgIdsRef.current = new Set(ids);
     if (fresh.length) setNewMsgIds((cur) => new Set([...cur, ...fresh]));
   }, [messages, loadingMessages, activeSession, newMsgIds.size]);
@@ -696,7 +699,8 @@ export function SimpleChat() {
                   key={m.id}
                   data-msg-id={m.id}
                   data-msg-new={newMsgIds.has(m.id) ? "" : undefined}
-                  onAnimationEnd={() => {
+                  onAnimationEnd={(e) => {
+                    if (e.target !== e.currentTarget) return;
                     if (newMsgIds.has(m.id)) setNewMsgIds((cur) => { const n = new Set(cur); n.delete(m.id); return n; });
                   }}
                   className={"nx-msg nx-msg--" + m.role + (highlight ? " nx-msg-highlight" : "")}

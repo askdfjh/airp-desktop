@@ -373,7 +373,8 @@ export function Bookshelf() {
                           size={13}
                           className="nx-row-star"
                           data-just-favorited={justFavoritedKey === g.key ? "" : undefined}
-                          onAnimationEnd={() => {
+                          onAnimationEnd={(e) => {
+                            if (e.target !== e.currentTarget) return;
                             if (justFavoritedKey === g.key) setJustFavoritedKey(null);
                           }}
                         />

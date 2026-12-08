@@ -381,6 +381,12 @@
 [data-platform="android"] .nr-mo-surface {
   background: color-mix(in srgb, var(--nr-surface) 97%, transparent) !important;
 }
+/* 提示条不经过 Overlay、拿不到 .nr-mo-surface（R2）。
+   只补 .nx-toast / .nx-slowbar：它们原本是 --seed-glass 半透明；
+   .nx-globaltoast 是深色底白字，套 --nr-surface 会看不清，保持不动。 */
+[data-platform="android"] :is(.nx-toast, .nx-slowbar) {
+  background: color-mix(in srgb, var(--nr-surface) 97%, transparent);
+}
 
 /* ---------- M5-2 will-change 只在动画期间加 ---------- */
 /* 常驻会让每个元素单独占一个合成层（几百条消息 = 几百个层）。
@@ -505,7 +511,7 @@
 :is(.nx-row, .nx-continue, .nx-set-row--btn) { --press-scale: 0.985; }
 :is(.nx-btn, .nx-iconbtn, .nx-row, .nx-continue, .nx-set-row--btn, .nr-tabbar button,
     .nr-rail-nav button, .nr-rail-recent button, .nx-chip, .nx-menu-item):not(:disabled) {
-  transition: var(--tr-colors), transform var(--dur-fast) var(--ease-spring);
+  transition: var(--tr-colors), filter var(--dur-fast) var(--ease-standard), transform var(--dur-fast) var(--ease-spring);
 }
 :is(.nx-btn, .nx-iconbtn, .nx-row, .nx-continue, .nx-set-row--btn, .nr-tabbar button,
     .nr-rail-nav button, .nr-rail-recent button, .nx-chip, .nx-menu-item):not(:disabled):active {
