@@ -230,8 +230,12 @@ export function useSheetDrag(opts: {
       el.removeEventListener("touchmove", onMove);
       el.removeEventListener("touchend", onEnd);
       el.removeEventListener("touchcancel", onCancel);
-      resetStyles();
       dragRef.current = null;
+
+      // 退场中不清行内样式：减少动态下退场只淡出、不控制位置，清掉 transform 会先跳回原位。
+      // 退场结束会卸载（卸载时的这一次调用里 data-state 仍是 exiting，同样跳过）；
+      // 退场途中重新打开时由 Overlay 在 entering 调用 reset() 清理。
+      if (el.dataset.state !== "exiting") resetStyles();
 
     };
     // onClose 只通过 onCloseRef 取最新值，故意不进依赖（否则每次渲染都会重挂监听，拖动会断）
