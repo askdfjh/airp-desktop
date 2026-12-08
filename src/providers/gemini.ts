@@ -2,7 +2,7 @@ import type { ChatStreamChunk, ThinkingLevel, ToolDefinition } from "@/types";
 import { logError, logWarn } from "@/lib/appLog";
 import { acquireRequestSlot } from "@/lib/requestGate";
 import { normalizeThinkingLevel } from "@/lib/thinkingParams";
-import { createGeminiDecoder, toGeminiRequest } from "./geminiFormat";
+import { createGeminiDecoder, toGeminiRequest, pickGeminiDegrade, downgradeGeminiThinkingLevel } from "./geminiFormat";
 import { rustSseStream } from "./transport";
 import type { ApiMessage, ChatStreamOptions } from "./openai";
 
@@ -23,12 +23,14 @@ export function geminiRootUrl(baseUrl: string): string {
   return (baseUrl ?? "").trim().replace(/\/+$/, "").replace(/\/openai$/i, "").replace(/\/+$/, "");
 }
 
-/** Gemini 原生协议（generateContent）。规划：PU-D2 */
+/** Gemini 原生协议（generateContent）。规划：PU-D2；R1/R2 修正工具+思考降级与档位方向 */
 export async function* chatStreamGemini(args: GeminiStreamArgs): AsyncGenerator<ChatStreamChunk> {
   const { messages, model, baseUrl, apiKey, tools, signal, params } = args;
   const level0 = normalizeThinkingLevel(args.thinking);
   const root = geminiRootUrl(baseUrl);
   const url = `${root}/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`;
+  const toolsThinkingUnsupported = !!args.options?.thinkingWithToolsUnsupportedModels?.includes(model);
+  const hasTools0 = !!tools?.length;
 
   let safetyToBlockNone = false;
   let levelFix: "none" | "high" | "strip" = "none";
@@ -38,21 +40,31 @@ export async function* chatStreamGemini(args: GeminiStreamArgs): AsyncGenerator<
   let thinkingWithToolsOff = false;
   const applied = new Set<string>();
 
+  const pickLevel = (): ThinkingLevel => {
+    if (thinkingOff) return "off";
+    if (!toolsOff && hasTools0 && (thinkingWithToolsOff || toolsThinkingUnsupported)) return "off";
+    return level0;
+  };
+
   const build = () => {
-    const lvl: ThinkingLevel = thinkingOff ? "off" : level0;
-    const p = paramsTrimmed ? stripHeavyParams(params) : params;
     const body = toGeminiRequest({
       model,
       messages,
-      level: lvl,
+      level: pickLevel(),
       tools: toolsOff ? undefined : tools,
-      params: p,
+      params: paramsTrimmed ? stripHeavyParams(params) : params,
       safetyThreshold: safetyToBlockNone ? "BLOCK_NONE" : "OFF",
     });
     const gen = body.generationConfig as Record<string, unknown> | undefined;
     const tc = gen?.thinkingConfig as Record<string, unknown> | undefined;
     if (tc) {
-      if (levelFix === "high") tc.thinkingLevel = "high";
+      const current = tc.thinkingLevel;
+      if (levelFix === "high" && typeof current === "string") {
+        // R2：按原值降一档，不固定写 high
+        const next = downgradeGeminiThinkingLevel(current);
+        if (next.changed) tc.thinkingLevel = next.level;
+        else levelFix = "strip"; // 已经降不动了，下一轮直接去掉
+      }
       if (levelFix === "strip") delete tc.thinkingLevel;
     }
     return body;
@@ -97,7 +109,7 @@ export async function* chatStreamGemini(args: GeminiStreamArgs): AsyncGenerator<
       }
 
       const next = pickGeminiDegrade(msg, {
-        hasTools: !!tools?.length,
+        hasTools: hasTools0,
         level: level0,
         applied,
         safetyToBlockNone,
@@ -106,6 +118,7 @@ export async function* chatStreamGemini(args: GeminiStreamArgs): AsyncGenerator<
         thinkingOff,
         toolsOff,
         thinkingWithToolsOff,
+        thinkingWithToolsUnsupported: toolsThinkingUnsupported,
       });
       if (!next) {
         logError("chatStream", "Gemini 流式请求失败（已穷尽降级）", { reason: msg.slice(0, 300) });
@@ -133,38 +146,6 @@ function stripHeavyParams(params?: Record<string, unknown>): Record<string, unkn
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(params)) if (!drop.has(k)) out[k] = v;
   return out;
-}
-
-function pickGeminiDegrade(
-  msg: string,
-  state: {
-    hasTools: boolean;
-    level: ThinkingLevel;
-    applied: Set<string>;
-    safetyToBlockNone: boolean;
-    levelFix: "none" | "high" | "strip";
-    paramsTrimmed: boolean;
-    thinkingOff: boolean;
-    toolsOff: boolean;
-    thinkingWithToolsOff: boolean;
-  },
-): string | null {
-  const lower = msg.toLowerCase();
-  const candidates: string[] = [];
-
-  if (state.hasTools && state.level !== "off" && !state.thinkingWithToolsOff) candidates.push("thinkingWithTools");
-  if (/safety|threshold|harm_category/.test(lower) && !state.safetyToBlockNone) candidates.push("safety");
-  if (/thinkinglevel|thinking_level/.test(lower)) {
-    if (state.levelFix === "none") candidates.push("levelHigh");
-    else if (state.levelFix === "high") candidates.push("levelStrip");
-  }
-  if (/topk|top_k|presencepenalty|frequencypenalty|penalty/i.test(lower) && !state.paramsTrimmed) {
-    candidates.push("params");
-  }
-  if (!state.thinkingOff) candidates.push("thinking");
-  if (state.hasTools && !state.toolsOff) candidates.push("tools");
-
-  return candidates.find((c) => !state.applied.has(c)) ?? null;
 }
 
 /* ---------- 模型列表 ---------- */

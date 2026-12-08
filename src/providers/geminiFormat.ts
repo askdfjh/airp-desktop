@@ -225,6 +225,54 @@ export function toGeminiRequest(input: {
   return body;
 }
 
+/** R2：thinkingLevel 降级按原值降一档（minimal→low、xhigh→high，其余不动） */
+export function downgradeGeminiThinkingLevel(level: string): { level: string; changed: boolean } {
+  if (level === "minimal") return { level: "low", changed: true };
+  if (level === "xhigh") return { level: "high", changed: true };
+  return { level, changed: false };
+}
+
+/** R1：Gemini 400 降级候选（纯逻辑，供适配器与单测共用） */
+export interface GeminiDegradeState {
+  hasTools: boolean;
+  level: ThinkingLevel;
+  applied: Set<string>;
+  safetyToBlockNone: boolean;
+  levelFix: "none" | "high" | "strip";
+  paramsTrimmed: boolean;
+  thinkingOff: boolean;
+  toolsOff: boolean;
+  thinkingWithToolsOff: boolean;
+  thinkingWithToolsUnsupported: boolean;
+}
+
+/**
+ * 降级顺序：错误指向工具定义 → 先删 tools；否则先处理命中的具体字段
+ * （safety / thinkingLevel / 参数），再 thinkingWithTools，最后 thinking / tools。
+ */
+export function pickGeminiDegrade(msg: string, state: GeminiDegradeState): string | null {
+  const lower = msg.toLowerCase();
+  const toolRelated = /tool|function/.test(lower);
+  const candidates: string[] = [];
+
+  if (toolRelated && state.hasTools && !state.toolsOff) candidates.push("tools");
+  if (/safety|threshold|harm_category/.test(lower) && !state.safetyToBlockNone) candidates.push("safety");
+  if (/thinkinglevel|thinking_level/.test(lower)) {
+    if (state.levelFix === "none") candidates.push("levelHigh");
+    else if (state.levelFix === "high") candidates.push("levelStrip");
+  }
+  if (/topk|top_k|presencepenalty|frequencypenalty|penalty/.test(lower) && !state.paramsTrimmed) {
+    candidates.push("params");
+  }
+  if (state.hasTools && state.level !== "off" && !state.thinkingWithToolsOff && !state.thinkingWithToolsUnsupported) {
+    candidates.push("thinkingWithTools");
+  }
+  if (!state.thinkingOff) candidates.push("thinking");
+  if (state.hasTools && !state.toolsOff) candidates.push("tools");
+
+  return candidates.find((c) => !state.applied.has(c)) ?? null;
+}
+
 /* ---------------- 流解析 ---------------- */
 
 const BLOCK_FINISH_REASONS = new Set(["SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST", "SPII", "RECITATION"]);

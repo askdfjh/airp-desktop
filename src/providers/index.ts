@@ -77,7 +77,11 @@ export async function* streamChat(req: StreamChatRequest): AsyncGenerator<ChatSt
       tools: req.tools,
       signal: req.signal,
       params: req.params,
-      options: { ...req.options, promptCaching: req.provider.promptCaching },
+      options: {
+        ...req.options,
+        promptCaching: req.provider.promptCaching,
+        thinkingWithToolsUnsupportedModels: req.provider.thinkingWithToolsUnsupportedModels,
+      },
     });
     return;
   }
@@ -92,7 +96,10 @@ export async function* streamChat(req: StreamChatRequest): AsyncGenerator<ChatSt
       tools: req.tools,
       signal: req.signal,
       params: req.params,
-      options: req.options,
+      options: {
+        ...req.options,
+        thinkingWithToolsUnsupportedModels: req.provider.thinkingWithToolsUnsupportedModels,
+      },
     });
     return;
   }

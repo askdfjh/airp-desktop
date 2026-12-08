@@ -10,6 +10,11 @@ export interface RustSseStreamArgs {
   auth?: "bearer" | "none";
   headers?: Record<string, string>;
   signal?: AbortSignal;
+  /**
+   * 协议层自己声明「本轮数据已收齐」（例如收到 [DONE] / finish_reason）：
+   * 此时消费方 break 属正常收尾，不必再发 chat_stream_abort（R3）。
+   */
+  doneFlag?: { done: boolean };
 }
 
 /**
@@ -18,7 +23,7 @@ export interface RustSseStreamArgs {
  * 规划：PU-A1
  */
 export async function* rustSseStream(args: RustSseStreamArgs): AsyncGenerator<string> {
-  const { url, apiKey, body, auth, headers, signal } = args;
+  const { url, apiKey, body, auth, headers, signal, doneFlag } = args;
   // 已中止：直接抛出统一的中止错误，不要当成正常空流返回
   if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
   // 同一中转站按 RPM 限流时，给上一次请求（通常是拉模型列表）留出间隔
@@ -109,7 +114,7 @@ export async function* rustSseStream(args: RustSseStreamArgs): AsyncGenerator<st
     completed = true;
   } finally {
     signal?.removeEventListener("abort", onAbort);
-    // 消费方提前 break 且请求仍在上游时才中止；命令已正常返回（streamDone）就不用再发 abort
-    if (!completed && !streamDone) void invoke("chat_stream_abort", { requestId });
+    // 消费方提前 break 且请求仍在上游时才中止；命令已正常返回（streamDone）或协议层已声明收尾就不用再发 abort
+    if (!completed && !streamDone && !doneFlag?.done) void invoke("chat_stream_abort", { requestId });
   }
 }

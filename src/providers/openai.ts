@@ -343,7 +343,9 @@ async function* readStream(
 
   // 读流循环只负责累积工具调用增量，不提前返回（否则 arguments 会被截断）
   let thinkingAll = "";
-  for await (const payload of rustSseStream({ url, apiKey, body: JSON.stringify(body), signal })) {
+  // R3：协议层收到 [DONE] / finish_reason 时声明已收尾，传输层不再补发 abort
+  const doneFlag = { done: false };
+  for await (const payload of rustSseStream({ url, apiKey, body: JSON.stringify(body), signal, doneFlag })) {
     const out = handleData(payload);
     if (out.usage) {
       yield { content: "", done: false, usage: out.usage };
@@ -355,9 +357,13 @@ async function* readStream(
     if (out.toolCalls) {
       console.log("[chatStream] tool_calls received:", out.toolCalls.map((t) => t.function?.name));
       yield { content: "", done: true, toolCalls: out.toolCalls, reasoning: thinkingAll };
+      doneFlag.done = true;
       return;
     }
-    if (out.done) break;
+    if (out.done) {
+      doneFlag.done = true;
+      break;
+    }
   }
 
   // 中止：transport 因 abort 提前结束时不能当正常结束，必须抛出统一中止错误

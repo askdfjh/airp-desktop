@@ -15,7 +15,7 @@ const out = buildSync({
   target: "es2022",
 });
 const mod = await import(`data:text/javascript;base64,${Buffer.from(out.outputFiles[0].text).toString("base64")}`);
-const { toGeminiRequest, createGeminiDecoder, cleanGeminiSchema, geminiThinkingConfig } = mod;
+const { toGeminiRequest, createGeminiDecoder, cleanGeminiSchema, geminiThinkingConfig, pickGeminiDegrade, downgradeGeminiThinkingLevel } = mod;
 
 const body = (messages, extra = {}) => toGeminiRequest({ model: "gemini-2.5-flash", messages, level: "auto", ...extra });
 
@@ -224,4 +224,36 @@ test("MALFORMED_FUNCTION_CALL 抛错", () => {
   const d = createGeminiDecoder();
   d.push('{"candidates":[{"finishReason":"MALFORMED_FUNCTION_CALL"}]}');
   assert.throws(() => d.finish(), /格式错误/);
+});
+const gState = (over = {}) => ({
+  hasTools: true,
+  level: "auto",
+  applied: new Set(),
+  safetyToBlockNone: false,
+  levelFix: "none",
+  paramsTrimmed: false,
+  thinkingOff: false,
+  toolsOff: false,
+  thinkingWithToolsOff: false,
+  thinkingWithToolsUnsupported: false,
+  ...over,
+});
+
+test("R1 Gemini 错误含 safety → 第一步 safety", () => {
+  assert.equal(pickGeminiDegrade("API error 400 INVALID_ARGUMENT safety threshold", gState()), "safety");
+});
+
+test("R1 Gemini 无关键字 → 第一步 thinkingWithTools；unsupported 时跳过它", () => {
+  assert.equal(pickGeminiDegrade("API error 400 INVALID_ARGUMENT bad request", gState()), "thinkingWithTools");
+  assert.equal(
+    pickGeminiDegrade("API error 400 INVALID_ARGUMENT bad request", gState({ thinkingWithToolsUnsupported: true })),
+    "thinking",
+  );
+});
+
+test("R2 thinkingLevel 降级只降一档：minimal→low、xhigh→high、其余不动", () => {
+  assert.deepEqual(downgradeGeminiThinkingLevel("minimal"), { level: "low", changed: true });
+  assert.deepEqual(downgradeGeminiThinkingLevel("xhigh"), { level: "high", changed: true });
+  assert.deepEqual(downgradeGeminiThinkingLevel("high"), { level: "high", changed: false });
+  assert.deepEqual(downgradeGeminiThinkingLevel("medium"), { level: "medium", changed: false });
 });

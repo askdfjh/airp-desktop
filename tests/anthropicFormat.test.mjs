@@ -16,7 +16,7 @@ const out = buildSync({
 });
 const mod = await import(`data:text/javascript;base64,${Buffer.from(out.outputFiles[0].text).toString("base64")}`);
 
-const { toAnthropicRequest, createAnthropicDecoder, anthropicThinkingStyle } = mod;
+const { toAnthropicRequest, createAnthropicDecoder, anthropicThinkingStyle, pickAnthropicDegrade } = mod;
 
 const req = (messages, extra = {}) =>
   toAnthropicRequest({ model: "claude-sonnet-4-6", messages, level: "auto", ...extra });
@@ -201,4 +201,35 @@ test("错误帧抛错，信息含 overloaded_error；end_turn 正常结束", () 
   const fin = d2.finish();
   assert.equal(fin[0].usage.output, 3);
   assert.equal(fin[fin.length - 1].done, true);
+});
+const baseState = (over = {}) => ({
+  hasTools: true,
+  level: "auto",
+  applied: new Set(),
+  hasStyleOverride: false,
+  dropTopK: false,
+  thinkingOff: false,
+  toolsOff: false,
+  thinkingWithToolsOff: false,
+  thinkingWithToolsUnsupported: false,
+  ...over,
+});
+
+test("R1 有工具+思考+错误含 adaptive → 第一步 style（具体字段优先）", () => {
+  const msg = "API error 400 Bad Request: thinking.type adaptive is not supported";
+  assert.equal(pickAnthropicDegrade(msg, baseState()), "style");
+});
+
+test("R1 有工具+思考+无关键字 → 第一步 thinkingWithTools", () => {
+  assert.equal(pickAnthropicDegrade("API error 400 Bad Request: bad request", baseState()), "thinkingWithTools");
+});
+
+test("R1 unsupported 为真 → 候选里没有 thinkingWithTools", () => {
+  const next = pickAnthropicDegrade("API error 400 Bad Request: bad request", baseState({ thinkingWithToolsUnsupported: true }));
+  assert.equal(next, "thinking");
+});
+
+test("R1 错误指向 top_k → 先 topK；指向工具 → 先 tools", () => {
+  assert.equal(pickAnthropicDegrade("API error 400: unknown field top_k", baseState()), "topK");
+  assert.equal(pickAnthropicDegrade("API error 400: tools schema invalid", baseState()), "tools");
 });

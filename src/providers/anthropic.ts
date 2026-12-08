@@ -2,7 +2,7 @@ import type { ChatStreamChunk, ThinkingLevel, ToolDefinition } from "@/types";
 import { logError, logWarn } from "@/lib/appLog";
 import { acquireRequestSlot } from "@/lib/requestGate";
 import { normalizeThinkingLevel } from "@/lib/thinkingParams";
-import { createAnthropicDecoder, toAnthropicRequest } from "./anthropicFormat";
+import { createAnthropicDecoder, toAnthropicRequest, pickAnthropicDegrade } from "./anthropicFormat";
 import { rustSseStream } from "./transport";
 import type { ApiMessage, ChatStreamOptions } from "./openai";
 
@@ -20,11 +20,14 @@ export interface AnthropicStreamArgs {
   options?: ChatStreamOptions & { promptCaching?: boolean };
 }
 
-/** Claude Messages API（原生协议）。规划：PU-C2 */
+/** Claude Messages API（原生协议）。规划：PU-C2；R1 修正「工具 + 思考」降级 */
 export async function* chatStreamAnthropic(args: AnthropicStreamArgs): AsyncGenerator<ChatStreamChunk> {
   const { messages, model, baseUrl, apiKey, tools, signal, params } = args;
   const level = normalizeThinkingLevel(args.thinking);
   const url = `${baseUrl.replace(/\/+$/, "")}/messages`;
+  // 该模型已被记录「工具 + 思考」不支持：带工具的请求直接按 off 发
+  const toolsThinkingUnsupported = !!args.options?.thinkingWithToolsUnsupportedModels?.includes(model);
+  const hasTools0 = !!tools?.length;
 
   let thinkingStyle: "adaptive" | "budget" | undefined;
   let dropTopK = false;
@@ -33,11 +36,17 @@ export async function* chatStreamAnthropic(args: AnthropicStreamArgs): AsyncGene
   let thinkingWithToolsOff = false;
   const applied = new Set<string>();
 
+  const pickLevel = (): ThinkingLevel => {
+    if (thinkingOff) return "off";
+    if (!toolsOff && hasTools0 && (thinkingWithToolsOff || toolsThinkingUnsupported)) return "off";
+    return level;
+  };
+
   const makeBody = () =>
     toAnthropicRequest({
       model,
       messages,
-      level: thinkingOff ? "off" : level,
+      level: pickLevel(),
       tools: toolsOff ? undefined : tools,
       params: dropTopK ? { ...(params ?? {}), top_k: undefined } : params,
       promptCaching: args.options?.promptCaching,
@@ -85,7 +94,7 @@ export async function* chatStreamAnthropic(args: AnthropicStreamArgs): AsyncGene
       }
 
       const next = pickAnthropicDegrade(msg, {
-        hasTools: !!tools?.length,
+        hasTools: hasTools0,
         level,
         applied,
         hasStyleOverride: thinkingStyle !== undefined,
@@ -93,6 +102,7 @@ export async function* chatStreamAnthropic(args: AnthropicStreamArgs): AsyncGene
         thinkingOff,
         toolsOff,
         thinkingWithToolsOff,
+        thinkingWithToolsUnsupported: toolsThinkingUnsupported,
       });
       if (!next) {
         logError("chatStream", "Claude 流式请求失败（已穷尽降级）", { reason: msg.slice(0, 300) });
@@ -111,39 +121,6 @@ export async function* chatStreamAnthropic(args: AnthropicStreamArgs): AsyncGene
     }
   }
   yield { content: "", done: true };
-}
-
-/** 降级顺序：thinkingWithTools → 思考样式 → top_k → 关思考 → 删 tools */
-function pickAnthropicDegrade(
-  msg: string,
-  state: {
-    hasTools: boolean;
-    level: ThinkingLevel;
-    applied: Set<string>;
-    hasStyleOverride: boolean;
-    dropTopK: boolean;
-    thinkingOff: boolean;
-    toolsOff: boolean;
-    thinkingWithToolsOff: boolean;
-  },
-): string | null {
-  const toolRelated = /tool|function/i.test(msg);
-  const candidates: string[] = [];
-
-  if (state.hasTools && state.level !== "off" && !state.thinkingWithToolsOff) candidates.push("thinkingWithTools");
-  if (/adaptive|output_config|effort/i.test(msg) && !state.hasStyleOverride) candidates.push("style");
-  if (/budget_tokens|\bthinking\b.*enabled|type.*enabled/i.test(msg) && !state.hasStyleOverride) candidates.push("style");
-  if (/top_k/i.test(msg) && !state.dropTopK) candidates.push("topK");
-  if (!state.thinkingOff) candidates.push("thinking");
-  if (state.hasTools && !state.toolsOff) candidates.push("tools");
-
-  // 错误明确指向工具定义时先删 tools
-  if (toolRelated) {
-    const toolsIdx = candidates.indexOf("tools");
-    if (toolsIdx >= 0) candidates.splice(toolsIdx, 1);
-    candidates.unshift("tools");
-  }
-  return candidates.find((c) => !state.applied.has(c)) ?? null;
 }
 
 /* ---------- 模型列表 ---------- */

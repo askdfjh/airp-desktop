@@ -193,6 +193,43 @@ export function toAnthropicRequest(input: {
   return body;
 }
 
+/** R1：Claude 400 降级候选（纯逻辑，供适配器与单测共用） */
+export interface AnthropicDegradeState {
+  hasTools: boolean;
+  level: ThinkingLevel;
+  applied: Set<string>;
+  /** 已经切换过一次思考样式（adaptive ↔ budget） */
+  hasStyleOverride: boolean;
+  dropTopK: boolean;
+  thinkingOff: boolean;
+  toolsOff: boolean;
+  thinkingWithToolsOff: boolean;
+  /** 该模型已被记录「工具 + 思考」不支持 */
+  thinkingWithToolsUnsupported: boolean;
+}
+
+/**
+ * 降级顺序：错误明确指向工具定义 → 先删 tools；
+ * 否则先处理错误信息命中的具体字段（思考样式、top_k），再 thinkingWithTools，最后 thinking / tools。
+ */
+export function pickAnthropicDegrade(msg: string, state: AnthropicDegradeState): string | null {
+  const toolRelated = /tool|function/i.test(msg);
+  const candidates: string[] = [];
+
+  if (toolRelated && state.hasTools && !state.toolsOff) candidates.push("tools");
+  if (/adaptive|output_config|effort|budget_tokens|thinking.*(type|enabled)/i.test(msg) && !state.hasStyleOverride) {
+    candidates.push("style");
+  }
+  if (/top_k/i.test(msg) && !state.dropTopK) candidates.push("topK");
+  if (state.hasTools && state.level !== "off" && !state.thinkingWithToolsOff && !state.thinkingWithToolsUnsupported) {
+    candidates.push("thinkingWithTools");
+  }
+  if (!state.thinkingOff) candidates.push("thinking");
+  if (state.hasTools && !state.toolsOff) candidates.push("tools");
+
+  return candidates.find((c) => !state.applied.has(c)) ?? null;
+}
+
 interface StreamBlock {
   type: string;
   text?: string;
