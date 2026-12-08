@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { createPortal } from "react-dom";
+import { Modal } from "@/components/motion";
 import { Download, Upload, ShieldAlert, CheckCircle2, Loader2, Check, Globe, CloudUpload, CloudDownload, RefreshCw, Clock, Bug } from "lucide-react";
 import { buildDebugExport } from "@/lib/debugExport";
 import { bg } from "@/lib/bg";
@@ -41,8 +41,6 @@ function formatTime(ts: number): string {
 
 export function DataPanel() {
   const notify = useUIStore((s) => s.notify);
-  const effectiveTheme = useUIStore((s) => s.effectiveTheme);
-  const isAndroid = typeof navigator !== "undefined" && /Android/i.test(navigator.userAgent);
   const [busy, setBusy] = useState<"export" | "import" | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
   const [importSummary, setImportSummary] = useState<string[] | null>(null);
@@ -326,27 +324,26 @@ export function DataPanel() {
 
   const importDialogGroups = importTarget ? getBackupGroups(importTarget.data) : [];
 
-  // 导入确认弹窗内容（桌面端内联渲染；安卓端挂到 body，避免被动画 transform 包含块截断遮罩）
-  const importDialog = importTarget && (
-    <div
-      style={{
-        position: "fixed", inset: 0, zIndex: 2000,
+  // 导入确认弹窗内容（统一由 Modal 承载：进出场、Esc、返回键、焦点都归原语管）
+  const importDialog = (
+    <Modal
+      open={!!importTarget}
+      onClose={() => { if (busy !== "import") setImportTarget(null); }}
+      dismissible={busy !== "import"}
+      labelledBy="nr-import-title"
+      maskStyle={{
+        zIndex: 2000,
         background: "rgba(0,0,0,0.45)", backdropFilter: "blur(8px)", WebkitBackdropFilter: "blur(8px)",
-        display: "flex", alignItems: "center", justifyContent: "center", padding: 24,
-        animation: "seed-fade-in-up 0.18s ease-out",
+        padding: 24,
       }}
-      onClick={() => { if (busy !== "import") setImportTarget(null); }}
+      contentStyle={{
+        width: 460, maxWidth: "calc(100vw - 32px)", maxHeight: "82vh",
+        display: "flex", flexDirection: "column",
+        padding: "26px 26px 22px", background: "var(--seed-surface)",
+        border: "1px solid var(--seed-border)", borderRadius: 18,
+        boxShadow: "0 4px 24px rgba(0,0,0,0.15)",
+      }}
     >
-      <div
-        style={{
-          width: 460, maxWidth: "calc(100vw - 32px)", maxHeight: "82vh",
-          display: "flex", flexDirection: "column",
-          padding: "26px 26px 22px", background: "var(--seed-surface)",
-          border: "1px solid var(--seed-border)", borderRadius: 18,
-          boxShadow: "0 4px 24px rgba(0,0,0,0.15)", animation: "seed-fade-in-up 0.22s ease-out",
-        }}
-        onClick={(e) => e.stopPropagation()}
-      >
         <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 6 }}>
           <div style={{ width: 38, height: 38, borderRadius: 11, background: "var(--seed-accent-bg)", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
             <Upload size={16} style={{ color: "var(--seed-accent)" }} />
@@ -354,7 +351,7 @@ export function DataPanel() {
           <div style={{ minWidth: 0 }}>
             <div style={{ fontSize: 16, fontWeight: 700, color: "var(--seed-fg)" }}>导入备份</div>
             <div style={{ fontSize: "var(--fs-11)", color: "var(--seed-muted)", marginTop: 2, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-              {importTarget.source}
+              {importTarget?.source ?? ""}
             </div>
           </div>
         </div>
@@ -382,7 +379,9 @@ export function DataPanel() {
         <div className="nx-checklist nx-checklist--one" style={{ flex: 1, overflowY: "auto", marginBottom: 14 }}>
           {importDialogGroups.map((key) => {
             const checked = importGroups.has(key);
-            const count = summarizeGroups(importTarget.data, [key])[0] ?? BACKUP_GROUP_LABELS[key];
+            const count = importTarget
+              ? summarizeGroups(importTarget.data, [key])[0] ?? BACKUP_GROUP_LABELS[key]
+              : BACKUP_GROUP_LABELS[key];
             return (
               <button
                 className={"nx-checkrow" + (checked ? " on" : "")}
@@ -425,8 +424,7 @@ export function DataPanel() {
             导入所选（{importGroups.size} 项）
           </button>
         </div>
-      </div>
-    </div>
+    </Modal>
   );
 
   return (
@@ -795,11 +793,8 @@ export function DataPanel() {
       </div>
       </div>
 
-      {/* 导入确认弹窗：安卓端挂到 body 以覆盖全屏遮罩；桌面端内联渲染 */}
-      {isAndroid && importDialog ? createPortal(
-        <div className={`theme-${effectiveTheme()}`}>{importDialog}</div>,
-        document.body
-      ) : importDialog}
+      {/* 导入确认弹窗：由 Modal 统一挂到浮层根节点 */}
+      {importDialog}
     </div>
   );
 }

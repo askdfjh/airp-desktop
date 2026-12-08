@@ -10,6 +10,7 @@ import { takePendingGroupUndo } from "@/lib/groupUndo";
 import { registerBackHandler } from "@/lib/androidBack";
 import { ctxHandler } from "@/lib/contextMenu";
 import { longPressHandlers } from "@/hooks/useLongPress";
+import { Sheet } from "@/components/motion";
 
 /** 相对时间（与原型 ago() 文案一致） */
 function ago(ts: number): string {
@@ -203,10 +204,9 @@ export function Bookshelf() {
 
   return (
     <div className="nx-page nx-shelf">
-      <div className="nx-topbar">
-        <div className="nx-topbar-inner">
-          <span className="nx-shelf-brand">书架</span>
-          <span className="nx-topbar-sp" />
+      <header className="nr-phead">
+        <div className="nr-phead-inner">
+          <h1>书架</h1>
           <button
             className="nx-iconbtn"
             onClick={() => {
@@ -218,7 +218,7 @@ export function Bookshelf() {
             <Search size={18} />
           </button>
         </div>
-      </div>
+      </header>
 
       {searchOpen && (
         <div className="nx-searchbar">
@@ -402,67 +402,70 @@ export function Bookshelf() {
         </div>
       </div>
 
-      {menuKey && openMenuGroup && (
-        <div className="nx-sheetmask anim-overlay-in" onClick={() => setMenuKey(null)}>
-          <div className="nx-sheet nx-sheet-in" role="dialog" aria-label="更多操作" onClick={(e) => e.stopPropagation()}>
-            <div className="nx-sheet-head">
-              <h3>{openMenuGroup.title}</h3>
-              <button className="nx-iconbtn" onClick={() => setMenuKey(null)} aria-label="关闭">
-                <X size={18} />
-              </button>
-            </div>
-            <div className="nx-menu">
-              <button
-                className="nx-menu-item"
-                onClick={() => {
-                  setRenameValue(openMenuGroup.title);
-                  setRenameTarget(openMenuGroup);
-                  setMenuKey(null);
-                }}
-              >
-                重命名
-              </button>
-              <button
-                className="nx-menu-item"
-                onClick={() => handleToggleFavorite(openMenuGroup)}
-              >
-                {openMenuGroup.favorite ? "取消收藏" : "收藏（置顶显示）"}
-              </button>
-              <button className="nx-menu-item nx-menu-item--danger" onClick={() => handleDelete(openMenuGroup)}>
-                {openMenuGroup.kind === "story" ? "删除这本书" : "删除这个聊天"}
-              </button>
-            </div>
-          </div>
+      <Sheet
+        open={!!(menuKey && openMenuGroup)}
+        onClose={() => setMenuKey(null)}
+        className="nx-sheet"
+        labelledBy="nr-bookmenu-title"
+      >
+        <div className="nx-sheet-head">
+          <h3 id="nr-bookmenu-title">{openMenuGroup?.title}</h3>
+          <button className="nx-iconbtn" onClick={() => setMenuKey(null)} aria-label="关闭">
+            <X size={18} />
+          </button>
         </div>
-      )}
+        <div className="nx-menu">
+          <button
+            className="nx-menu-item"
+            onClick={() => {
+              if (!openMenuGroup) return;
+              setRenameValue(openMenuGroup.title);
+              setRenameTarget(openMenuGroup);
+              setMenuKey(null);
+            }}
+          >
+            重命名
+          </button>
+          <button
+            className="nx-menu-item"
+            onClick={() => openMenuGroup && handleToggleFavorite(openMenuGroup)}
+          >
+            {openMenuGroup?.favorite ? "取消收藏" : "收藏（置顶显示）"}
+          </button>
+          <button className="nx-menu-item nx-menu-item--danger" onClick={() => openMenuGroup && handleDelete(openMenuGroup)}>
+            {openMenuGroup?.kind === "story" ? "删除这本书" : "删除这个聊天"}
+          </button>
+        </div>
+      </Sheet>
 
-      {renameTarget && (
-        <div className="nx-sheetmask anim-overlay-in" onClick={() => setRenameTarget(null)}>
-          <div className="nx-sheet nx-sheet-in" role="dialog" aria-label="重命名" onClick={(e) => e.stopPropagation()}>
-            <h3>重命名</h3>
-            <input
-              className="nx-input nx-rename-input"
-              autoFocus
-              value={renameValue}
-              maxLength={40}
-              onChange={(e) => setRenameValue(e.target.value)}
-            />
-            <div className="nx-sheet-ops">
-              <button className="nx-btn nx-btn--ghost" onClick={() => setRenameTarget(null)}>取消</button>
-              <button
-                className="nx-btn nx-btn--primary"
-                onClick={() => {
-                  const t = renameValue.trim();
-                  if (t) renameGroup(renameTarget.key, t);
-                  setRenameTarget(null);
-                }}
-              >
-                保存
-              </button>
-            </div>
-          </div>
+      <Sheet
+        open={!!renameTarget}
+        onClose={() => setRenameTarget(null)}
+        className="nx-sheet"
+        labelledBy="nr-rename-title"
+      >
+        <h3 id="nr-rename-title">重命名</h3>
+        <input
+          className="nx-input nx-rename-input"
+          autoFocus
+          value={renameValue}
+          maxLength={40}
+          onChange={(e) => setRenameValue(e.target.value)}
+        />
+        <div className="nx-sheet-ops">
+          <button className="nx-btn nx-btn--ghost" onClick={() => setRenameTarget(null)}>取消</button>
+          <button
+            className="nx-btn nx-btn--primary"
+            onClick={() => {
+              const t = renameValue.trim();
+              if (t && renameTarget) renameGroup(renameTarget.key, t);
+              setRenameTarget(null);
+            }}
+          >
+            保存
+          </button>
         </div>
-      )}
+      </Sheet>
 
       {undo &&
         createPortal(

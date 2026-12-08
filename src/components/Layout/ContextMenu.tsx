@@ -1,80 +1,30 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { useContextMenuStore } from "@/stores/contextMenuStore";
-import { registerBackHandler } from "@/lib/androidBack";
 import { isTouchDevice } from "@/hooks/useLongPress";
+import { Popover, Sheet } from "@/components/motion";
 
 /**
  * 全局唯一的上下文菜单宿主（在 AppShell 挂载一次）。
  * - 桌面：跟随鼠标的气泡菜单，贴边翻转、视口内夹取
  * - 触屏：底部弹层（长按触发），带把手、可下滑关闭
- * - Esc / 点击外部 / 滚动 / 失焦 关闭
+ * - Esc / 返回键 / 点击外部 关闭：统一由浮层原语处理
  */
 export function ContextMenuHost() {
-  const { open, x, y, items, source, hide } = useContextMenuStore();
-  const menuRef = useRef<HTMLDivElement>(null);
+  const { open, x, y, items, source, preview, hide } = useContextMenuStore();
   const sheetRef = useRef<HTMLDivElement>(null);
-  const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
   const dragY = useRef<number | null>(null);
   const sheetMode = isTouchDevice || source === "longpress";
 
-  useLayoutEffect(() => {
-    if (!open) {
-      setPos(null);
-      return;
-    }
-    if (sheetMode) return;
-    const el = menuRef.current;
-    if (!el) return;
-    const w = el.offsetWidth;
-    const h = el.offsetHeight;
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
-    let left = x + 2;
-    let top = y + 2;
-    if (left + w > vw - 8) left = Math.max(8, x - w - 2);
-    if (top + h > vh - 8) top = Math.max(8, y - h - 2);
-    setPos({ left: Math.round(left), top: Math.round(top) });
-  }, [open, x, y, items, sheetMode]);
-
+  // 滚动时直接关掉（菜单会脱锚）
   useEffect(() => {
     if (!open) return;
-    const outside = (e: MouseEvent | TouchEvent) => {
-      if (menuRef.current?.contains(e.target as Node)) return;
-      if (sheetRef.current?.contains(e.target as Node)) return;
-      // 遮罩层单独处理，避免点一下就闪两次
-      hide();
-    };
     const onScroll = () => hide();
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") hide();
-    };
-    document.addEventListener("mousedown", outside, true);
-    document.addEventListener("touchstart", outside, true);
     window.addEventListener("scroll", onScroll, true);
-    window.addEventListener("resize", onScroll);
-    window.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", outside, true);
-      document.removeEventListener("touchstart", outside, true);
-      window.removeEventListener("scroll", onScroll, true);
-      window.removeEventListener("resize", onScroll);
-      window.removeEventListener("keydown", onKey);
-    };
+    return () => window.removeEventListener("scroll", onScroll, true);
   }, [open, hide]);
 
-  useEffect(() => {
-    if (!open || !isTouchDevice) return;
-    return registerBackHandler(() => {
-      hide();
-      return true;
-    });
-  }, [open, hide]);
-
-  if (!open) return null;
-
-  const nodes = items.map((it, i) => (
-    <div key={`${it.label}-${i}`}>
-      {it.danger && i > 0 && <div className="nx-ctx-sep" />}
+  const nodes = items.map((it) => (
+    <div key={`${it.label}`}>
       <button
         type="button"
         role="menuitem"
@@ -101,12 +51,17 @@ export function ContextMenuHost() {
 
   if (sheetMode) {
     return (
-      <div className="nx-ctx-mask anim-overlay-in" onClick={hide}>
+      <Sheet
+        open={open}
+        onClose={hide}
+        className="nx-ctx nx-ctx--sheet"
+        maskClassName="nx-ctx-mask"
+        role="menu"
+        initialFocus={sheetRef}
+      >
         <div
           ref={sheetRef}
-          role="menu"
-          className="nx-ctx nx-ctx--sheet nx-sheet-in"
-          onClick={(e) => e.stopPropagation()}
+          tabIndex={-1}
           onTouchStart={(e) => {
             dragY.current = e.touches[0]?.clientY ?? null;
           }}
@@ -125,24 +80,28 @@ export function ContextMenuHost() {
           }}
         >
           <div className="nx-sheet-handle" />
+          {preview && (
+            <div className="nx-sheet-preview">
+              <span className="nx-sheet-preview-label">这一段</span>
+              <p className="nx-sheet-preview-text">{preview}</p>
+            </div>
+          )}
           {nodes}
         </div>
-      </div>
+      </Sheet>
     );
   }
 
   return (
-    <div
-      ref={menuRef}
-      role="menu"
-      className="nx-ctx"
-      style={{
-        left: pos?.left ?? 0,
-        top: pos?.top ?? 0,
-        visibility: pos ? "visible" : "hidden",
-      }}
+    <Popover
+      open={open}
+      onClose={hide}
+      anchor={new DOMRect(x, y, 0, 0)}
+      maxWidth={260}
+      contentStyle={{ padding: 0, background: "var(--seed-surface)", border: "1px solid var(--seed-border)", borderRadius: 10 }}
     >
+      {preview && <div className="nx-ctx-preview">{preview}</div>}
       {nodes}
-    </div>
+    </Popover>
   );
 }

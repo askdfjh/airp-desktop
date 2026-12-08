@@ -1,19 +1,18 @@
 import { useState, useEffect, useRef } from "react";
 import { useSessionStore } from "@/stores/sessionStore";
 import { useKeyboardShift } from "@/hooks/useKeyboardShift";
-import type { AnimPhase } from "@/hooks/useAnimatedVisibility";
+import { Modal } from "@/components/motion";
 
 interface Props {
+  open: boolean;
   onClose: () => void;
-  /** 进出场动画阶段：由父级 useAnimatedVisibility 控制 */
-  phase?: AnimPhase;
 }
 
 /**
  * 全局消息搜索：按关键词搜索历史消息与会话标题，点击结果跳转到对应消息。
  * 样式与 SessionPopup 一致（seed-* 设计 token + 全屏遮罩 + 居中面板）。
  */
-export function SearchPanel({ onClose, phase = "in" }: Props) {
+export function SearchPanel({ open, onClose }: Props) {
   const kbdShift = useKeyboardShift();
   const results = useSessionStore((s) => s.searchResults);
   const searching = useSessionStore((s) => s.searching);
@@ -22,7 +21,6 @@ export function SearchPanel({ onClose, phase = "in" }: Props) {
   const jumpToMessage = useSessionStore((s) => s.jumpToMessage);
   const [query, setQuery] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
-  const overlayRef = useRef<HTMLDivElement>(null);
 
   // 250ms 防抖搜索；输入清空时立即清除结果
   useEffect(() => {
@@ -34,15 +32,6 @@ export function SearchPanel({ onClose, phase = "in" }: Props) {
     const t = setTimeout(() => { void doSearch(q); }, 250);
     return () => clearTimeout(t);
   }, [query, doSearch, clearSearch]);
-
-  // Esc 关闭 / 点击遮罩关闭
-  useEffect(() => {
-    const handler = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", handler);
-    return () => window.removeEventListener("keydown", handler);
-  }, [onClose]);
 
   // 关闭时清理搜索状态
   useEffect(() => () => clearSearch(), [clearSearch]);
@@ -108,42 +97,33 @@ export function SearchPanel({ onClose, phase = "in" }: Props) {
   };
 
   return (
-    <div
-      ref={overlayRef}
-      data-popover-overlay
-      onClick={(e) => { if (e.target === overlayRef.current) onClose(); }}
-      className={phase === "in" ? "anim-overlay-in" : phase === "out" ? "anim-overlay-out" : "anim-init"}
-      style={{
-        position: "fixed",
-        inset: "0px",
+    <Modal
+      open={open}
+      onClose={onClose}
+      labelledBy="nr-search-title"
+      maskStyle={{
         zIndex: 200,
         background: "rgba(0,0,0,0.45)",
         backdropFilter: "blur(8px)",
         WebkitBackdropFilter: "blur(8px)",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
         paddingTop: 0,
         paddingBottom: kbdShift > 0 ? kbdShift + 16 : 0,
       }}
+      contentStyle={{
+        width: "min(560px, 94vw)",
+        minWidth: 0,
+        maxWidth: "94vw",
+        minHeight: "280px",
+        maxHeight: "70vh",
+        background: seed.bg,
+        border: "1px solid " + seed.border,
+        borderRadius: "16px",
+        boxShadow: "0 16px 64px rgba(0,0,0,0.5)",
+        display: "flex",
+        flexDirection: "column",
+        overflow: "hidden",
+      }}
     >
-      <div
-        className={phase === "in" ? "anim-modal-in" : phase === "out" ? "anim-modal-out" : "anim-init"}
-        style={{
-          width: "min(560px, 94vw)",
-          minWidth: 0,
-          maxWidth: "94vw",
-          minHeight: "280px",
-          maxHeight: "70vh",
-          background: seed.bg,
-          border: "1px solid " + seed.border,
-          borderRadius: "16px",
-          boxShadow: "0 16px 64px rgba(0,0,0,0.5)",
-          display: "flex",
-          flexDirection: "column",
-          overflow: "hidden",
-        }}
-      >
         {/* Header */}
         <div
           style={{
@@ -155,7 +135,7 @@ export function SearchPanel({ onClose, phase = "in" }: Props) {
             flex: "0 0 auto",
           }}
         >
-          <span style={{ fontSize: "15px", fontWeight: 600, color: seed.fg }}>搜索消息</span>
+          <span id="nr-search-title" style={{ fontSize: "15px", fontWeight: 600, color: seed.fg }}>搜索消息</span>
           <button
             onClick={onClose}
             style={{
@@ -334,7 +314,6 @@ export function SearchPanel({ onClose, phase = "in" }: Props) {
             })
           )}
         </div>
-      </div>
-    </div>
+    </Modal>
   );
 }

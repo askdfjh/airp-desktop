@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { X, RotateCcw, Sparkles } from "lucide-react";
 import { useChat } from "@/hooks/useChat";
@@ -11,7 +11,7 @@ import { StreamingText } from "./StreamingText";
 import { renderNovelText } from "./NovelText";
 import { ReadingSheet } from "./ReadingSheet";
 import { MarkdownRender } from "./MarkdownRender";
-import { MessageActions } from "./MessageActions";
+import { MessageActions, previewSnippet } from "./MessageActions";
 import { ctxHandler } from "@/lib/contextMenu";
 import { ChatHeader } from "./ChatHeader";
 import { Composer } from "./Composer";
@@ -20,6 +20,7 @@ import { ChatTips } from "./ChatTips";
 import { ModelSheet } from "./ModelSheet";
 import type { Attachment } from "./AttachmentPicker";
 import { ConfirmDialog } from "@/components/Layout/ConfirmDialog";
+import { Sheet } from "@/components/motion";
 import { parseSceneAnalysis, type SceneAnalysis } from "@/lib/sceneAnalyzer";
 import { groupSessions } from "@/lib/storyGroups";
 import { exportStoryToFile } from "@/lib/exportStory";
@@ -156,6 +157,8 @@ export function SimpleChat() {
   const openingPending = openingActive && !hasVisibleWriting;
   // 已经报了错（连不上服务 / 密钥失效）就不再显示“构思中”，只保留错误卡片
   const hasErrorMsg = visible.some((m) => !!m.error);
+  // 思考正在流式产出：这时候别再跳"太慢了"的提示，否则一边在思考一边被说卡
+  const thinkingActive = streaming && !!visible.find((m) => m.id === lastAssistantId)?.thinking;
 
   // UI6-2：AI 写完开局后，首次进入时依次提示推荐 / 故事设定 / 重写
   useEffect(() => {
@@ -174,13 +177,18 @@ export function SimpleChat() {
   };
 
   useEffect(() => {
+    // 正在思考（思考内容在陆续输出）时不算"卡住"，不提示等待过久
+    if (thinkingActive) {
+      setWaitSlow(false);
+      return;
+    }
     if (!(busy || openingPending || streaming)) {
       setWaitSlow(false);
       return;
     }
     const t = window.setTimeout(() => setWaitSlow(true), 20000);
     return () => window.clearTimeout(t);
-  }, [busy, openingPending, streaming]);
+  }, [busy, openingPending, streaming, thinkingActive]);
 
   /** UI6-4：停止后告诉用户写出了多少，而不是无声结束 */
   const handleStop = () => {
@@ -239,6 +247,23 @@ export function SimpleChat() {
     if (!thinkStartRef.current[lastAssistantId]) thinkStartRef.current[lastAssistantId] = Date.now();
   }, [streaming, lastAssistantId, messages]);
 
+  // 思考过程中每秒重渲染一次，让"正在构思 12s"真的在走秒
+  const [thinkTick, setThinkTick] = useState(0);
+  useEffect(() => {
+    if (!thinkingActive) return;
+    const t = window.setInterval(() => setThinkTick((n) => n + 1), 1000);
+    return () => window.clearInterval(t);
+  }, [thinkingActive]);
+
+  /** 当前这一条的思考秒数（进行中走秒，结束后定格） */
+  const thinkSecondsOf = (id: string) => {
+    if (thinkingSeconds[id] !== undefined) return thinkingSeconds[id];
+    const start = thinkStartRef.current[id];
+    if (!start) return undefined;
+    void thinkTick;
+    return Math.max(0, Math.floor((Date.now() - start) / 1000));
+  };
+
   useEffect(() => {
     if (streaming) return;
     for (const [id, start] of Object.entries(thinkStartRef.current)) {
@@ -254,13 +279,34 @@ export function SimpleChat() {
     if (el) el.scrollTop = el.scrollHeight;
   }, []);
 
+  // 对话层离开后在页面上隐藏，隐藏期间 scrollHeight 读不到真实高度，
+  // 所以显式记下位置，回来时在 useLayoutEffect 里恢复（不能依赖浏览器）。
+  const chatScrollMemo = useRef({ top: 0, atBottom: true, streaming: false });
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    if (!onChatRoute) {
+      chatScrollMemo.current = {
+        top: el.scrollTop,
+        atBottom: el.scrollHeight - el.scrollTop - el.clientHeight < 120,
+        streaming,
+      };
+      return;
+    }
+    const m = chatScrollMemo.current;
+    // 离开时就在底部、或者当时还在流式输出（期间可能来了新内容）→ 直接回到底部
+    el.scrollTop = m.atBottom || m.streaming ? el.scrollHeight : m.top;
+  }, [onChatRoute, streaming]);
+
   useEffect(() => {
     if (loadingMessages) return;
+    // 对话页隐藏时滚动没有意义（高度也不对），统一交给上面的恢复逻辑
+    if (!onChatRoute) return;
     const el = scrollRef.current;
     if (!el) return;
     const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
     if (nearBottom || streaming) stickToBottom();
-  }, [messages.length, streaming, loadingMessages, stickToBottom]);
+  }, [messages.length, streaming, loadingMessages, onChatRoute, stickToBottom]);
 
   // 搜索跳转：滚到目标消息并短暂高亮
   useEffect(() => {
@@ -277,6 +323,8 @@ export function SimpleChat() {
   // Android 返回：面板/菜单逐层关闭，最后回书架
   useEffect(() =>
     registerBackHandler(() => {
+      // 对话页在别的页面上隐藏时，别让它的面板偷走返回键
+      if (!onChatRoute) return false;
       if (readingOpen) {
         setReadingOpen(false);
         return true;
@@ -300,7 +348,7 @@ export function SimpleChat() {
       // 路由级返回交给 AppShell：否则设置/连接等覆盖层打开时，会被这里抢先退回书架
       return false;
     }),
-  [storyOpen, modelOpen, readingOpen, renameOpen, menuMsgId, setSimpleRoute]);
+  [storyOpen, modelOpen, readingOpen, renameOpen, menuMsgId, setSimpleRoute, onChatRoute]);
 
   const handleSend = () => {
     if (!activeSession || busy || readOnly) return;
@@ -438,6 +486,12 @@ export function SimpleChat() {
       },
       { label: "改这段", onClick: () => { setEditingId(m.id); setEditValue(m.content); } },
       {
+        label: "重新生成",
+        disabled: streaming,
+        note: "用这一条之前的对话，让 AI 重写这一条。",
+        onClick: () => void regenerate(m.id),
+      },
+      {
         label: "从这里分出新故事线",
         note: "把到这里为止的内容复制成一条新的故事线，原来的故事不受影响。",
         onClick: () => setBranchId(m.id),
@@ -459,6 +513,7 @@ export function SimpleChat() {
         }}
         onSwitchVolume={(id) => setActive(id)}
         onOpenReading={() => setReadingOpen(true)}
+        onOpenSetup={() => setStoryOpen(true)}
       />
 
       <ReadingSheet
@@ -610,26 +665,28 @@ export function SimpleChat() {
                   {divider}
                   {m.role === "assistant" ? (
                     <div className="nx-msg-ai">
-                      {(thinking || isLastAssistant) && (
+                      {(thinking || (isLastAssistant && (streaming || busy))) && (
                         <div className="nx-msg-head">
-                          {thinking ? (
-                            <button
-                              type="button"
-                              className="nx-think-toggle"
-                              onClick={() => setThinkingOpen((o) => (thinkOpen ? o.filter((x) => x !== m.id) : [...o, m.id]))}
-                            >
-                              {thinkingSeconds[m.id]
-                                ? `AI 构思了 ${thinkingSeconds[m.id]} 秒`
-                                : thinking
-                                  ? "AI 的构思过程"
-                                  : "AI 正在构思"}
-                              <span className="nx-think-caret">{thinkOpen ? "▾" : "▸"}</span>
-                            </button>
-                          ) : null}
+                          <button
+                            type="button"
+                            className="nx-think-toggle"
+                            onClick={() => setThinkingOpen((o) => (thinkOpen ? o.filter((x) => x !== m.id) : [...o, m.id]))}
+                          >
+                            {(() => {
+                              const sec = thinkSecondsOf(m.id);
+                              const thinkingNow = streaming && isLastAssistant && !m.content;
+                              if (thinkingNow) return `AI 正在构思${sec ? ` ${sec}s` : ""}`;
+                              if (sec) return `AI 构思了 ${sec} 秒`;
+                              return thinking ? "AI 的构思过程" : "AI 正在构思";
+                            })()}
+                            <span className="nx-think-caret">{thinkOpen ? "▾" : "▸"}</span>
+                          </button>
                         </div>
                       )}
 
-                      {thinkOpen && thinking && <div className="nx-think-body">{thinking}</div>}
+                      {thinkOpen && (thinking || (isLastAssistant && (streaming || busy))) && (
+                        <div className="nx-think-body">{thinking || "正在思考，稍等…"}</div>
+                      )}
 
                       {m.content ? (
                         isBlank ? (
@@ -667,7 +724,7 @@ export function SimpleChat() {
                           </button>
                         )}
                         {!streaming && (
-                          <MessageActions items={menuItemsFor(m)} open={menuMsgId === m.id} onOpenChange={(v) => setMenuMsgId(v ? m.id : null)} />
+                          <MessageActions items={menuItemsFor(m)} open={menuMsgId === m.id} onOpenChange={(v) => setMenuMsgId(v ? m.id : null)} preview={previewSnippet(m.content)} />
                         )}
                       </div>
 
@@ -702,7 +759,7 @@ export function SimpleChat() {
                         )}
                       </div>
                       {!streaming && (
-                        <MessageActions items={menuItemsFor(m)} open={menuMsgId === m.id} onOpenChange={(v) => setMenuMsgId(v ? m.id : null)} />
+                        <MessageActions items={menuItemsFor(m)} open={menuMsgId === m.id} onOpenChange={(v) => setMenuMsgId(v ? m.id : null)} preview={previewSnippet(m.content)} />
                       )}
                     </div>
                   )}
@@ -711,7 +768,9 @@ export function SimpleChat() {
             });
           })()}
 
-          {openingPending && !hasErrorMsg && (
+          {/* 占位消息本身已经在冒打字点（"AI 正在构思"），这里只在没有占位消息时兜底一条，
+              否则开局会同时出现两条一模一样的提示 */}
+          {openingPending && !hasErrorMsg && !(streaming || busy) && (
             <div className="nx-opening">
               <span className="nx-opening-spinner" />
               AI 正在构思……
@@ -749,7 +808,7 @@ export function SimpleChat() {
         </div>
       )}
 
-      {waitSlow && !hasErrorMsg && (busy || openingPending) && (
+      {waitSlow && !hasErrorMsg && !thinkingActive && (busy || openingPending) && (
         <div className="nx-slowbar" role="status">
           <span>还在想，网络或 AI 服务可能有点慢……</span>
           <button type="button" className="nx-linkbtn" onClick={requestStop}>先停下</button>
@@ -801,82 +860,78 @@ export function SimpleChat() {
           document.body,
         )}
 
-      {renameOpen && (
-        <div className="nx-panel-mask" onClick={() => setRenameOpen(false)}>
-          <div className="nx-sheet" onClick={(e) => e.stopPropagation()}>
-            <div className="nx-panel-head">
-              <span className="nx-panel-title">重命名</span>
-              <button type="button" className="nx-iconbtn" aria-label="关闭" onClick={() => setRenameOpen(false)}><X size={18} /></button>
-            </div>
-            <input
-              className="nx-input nx-rename-input"
-              value={renameValue}
-              autoFocus
-              onChange={(e) => setRenameValue(e.target.value)}
-              onKeyDown={(e) => { if (e.key === "Enter") handleSaveRename(); }}
-            />
-            <button type="button" className="nx-btn nx-btn--primary" onClick={handleSaveRename} disabled={!renameValue.trim()}>
-              保存
-            </button>
-          </div>
+      <Sheet
+        open={renameOpen}
+        onClose={() => setRenameOpen(false)}
+        className="nx-sheet"
+        maskClassName="nx-panel-mask"
+        labelledBy="nr-rename-title"
+      >
+        <div className="nx-panel-head">
+          <span id="nr-rename-title" className="nx-panel-title">重命名</span>
+          <button type="button" className="nx-iconbtn" aria-label="关闭" onClick={() => setRenameOpen(false)}><X size={18} /></button>
         </div>
-      )}
-
-      {deleting && (
-        <ConfirmDialog
-          title="删除这个故事"
-          message="删除后会回到书架，5 秒内可以撤销。"
-          confirmLabel="删除"
-          cancelLabel="取消"
-          onConfirm={handleDeleteStory}
-          onCancel={() => setDeleting(false)}
+        <input
+          className="nx-input nx-rename-input"
+          value={renameValue}
+          autoFocus
+          onChange={(e) => setRenameValue(e.target.value)}
+          onKeyDown={(e) => { if (e.key === "Enter") handleSaveRename(); }}
         />
-      )}
+        <button type="button" className="nx-btn nx-btn--primary" onClick={handleSaveRename} disabled={!renameValue.trim()}>
+          保存
+        </button>
+      </Sheet>
 
-      {confirmNewVolume && (
-        <ConfirmDialog
-          title="整理成新卷"
-          message="会把前面的剧情整理成新的一卷，原来的这一卷会变成只读。整理期间无法发送消息。"
-          confirmLabel="开始整理"
-          cancelLabel="取消"
-          onConfirm={() => {
-            setConfirmNewVolume(false);
-            void runCompression(activeSession.id);
-          }}
-          onCancel={() => setConfirmNewVolume(false)}
-        />
-      )}
+      <ConfirmDialog
+        open={!!deleting}
+        title="删除这个故事"
+        message="删除后会回到书架，5 秒内可以撤销。"
+        confirmLabel="删除"
+        cancelLabel="取消"
+        onConfirm={handleDeleteStory}
+        onCancel={() => setDeleting(false)}
+      />
 
-      {branchId && (
-        <ConfirmDialog
-          title="从这里分出新故事线"
-          message="把到这里为止的内容复制成一条新的故事线，原来的故事不受影响。"
-          confirmLabel="创建分支"
-          cancelLabel="取消"
-          onConfirm={() => {
-            const id = branchId;
-            setBranchId(null);
-            void branchFromMessage(activeSession.id, id);
-          }}
-          onCancel={() => setBranchId(null)}
-        />
-      )}
+      <ConfirmDialog
+        open={!!confirmNewVolume}
+        title="整理成新卷"
+        message="会把前面的剧情整理成新的一卷，原来的这一卷会变成只读。整理期间无法发送消息。"
+        confirmLabel="开始整理"
+        cancelLabel="取消"
+        onConfirm={() => {
+          setConfirmNewVolume(false);
+          void runCompression(activeSession.id);
+        }}
+        onCancel={() => setConfirmNewVolume(false)}
+      />
 
-      {compressPrompt && compressPromptCallbacks && (
-        <ConfirmDialog
-          title="故事很长了，要整理成新的一卷吗？"
-          message={`这一段已经有约 ${compressPrompt.count} 条消息。整理时会记住剧情，原来的这一卷会变成只读。`}
-          confirmLabel="整理"
-          cancelLabel="暂不"
-          onConfirm={compressPromptCallbacks.onConfirm}
-          onCancel={compressPromptCallbacks.onCancel}
-        />
-      )}
+      <ConfirmDialog
+        open={!!branchId}
+        title="从这里分出新故事线"
+        message="把到这里为止的内容复制成一条新的故事线，原来的故事不受影响。"
+        confirmLabel="创建分支"
+        cancelLabel="取消"
+        onConfirm={() => {
+          const id = branchId;
+          setBranchId(null);
+          if (id) void branchFromMessage(activeSession.id, id);
+        }}
+        onCancel={() => setBranchId(null)}
+      />
 
-      {storyOpen && (
-        <StoryPanel session={activeSession} messages={messages} onClose={() => setStoryOpen(false)} />
-      )}
-      {modelOpen && <ModelSheet session={activeSession} onClose={() => setModelOpen(false)} />}
+      <ConfirmDialog
+        open={!!(compressPrompt && compressPromptCallbacks)}
+        title="故事很长了，要整理成新的一卷吗？"
+        message={`这一段已经有约 ${compressPrompt?.count ?? 0} 条消息。整理时会记住剧情，原来的这一卷会变成只读。`}
+        confirmLabel="整理"
+        cancelLabel="暂不"
+        onConfirm={() => compressPromptCallbacks?.onConfirm()}
+        onCancel={() => compressPromptCallbacks?.onCancel()}
+      />
+
+      <StoryPanel open={storyOpen} session={activeSession} messages={messages} onClose={() => setStoryOpen(false)} />
+      <ModelSheet open={modelOpen} session={activeSession} onClose={() => setModelOpen(false)} />
     </div>
   );
 }

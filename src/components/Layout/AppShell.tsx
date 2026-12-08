@@ -18,7 +18,8 @@ import { DialogueNovel } from "@/components/Chat/DialogueNovel";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { ConfirmDialog } from "@/components/Layout/ConfirmDialog";
 import { isAndroid, registerBackHandler, dispatchBack } from "@/lib/androidBack";
-import { useAnimatedVisibility } from "@/hooks/useAnimatedVisibility";
+import { OverlayHost, Sheet, Overlay, RouteTransition } from "@/components/motion";
+import { screenKeyOf } from "@/lib/motion/navDirection";
 import { TitleBar } from "@/components/Layout/TitleBar";
 import { CreateModeView } from "@/components/Create/CreateModeView";
 import { ConnectAI } from "@/components/Connect/ConnectAI";
@@ -38,6 +39,9 @@ const NAV_ITEMS: Array<{ key: NavKey; label: string; icon: typeof Library }> = [
   { key: "library", label: "素材", icon: Library },
   { key: "settings", label: "我的", icon: User },
 ];
+
+/** 离开后不卸载、只隐藏的页面：对话页卸了会丢滚动位置并打断正在生成的回复 */
+const KEEP_MOUNTED = ["chat"];
 
 /** 非 Tauri 环境（浏览器里跑前端）没有窗口 API，拿不到窗口时返回 null */
 function currentWin() {
@@ -97,13 +101,10 @@ export function AppShell() {
   });
 
   const connectOpen = !!connectRequest;
-  const settingsAnim = useAnimatedVisibility(settingsOpen, 300);
   const [dbReady, setDbReady] = useState<boolean | null>(null);
   const [showExitConfirm, setShowExitConfirm] = useState(false);
   const exitConfirmRef = useRef(false);
   const lastBackRef = useRef(0);
-  // 对话层一旦进入就保持挂载（回书架时隐藏），避免再次进入时消息重新加载闪烁
-  const [chatMounted, setChatMounted] = useState(false);
 
   // 全局快捷键：Ctrl/⌘+K 搜索、Ctrl/⌘+N 开始新故事
   useEffect(() => {
@@ -125,10 +126,6 @@ export function AppShell() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  const exitConfirmAnim = useAnimatedVisibility(showExitConfirm, 220);
-  const createAnim = useAnimatedVisibility(!!createMode, 300);
-  const connectAnim = useAnimatedVisibility(connectOpen, 300);
-  const needConnectAnim = useAnimatedVisibility(needConnectOpen, 240);
   const showConnectBanner = dbReady === true && providerCount === 0 && connectSkipped && !connectOpen && !settingsOpen && (simpleRoute === "home" || simpleRoute === "library");
 
   // 应用启动：初始化 SQLite 并加载历史会话
@@ -402,10 +399,6 @@ export function AppShell() {
   };
 
   useEffect(() => {
-    if (simpleRoute === "chat") setChatMounted(true);
-  }, [simpleRoute]);
-
-  useEffect(() => {
     if (simpleRoute === "settings" && !settingsOpen) setSimpleRoute("home");
   }, [simpleRoute, settingsOpen, setSimpleRoute]);
 
@@ -443,6 +436,23 @@ export function AppShell() {
     setSimpleRoute("chat");
   };
   const chatRoute = simpleRoute === "chat";
+  // 页面转场：当前应显示的页面 + 底栏是否滑下去（对话页不显示底栏）
+  const screenKey = screenKeyOf({ simpleRoute, settingsOpen });
+  const tabbarHidden = chatRoute && !settingsOpen;
+  const renderScreen = (k: string) => {
+    switch (k) {
+      case "chat":
+        return <DialogueNovel />;
+      case "quickstart":
+        return <QuickStart />;
+      case "library":
+        return <LibraryView />;
+      case "settings":
+        return <SimpleSettings />;
+      default:
+        return <Bookshelf />;
+    }
+  };
   const connectLayers = (
     <>
       {showConnectBanner && (
@@ -451,40 +461,29 @@ export function AppShell() {
           <button className="nx-connectbanner-btn" onClick={handleNeedConnectGo}>去连接</button>
         </div>
       )}
-      {needConnectAnim.mounted && (
-        <div
-          className={
-            needConnectAnim.phase === "in"
-              ? "nx-sheetmask anim-overlay-in"
-              : needConnectAnim.phase === "out"
-                ? "nx-sheetmask anim-overlay-out"
-                : "nx-sheetmask anim-init"
-          }
-          onClick={() => useUIStore.getState().setNeedConnectOpen(false)}
-        >
-          <div
-            className={"nx-sheet " + (needConnectAnim.phase === "in" ? "nx-sheet-in" : needConnectAnim.phase === "out" ? "nx-sheet-out" : "")}
-            role="dialog"
-            aria-label="先连接一个 AI"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <h3>先连接一个 AI</h3>
-            <p>故事需要 AI 来写。连接一次就好，大约 1 分钟，你刚才选的题材会保留。</p>
-            <div className="nx-sheet-ops">
-              <button className="nx-btn nx-btn--ghost" onClick={() => useUIStore.getState().setNeedConnectOpen(false)}>再看看</button>
-              <button className="nx-btn nx-btn--primary" onClick={handleNeedConnectGo}>去连接</button>
-            </div>
-          </div>
+      <Sheet
+        open={needConnectOpen}
+        onClose={() => useUIStore.getState().setNeedConnectOpen(false)}
+        className="nx-sheet"
+        labelledBy="nr-needconnect-title"
+      >
+        <h3 id="nr-needconnect-title">先连接一个 AI</h3>
+        <p>故事需要 AI 来写。连接一次就好，大约 1 分钟，你刚才选的题材会保留。</p>
+        <div className="nx-sheet-ops">
+          <button className="nx-btn nx-btn--ghost" onClick={() => useUIStore.getState().setNeedConnectOpen(false)}>再看看</button>
+          <button className="nx-btn nx-btn--primary" onClick={handleNeedConnectGo}>去连接</button>
         </div>
-      )}
-      {connectAnim.mounted && connectRequest && (
-        <div
-          className={connectAnim.phase === "in" ? "anim-sheet-in" : connectAnim.phase === "out" ? "anim-sheet-out" : "anim-init"}
-          style={{ position: "fixed", inset: 0, zIndex: 2450 }}
-        >
-          <ConnectAI request={connectRequest} onFinished={handleConnectFinished} onCancel={handleConnectCancel} />
-        </div>
-      )}
+      </Sheet>
+      <Overlay
+        open={connectOpen}
+        onClose={handleConnectCancel}
+        mo="screen-up"
+        maskClassName="nr-mo-mask nr-mo-mask--bare"
+        zIndex={2450}
+        className="nr-connect-full"
+      >
+        {connectRequest && <ConnectAI request={connectRequest} onFinished={handleConnectFinished} onCancel={handleConnectCancel} />}
+      </Overlay>
     </>
   );
 
@@ -492,6 +491,7 @@ export function AppShell() {
     return (
       <div className={`theme-${eff}`} style={{ height: "100vh", width: "100vw", display: "flex", alignItems: "center", justifyContent: "center", background: "var(--seed-bg)" }}>
         <TitleBar />
+        <OverlayHost />
         <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 16 }}>
           <div style={{
             width: 30, height: 30, borderRadius: "50%",
@@ -508,6 +508,8 @@ export function AppShell() {
   return (
     <div data-platform={isAndroid ? "android" : "desktop"} className={`nr-app theme-${eff}`}>
       <TitleBar />
+      {/* 浮层统一挂载点：必须在 .nr-app 内，主题与平台变量才会继承 */}
+      <OverlayHost />
       {connectLayers}
 
       {/* 桌面侧栏 */}
@@ -535,63 +537,37 @@ export function AppShell() {
         <div className="nr-rail-foot" />
       </aside>
 
-      <main className="nr-main" style={{ paddingBottom: chatRoute ? 0 : undefined }}>
-        {chatMounted && (
-          <div style={{ display: chatRoute ? "block" : "none", height: "100%", position: "relative" }}>
-            <DialogueNovel />
-          </div>
-        )}
+      <main className="nr-main">
+        <RouteTransition screenKey={screenKey} keepMounted={KEEP_MOUNTED} render={renderScreen} />
 
-        {!chatRoute && (
-          <>
-            {simpleRoute === "home" && (
-              <div className="nr-screen" key="home"><Bookshelf /></div>
-            )}
-            {simpleRoute === "quickstart" && (
-              <div className="nr-screen" key="quickstart"><QuickStart /></div>
-            )}
-            {simpleRoute === "library" && (
-              <div className="nr-screen" key="library"><LibraryView /></div>
-            )}
-            {(simpleRoute === "connect" || simpleRoute === "settings") && (
-              <div className="nr-screen" key="home-cover"><Bookshelf /></div>
-            )}
-          </>
-        )}
-
-        {settingsAnim.mounted && (
-          <div className="nr-screen nr-screen--overlay" style={{ zIndex: 45 }}>
-            <SimpleSettings phase={settingsAnim.phase} />
-          </div>
-        )}
-
-        {(!chatRoute || settingsOpen) && (
-          <nav className="nr-tabbar" aria-label="主导航">
-            {NAV_ITEMS.map(({ key, label, icon: Icon }) => (
-              <button key={key} className={navKey === key ? "on" : ""} onClick={() => goNav(key)}>
-                <span className="nr-tab-icon"><Icon size={21} strokeWidth={navKey === key ? 2 : 1.7} /></span>
-                {label}
-              </button>
-            ))}
-          </nav>
-        )}
+        <nav
+          className="nr-tabbar"
+          aria-label="主导航"
+          data-hidden={tabbarHidden ? "" : undefined}
+          inert={tabbarHidden || undefined}
+        >
+          {NAV_ITEMS.map(({ key, label, icon: Icon }) => (
+            <button key={key} className={navKey === key ? "on" : ""} onClick={() => goNav(key)}>
+              <span className="nr-tab-icon"><Icon size={21} strokeWidth={navKey === key ? 2 : 1.7} /></span>
+              {label}
+            </button>
+          ))}
+        </nav>
 
         {uiToast && <div className="nx-globaltoast" role="status">{uiToast}</div>}
       </main>
 
-      {showModeIntro && !settingsOpen && <ModeIntroSheet />}
-      {exitConfirmAnim.mounted && (
-        <ConfirmDialog
-          phase={exitConfirmAnim.phase}
-          title="退出应用"
-          message="确定要退出吗？"
-          confirmLabel="退出"
-          cancelLabel="取消"
-          onConfirm={handleExitConfirm}
-          onCancel={handleExitCancel}
-        />
-      )}
-      {createAnim.mounted && <CreateModeView phase={createAnim.phase} />}
+      <ModeIntroSheet open={showModeIntro && !settingsOpen} />
+      <ConfirmDialog
+        open={showExitConfirm}
+        title="退出应用"
+        message="确定要退出吗？"
+        confirmLabel="退出"
+        cancelLabel="取消"
+        onConfirm={handleExitConfirm}
+        onCancel={handleExitCancel}
+      />
+      <CreateModeView open={!!createMode} />
       {/* 全应用右键菜单：桌面跟随鼠标，触屏长按走底部弹层 */}
       <ContextMenuHost />
     </div>

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Plus, ArrowUp, Square, Image as ImageIcon, FileText, Globe, Check, X } from "lucide-react";
 import { AttachmentPicker, type Attachment } from "./AttachmentPicker";
 import { fitTextarea } from "@/lib/autoGrow";
-import { registerBackHandler } from "@/lib/androidBack";
+import { Popover, Sheet } from "@/components/motion";
 
 /**
  * 对话页底栏（规范 UI4-3）：常驻只有「+」、输入框、发送/停止。
@@ -50,6 +50,7 @@ export function Composer({
   // UI6-5：Android 上「+」菜单用底部弹层，返回键先关菜单；支持下滑关闭
   const isAndroid = typeof navigator !== "undefined" && /Android/i.test(navigator.userAgent);
   const plusSheetRef = useRef<HTMLDivElement>(null);
+  const plusBtnRef = useRef<HTMLButtonElement>(null);
   const plusDragY = useRef<number | null>(null);
   const onPlusTouchStart = (e: React.TouchEvent) => {
     plusDragY.current = e.touches[0]?.clientY ?? null;
@@ -67,21 +68,6 @@ export function Composer({
     const dy = start == null ? 0 : (e.changedTouches[0]?.clientY ?? start) - start;
     if (dy > 56) setMenuOpen(false);
   };
-
-  useEffect(() => {
-    if (!menuOpen) return;
-    const close = () => setMenuOpen(false);
-    document.addEventListener("mousedown", close);
-    return () => document.removeEventListener("mousedown", close);
-  }, [menuOpen]);
-
-  useEffect(() => {
-    if (!menuOpen || !isAndroid) return;
-    return registerBackHandler(() => {
-      setMenuOpen(false);
-      return true;
-    });
-  }, [menuOpen, isAndroid]);
 
   useEffect(() => {
     if (readOnly) return;
@@ -127,6 +113,52 @@ export function Composer({
     const btn = pickerRef.current?.querySelector<HTMLButtonElement>(`[data-pick="${kind}"]`);
     btn?.click();
   };
+
+  const plusMenuItems = (
+    <>
+      <button
+        type="button"
+        className="nx-plusitem"
+        disabled={!supportsImages}
+        onClick={() => pick("image")}
+      >
+        <ImageIcon size={15} />
+        <span className="nx-plusitem-body">
+          <span className="nx-plusitem-t">图片</span>
+          {!supportsImages && <span className="nx-plusitem-note">当前 AI 看不了图片，换支持视觉的模型再用</span>}
+        </span>
+      </button>
+      <button type="button" className="nx-plusitem" onClick={() => pick("file")}>
+        <FileText size={15} />
+        <span className="nx-plusitem-body">
+          <span className="nx-plusitem-t">文件</span>
+          <span className="nx-plusitem-note">PDF · DOCX · PPTX · EPUB，会先抽成文字再发</span>
+        </span>
+      </button>
+      <button
+        type="button"
+        className={"nx-plusitem" + (webSearchOn ? " on" : "")}
+        disabled={toolsUnsupported}
+        onClick={() => {
+          setMenuOpen(false);
+          onToggleWebSearch(!webSearchOn);
+        }}
+      >
+        <Globe size={15} />
+        <span className="nx-plusitem-body">
+          <span className="nx-plusitem-t">联网查资料</span>
+          {toolsUnsupported ? (
+            <span className="nx-plusitem-note">当前模型不支持工具调用</span>
+          ) : (
+            <span className="nx-plusitem-note">
+              {isBlank ? "回答最新的问题时会用到" : "写故事时一般不需要"}
+            </span>
+          )}
+        </span>
+        {!toolsUnsupported && webSearchOn && <Check size={14} className="nx-plusitem-check" />}
+      </button>
+    </>
+  );
 
   if (readOnly) {
     return (
@@ -177,6 +209,7 @@ export function Composer({
       <div className="nx-composer-row">
         <div className="nx-pluswrap">
           <button
+            ref={plusBtnRef}
             type="button"
             className="nx-iconbtn"
             aria-label="添加附件或联网"
@@ -186,53 +219,37 @@ export function Composer({
           >
             <Plus size={20} />
           </button>
-          {menuOpen && (
-            <>
-              {isAndroid && <div className="nx-plusmask" onClick={() => setMenuOpen(false)} />}
-              <div className={"nx-plusmenu" + (isAndroid ? " nx-plusmenu--sheet" : "")} ref={plusSheetRef} onMouseDown={(e) => e.stopPropagation()} onTouchStart={isAndroid ? onPlusTouchStart : undefined} onTouchMove={isAndroid ? onPlusTouchMove : undefined} onTouchEnd={isAndroid ? onPlusTouchEnd : undefined}>
-              <button
-                type="button"
-                className="nx-plusitem"
-                disabled={!supportsImages}
-                onClick={() => pick("image")}
+          {isAndroid ? (
+            <Sheet
+              open={menuOpen}
+              onClose={() => setMenuOpen(false)}
+              className="nx-plusmenu nx-plusmenu--sheet"
+              maskClassName="nx-plusmask"
+              role="menu"
+            >
+              <div
+                ref={plusSheetRef}
+                onMouseDown={(e) => e.stopPropagation()}
+                onTouchStart={onPlusTouchStart}
+                onTouchMove={onPlusTouchMove}
+                onTouchEnd={onPlusTouchEnd}
               >
-                <ImageIcon size={15} />
-                <span className="nx-plusitem-body">
-                  <span className="nx-plusitem-t">图片</span>
-                  {!supportsImages && <span className="nx-plusitem-note">当前 AI 看不了图片，换支持视觉的模型再用</span>}
-                </span>
-              </button>
-              <button type="button" className="nx-plusitem" onClick={() => pick("file")}>
-                <FileText size={15} />
-                <span className="nx-plusitem-body">
-                  <span className="nx-plusitem-t">文件</span>
-                  <span className="nx-plusitem-note">PDF · DOCX · PPTX · EPUB，会先抽成文字再发</span>
-                </span>
-              </button>
-              <button
-                type="button"
-                className={"nx-plusitem" + (webSearchOn ? " on" : "")}
-                disabled={toolsUnsupported}
-                onClick={() => {
-                  setMenuOpen(false);
-                  onToggleWebSearch(!webSearchOn);
-                }}
-              >
-                <Globe size={15} />
-                <span className="nx-plusitem-body">
-                  <span className="nx-plusitem-t">联网查资料</span>
-                  {toolsUnsupported ? (
-                    <span className="nx-plusitem-note">当前模型不支持工具调用</span>
-                  ) : (
-                    <span className="nx-plusitem-note">
-                      {isBlank ? "回答最新的问题时会用到" : "写故事时一般不需要"}
-                    </span>
-                  )}
-                </span>
-                {!toolsUnsupported && webSearchOn && <Check size={14} className="nx-plusitem-check" />}
-              </button>
+                {plusMenuItems}
               </div>
-            </>
+            </Sheet>
+          ) : (
+            <Popover
+              open={menuOpen}
+              onClose={() => setMenuOpen(false)}
+              anchor={plusBtnRef.current}
+              prefer="up"
+              maxWidth={320}
+              contentStyle={{ padding: 0, background: "transparent", border: "none", boxShadow: "none" }}
+            >
+              <div className="nx-plusmenu" onMouseDown={(e) => e.stopPropagation()}>
+                {plusMenuItems}
+              </div>
+            </Popover>
           )}
         </div>
 

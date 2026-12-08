@@ -1,6 +1,6 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useRef } from "react";
 import { MoreHorizontal } from "lucide-react";
-import { registerBackHandler } from "@/lib/androidBack";
+import { Popover, Sheet } from "@/components/motion";
 
 export interface MsgMenuItem {
   label: string;
@@ -11,6 +11,16 @@ export interface MsgMenuItem {
   note?: string;
 }
 
+/** 把正文压成一行摘要，作为菜单顶部的"正在处理这一段" */
+export function previewSnippet(text: string, max = 80): string {
+  const s = (text || "")
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/[*_`>#~\-]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return s.length > max ? s.slice(0, max) + "…" : s;
+}
+
 /**
  * 消息操作菜单（规范 UI4-5）：每个气泡右上角一个「⋯」，
  * 桌面悬停显示、Android 长按弹出（长按由父组件计时后调 open）。
@@ -19,14 +29,16 @@ export function MessageActions({
   items,
   open,
   onOpenChange,
+  preview,
 }: {
   items: MsgMenuItem[];
   open: boolean;
   onOpenChange: (v: boolean) => void;
+  /** 被操作内容的摘要：让用户知道正在改的是哪一段 */
+  preview?: string;
 }) {
   const ref = useRef<HTMLDivElement>(null);
-  const menuRef = useRef<HTMLDivElement>(null);
-  const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
+  const btnRef = useRef<HTMLButtonElement>(null);
   // UI6-5：Android 上消息菜单改成底部弹层，支持下滑关闭
   const isAndroid = typeof navigator !== "undefined" && /Android/i.test(navigator.userAgent);
   const sheetRef = useRef<HTMLDivElement>(null);
@@ -48,64 +60,8 @@ export function MessageActions({
     if (dy > 56) onOpenChange(false);
   };
 
-  // 菜单落点：贴着「⋯」按钮往下展开，水平/垂直方向都夹在视口内。
-  // 用 layout effect 同步测量：此前放在 rAF 里，一旦遇到紧跟着的重渲染，
-  // 回调会被清理掉，pos 永远是 null，菜单就停在 (0,0) 跑到左上角去。
-  useLayoutEffect(() => {
-    if (!open) {
-      setPos(null);
-      return;
-    }
-    const place = (): boolean => {
-      const btn = ref.current?.querySelector(".nx-msg-morebtn");
-      const anchor = btn?.getBoundingClientRect();
-      const menu = menuRef.current;
-      if (!anchor || !menu || !menu.offsetWidth) return false;
-      const w = menu.offsetWidth;
-      const h = menu.offsetHeight;
-      const vw = window.innerWidth;
-      const vh = window.innerHeight;
-      // 默认贴着「⋯」按钮的左边缘；右侧放不下时才改成右对齐
-      let left = anchor.left;
-      if (left + w > vw - 8) left = anchor.right - w;
-      left = Math.max(8, Math.min(left, vw - w - 8));
-      let top = anchor.bottom + 6;
-      if (top + h > vh - 8) top = Math.max(8, anchor.top - h - 6);
-      setPos({ left: Math.round(left), top: Math.round(top) });
-      return true;
-    };
-    if (place()) return;
-    // 极端情况下还没排版出来，再补一次（不随重渲染取消）
-    const timer = window.setTimeout(() => {
-      place();
-    }, 60);
-    return () => window.clearTimeout(timer);
-  }, [open]);
-
-  useEffect(() => {
-    if (!open) return;
-    const onDoc = (e: MouseEvent | TouchEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) onOpenChange(false);
-    };
-    document.addEventListener("mousedown", onDoc);
-    document.addEventListener("touchstart", onDoc);
-    return () => {
-      document.removeEventListener("mousedown", onDoc);
-      document.removeEventListener("touchstart", onDoc);
-    };
-  }, [open, onOpenChange]);
-
-  useEffect(() => {
-    if (!open || !isAndroid) return;
-    return registerBackHandler(() => {
-      onOpenChange(false);
-      return true;
-    });
-  }, [open, isAndroid, onOpenChange]);
-
-  const itemNodes = items.map((it, i) => (
+  const itemNodes = items.map((it) => (
     <div key={it.label}>
-      {it.danger && i > 0 && <div className="nx-msg-menu-sep" />}
       <button
         type="button"
         className={
@@ -130,6 +86,7 @@ export function MessageActions({
   return (
     <div className="nx-msg-more" ref={ref}>
       <button
+        ref={btnRef}
         type="button"
         className="nx-msg-morebtn"
         aria-label="更多操作"
@@ -141,22 +98,42 @@ export function MessageActions({
       >
         <MoreHorizontal size={15} />
       </button>
-      {open && isAndroid && (
-        <div className="nx-sheetmask anim-overlay-in" onClick={() => onOpenChange(false)}>
-          <div className="nx-msg-menu nx-msg-menu--sheet nx-sheet-in" ref={sheetRef} onClick={(e) => e.stopPropagation()} onTouchStart={onSheetTouchStart} onTouchMove={onSheetTouchMove} onTouchEnd={onSheetTouchEnd}>
+      {isAndroid ? (
+        <Sheet
+          open={open}
+          onClose={() => onOpenChange(false)}
+          className="nx-msg-menu nx-msg-menu--sheet"
+          maskClassName="nx-sheetmask"
+          role="menu"
+          initialFocus={sheetRef}
+        >
+          <div
+            ref={sheetRef}
+            tabIndex={-1}
+            onTouchStart={onSheetTouchStart}
+            onTouchMove={onSheetTouchMove}
+            onTouchEnd={onSheetTouchEnd}
+          >
             <div className="nx-sheet-handle" />
+            {preview && (
+              <div className="nx-sheet-preview">
+                <p className="nx-sheet-preview-text">{preview}</p>
+              </div>
+            )}
             {itemNodes}
           </div>
-        </div>
-      )}
-      {open && !isAndroid && (
-        <div
-          ref={menuRef}
+        </Sheet>
+      ) : (
+        <Popover
+          open={open}
+          onClose={() => onOpenChange(false)}
+          anchor={btnRef.current}
+          maxWidth={236}
           className="nx-msg-menu"
-          style={{ position: "fixed", left: pos?.left ?? 0, top: pos?.top ?? 0, right: "auto", visibility: pos ? "visible" : "hidden" }}
+          contentStyle={{ right: "auto" }}
         >
           {itemNodes}
-        </div>
+        </Popover>
       )}
     </div>
   );

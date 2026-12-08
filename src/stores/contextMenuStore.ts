@@ -16,7 +16,9 @@ interface CtxMenuState {
   items: CtxMenuItem[];
   /** 打开菜单的来源：鼠标右键 / 触屏长按 */
   source: "mouse" | "longpress";
-  show: (p: { x: number; y: number; items: CtxMenuItem[]; source?: "mouse" | "longpress" }) => void;
+  /** 被操作内容的摘要（长按时用于在菜单顶部提示"正在改哪一段"） */
+  preview: string;
+  show: (p: { x: number; y: number; items: CtxMenuItem[]; source?: "mouse" | "longpress"; preview?: string }) => void;
   hide: () => void;
 }
 
@@ -27,11 +29,12 @@ export const useContextMenuStore = create<CtxMenuState>()((set) => ({
   y: 0,
   items: [],
   source: "mouse",
-  show: ({ x, y, items, source = "mouse" }) => {
+  preview: "",
+  show: ({ x, y, items, source = "mouse", preview = "" }) => {
     if (items.length === 0) return;
-    set({ open: true, x, y, items, source });
+    set({ open: true, x, y, items, source, preview });
   },
-  hide: () => set({ open: false, items: [] }),
+  hide: () => set({ open: false, items: [], preview: "" }),
 }));
 
 /** 各界面接线用的极薄入口：只关心"在哪儿、弹什么" */
@@ -43,7 +46,7 @@ export function openContextMenu(
   useContextMenuStore.getState().show({ x: e.clientX, y: e.clientY, items });
 }
 
-/** 触屏长按用：坐标来自 touch 事件 */
-export function openContextMenuAt(x: number, y: number, items: CtxMenuItem[]) {
-  useContextMenuStore.getState().show({ x, y, items, source: "longpress" });
+/** 触屏长按用：坐标来自 touch 事件，preview 用于在菜单顶部标明操作对象 */
+export function openContextMenuAt(x: number, y: number, items: CtxMenuItem[], preview = "") {
+  useContextMenuStore.getState().show({ x, y, items, source: "longpress", preview });
 }

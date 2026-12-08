@@ -1,9 +1,7 @@
-import { useEffect } from "react";
-import { createPortal } from "react-dom";
 import { ChevronRight } from "lucide-react";
 import { useUIStore } from "@/stores/uiStore";
 import { useProviderStore } from "@/stores/providerStore";
-import { registerBackHandler } from "@/lib/androidBack";
+import { Sheet } from "@/components/motion";
 import { FONT_OPTIONS, READER_FONT_OPTIONS, fontStateOf } from "@/lib/simpleSettingsMap";
 
 /**
@@ -44,28 +42,18 @@ export function ReadingSheet({
   const provider = providers.find((p) => p.id === activeProviderId);
   const fontState = fontStateOf(messageFontSize);
 
-  useEffect(() => {
-    if (!open) return;
-    return registerBackHandler(() => {
-      onClose();
-      return true;
-    });
-  }, [open, onClose]);
-
-  if (!open) return null;
-
-  return createPortal(
-    <div className="nx-sheetmask anim-overlay-in nx-sheetmask--top" onClick={onClose}>
-      <div
-        className="nx-sheet nx-sheet-in nx-actionsheet nx-readsheet"
-        role="dialog"
-        aria-label="阅读设置"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="nx-actionsheet-head">
-          <h3>阅读设置</h3>
-          <p>只影响这个故事的阅读体验，随时可以改。</p>
-        </div>
+  return (
+    <Sheet
+      open={open}
+      onClose={onClose}
+      className="nx-sheet nx-actionsheet nx-readsheet"
+      maskClassName="nx-sheetmask nx-sheetmask--top"
+      labelledBy="nr-readsheet-title"
+    >
+      <div className="nx-actionsheet-head">
+        <h3 id="nr-readsheet-title">阅读设置</h3>
+        <p>只影响这个故事的阅读体验，随时可以改。</p>
+      </div>
 
         <button type="button" className="nx-readsheet-row" onClick={onOpenModel}>
           <span className="nx-readsheet-k">AI 模型</span>
@@ -143,8 +131,6 @@ export function ReadingSheet({
         </div>
 
         <button type="button" className="nx-actionsheet-cancel" onClick={onClose}>关闭</button>
-      </div>
-    </div>,
-    document.body,
+    </Sheet>
   );
 }

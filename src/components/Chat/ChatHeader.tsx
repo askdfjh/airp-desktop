@@ -1,7 +1,7 @@
-import { useState, useEffect } from "react";
-import { ArrowLeft, ChevronDown, MoreHorizontal, Check } from "lucide-react";
+import { useState, useRef } from "react";
+import { ArrowLeft, ChevronDown, MoreHorizontal, Check, BookOpenText } from "lucide-react";
 import type { Session } from "@/types";
-import { registerBackHandler } from "@/lib/androidBack";
+import { Popover } from "@/components/motion";
 
 export interface HeaderVolume {
   session: Session;
@@ -21,6 +21,7 @@ export function ChatHeader({
   onRenameRequest,
   onSwitchVolume,
   onOpenReading,
+  onOpenSetup,
 }: {
   session: Session;
   volumes: HeaderVolume[];
@@ -29,30 +30,13 @@ export function ChatHeader({
   onRenameRequest: () => void;
   onSwitchVolume: (id: string) => void;
   onOpenReading: () => void;
+  /** 故事设定（世界观 / 当前场景 / 出场角色 / 文风）的直达入口 */
+  onOpenSetup: () => void;
 }) {
   const [volOpen, setVolOpen] = useState(false);
+  const volBtnRef = useRef<HTMLButtonElement>(null);
   const volumeNo = session.chainIndex && session.chainIndex > 0 ? session.chainIndex : 1;
   const hasVolumes = !isBlank && volumes.length > 1;
-
-  // UI6-5：Android 返回键先关卷列表
-  useEffect(() => {
-    if (!volOpen) return;
-    return registerBackHandler(() => {
-      setVolOpen(false);
-      return true;
-    });
-  }, [volOpen]);
-
-  useEffect(() => {
-    if (!volOpen) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      e.preventDefault();
-      setVolOpen(false);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [volOpen]);
 
   return (
     <div className="nx-chat-head">
@@ -61,6 +45,11 @@ export function ChatHeader({
           <ArrowLeft size={20} />
         </button>
         <div className="nx-chat-head-acts">
+          {!isBlank && (
+            <button type="button" className="nx-iconbtn" aria-label="故事设定" title="故事设定" onClick={onOpenSetup}>
+              <BookOpenText size={20} />
+            </button>
+          )}
           <button type="button" className="nx-iconbtn" aria-label="阅读设置" onClick={onOpenReading}>
             <MoreHorizontal size={20} />
           </button>
@@ -76,6 +65,7 @@ export function ChatHeader({
                 <span>自由聊天</span>
               ) : (
                 <button
+                  ref={volBtnRef}
                   type="button"
                   className="nx-volbtn"
                   aria-expanded={volOpen}
@@ -89,32 +79,35 @@ export function ChatHeader({
         </div>
       </div>
 
-      {volOpen && hasVolumes && (
-        <>
-          <div className="nx-menu-backdrop" onClick={() => setVolOpen(false)} />
-          <div className="nx-volpop">
-            {volumes.map((v) => {
-              const current = v.session.id === session.id;
-              return (
-                <button
-                  key={v.session.id}
-                  type="button"
-                  className={"nx-volitem" + (current ? " on" : "")}
-                  onClick={() => {
-                    setVolOpen(false);
-                    if (!current) onSwitchVolume(v.session.id);
-                  }}
-                >
-                  <span className="nx-volitem-n">第 {v.volumeNo} 卷 · {v.session.title}</span>
-                  <span className="nx-volitem-s">
-                    {current ? <><Check size={12} /> 正在写</> : v.session.locked ? "只读" : "只读"}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        </>
-      )}
+      <Popover
+        open={volOpen && hasVolumes}
+        onClose={() => setVolOpen(false)}
+        anchor={volBtnRef.current}
+        maxWidth={300}
+        contentStyle={{ padding: 0, background: "transparent", border: "none", boxShadow: "none" }}
+      >
+        <div className="nx-volpop">
+          {volumes.map((v) => {
+            const current = v.session.id === session.id;
+            return (
+              <button
+                key={v.session.id}
+                type="button"
+                className={"nx-volitem" + (current ? " on" : "")}
+                onClick={() => {
+                  setVolOpen(false);
+                  if (!current) onSwitchVolume(v.session.id);
+                }}
+              >
+                <span className="nx-volitem-n">第 {v.volumeNo} 卷 · {v.session.title}</span>
+                <span className="nx-volitem-s">
+                  {current ? <><Check size={12} /> 正在写</> : v.session.locked ? "只读" : "只读"}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </Popover>
     </div>
   );
 }

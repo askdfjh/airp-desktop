@@ -25,10 +25,11 @@ import {
 } from "@/lib/simpleSettingsMap";
 import { loadAskBackupPassword, saveAskBackupPassword } from "@/lib/simpleBackupPref";
 import { exportDiagnosticFile } from "@/lib/diagnosticExport";
-import type { AnimPhase } from "@/hooks/useAnimatedVisibility";
+
 import { AdvancedSettings } from "./AdvancedSettings";
 import { HelpPage } from "./HelpPage";
 import { SyncWizard } from "./SyncWizard";
+import { RouteTransition } from "@/components/motion";
 
 function humanError(e: unknown, fallback: string): string {
   const raw = e instanceof Error ? e.message : String(e);
@@ -52,11 +53,7 @@ function agoText(ts: number): string {
   return `${Math.round(hours / 24)} 天前`;
 }
 
-interface Props {
-  phase?: AnimPhase;
-}
-
-export function SimpleSettings({ phase = "in" }: Props) {
+export function SimpleSettings() {
   const settingsView = useUIStore((s) => s.settingsView);
   const setSettingsView = useUIStore((s) => s.setSettingsView);
   const theme = useUIStore((s) => s.theme);
@@ -365,23 +362,27 @@ export function SimpleSettings({ phase = "in" }: Props) {
   };
 
   /* ---------- 子页面 ---------- */
-  if (settingsView === "advanced") {
-    return <AdvancedSettings onBack={() => setSettingsView("main")} />;
-  }
-  if (settingsView === "help") {
-    return <HelpPage onBack={() => setSettingsView("main")} />;
-  }
-  if (settingsView === "sync") {
-    return (
-      <SyncWizard
-        onBack={() => setSettingsView("main")}
-        onDone={() => {
-          void refreshSync();
-          setSettingsView("main");
-        }}
-      />
-    );
-  }
+  // 设置内的整页替换也交给 RouteTransition：主页 keepMounted，返回时滚动位置还在
+  const renderSettings = (v: string) => {
+    if (v === "advanced") {
+      return <AdvancedSettings onBack={() => setSettingsView("main")} />;
+    }
+    if (v === "help") {
+      return <HelpPage onBack={() => setSettingsView("main")} />;
+    }
+    if (v === "sync") {
+      return (
+        <SyncWizard
+          onBack={() => setSettingsView("main")}
+          onDone={() => {
+            void refreshSync();
+            setSettingsView("main");
+          }}
+        />
+      );
+    }
+    return mainPage;
+  };
 
   const switchProvider = (id: string) => {
     setActiveProvider(id);
@@ -409,15 +410,16 @@ export function SimpleSettings({ phase = "in" }: Props) {
       document.body,
     );
 
-  return (
-    <div className={"nx-settings " + (phase === "in" ? "nx-settings--page-in" : phase === "out" ? "nx-settings--page-out" : "anim-init")} data-platform-view={isAndroid ? "android" : "desktop"}>
+  const mainPage = (
+    <div className="nx-settings" data-platform-view={isAndroid ? "android" : "desktop"}>
+      <header className="nr-phead">
+        <div className="nr-phead-inner">
+          <h1>我的</h1>
+          <span className="nr-phead-aside">灵叙 {appVersion || "0.4"}</span>
+        </div>
+      </header>
       <div className="nx-set-scroll">
         <div className="nx-set-wrap">
-          <header className="nr-set-head">
-            <h1>我的</h1>
-            <span>灵叙 {appVersion || "0.4"}</span>
-          </header>
-
           {/* 外观 */}
           <div className="nr-group">
             <h4>外观</h4>
@@ -783,6 +785,16 @@ export function SimpleSettings({ phase = "in" }: Props) {
         </>,
       )}
     </div>
+  );
+
+  return (
+    <RouteTransition
+      screenKey={settingsView}
+      direction={settingsView === "main" ? "back" : "forward"}
+      keepMounted={["main"]}
+      introOnMount={false}
+      render={renderSettings}
+    />
   );
 }
 

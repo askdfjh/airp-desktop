@@ -24,6 +24,12 @@
   --shift-pop:      6px;
   --scale-modal:    0.96;
 
+  /* 页面转场（M2a）：时长与「新页面起始透明度 / 被盖层暗度」 */
+  --dur-page:      var(--dur-medium);              /* 前进 280ms */
+  --dur-page-back: calc(var(--dur-medium) * 0.8);  /* 返回 224ms */
+  --page-enter-opacity: 0;   /* 桌面：新页面从透明开始 */
+  --page-scrim: 0;           /* 桌面：旧页面不变暗 */
+
   /* 常用组合：只过渡颜色类属性（替代 transition: all） */
   --tr-colors:
     background-color var(--dur-fast) var(--ease-standard),
@@ -60,11 +66,303 @@
 [data-platform="android"] {
   --shift-page-in:  100%;
   --shift-page-out: -30%;
+  /* 整页不透明推入，不做淡入；被盖住的那层变暗 12% */
+  --page-enter-opacity: 1;
+  --page-scrim: 0.12;
 }
 
 /* ---------- 通用 keyframes（统一用 mo- 前缀） ---------- */
 @keyframes mo-spin  { to { transform: rotate(360deg); } }
 @keyframes mo-pulse { 0%, 100% { opacity: 0.35; } 50% { opacity: 1; } }
+
+/* ============================================================
+ * M1-3 浮层规格：data-mo（类型）+ data-state（阶段）驱动
+ * 进场由「pre → entering」两帧切换触发，退场播完才卸载。
+ * ============================================================ */
+@keyframes mo-scrim-in  { from { opacity: 0; } to { opacity: 1; } }
+@keyframes mo-scrim-out { from { opacity: 1; } to { opacity: 0; } }
+
+@keyframes mo-sheet-in  { from { transform: translate3d(0, 100%, 0); } to { transform: translate3d(0, 0, 0); } }
+@keyframes mo-sheet-out { from { transform: translate3d(0, 0, 0); } to { transform: translate3d(0, 100%, 0); } }
+
+@keyframes mo-sheet-top-in  { from { transform: translate3d(0, -100%, 0); } to { transform: translate3d(0, 0, 0); } }
+@keyframes mo-sheet-top-out { from { transform: translate3d(0, 0, 0); } to { transform: translate3d(0, -100%, 0); } }
+
+@keyframes mo-modal-in {
+  from { opacity: 0; transform: scale(var(--scale-modal)); }
+  to   { opacity: 1; transform: scale(1); }
+}
+@keyframes mo-modal-out {
+  from { opacity: 1; transform: scale(1); }
+  to   { opacity: 0; transform: scale(var(--scale-modal)); }
+}
+
+@keyframes mo-pop-in {
+  from { opacity: 0; transform: translate3d(0, var(--shift-pop), 0) scale(0.98); }
+  to   { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+@keyframes mo-pop-out {
+  from { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+  to   { opacity: 0; transform: translate3d(0, calc(var(--shift-pop) * -0.5), 0) scale(0.98); }
+}
+
+@keyframes mo-drawer-right-in  { from { transform: translate3d(100%, 0, 0); } to { transform: translate3d(0, 0, 0); } }
+@keyframes mo-drawer-right-out { from { transform: translate3d(0, 0, 0); } to { transform: translate3d(100%, 0, 0); } }
+@keyframes mo-drawer-left-in   { from { transform: translate3d(-100%, 0, 0); } to { transform: translate3d(0, 0, 0); } }
+@keyframes mo-drawer-left-out  { from { transform: translate3d(0, 0, 0); } to { transform: translate3d(-100%, 0, 0); } }
+
+@keyframes mo-screen-up-in  { from { transform: translate3d(0, 100%, 0); } to { transform: translate3d(0, 0, 0); } }
+@keyframes mo-screen-up-out { from { transform: translate3d(0, 0, 0); } to { transform: translate3d(0, 100%, 0); } }
+
+/* 遮罩：统一淡入淡出 */
+[data-mo="scrim"][data-state="entering"] {
+  animation: mo-scrim-in var(--dur-base) var(--ease-standard) both;
+}
+[data-mo="scrim"][data-state="exiting"] {
+  animation: mo-scrim-out var(--dur-fast) var(--ease-exit) both;
+}
+
+/* 底部动作面板 */
+[data-mo="sheet"][data-state="entering"] {
+  animation: mo-sheet-in var(--dur-slow) var(--ease-sheet) both;
+}
+[data-mo="sheet"][data-state="exiting"] {
+  animation: mo-sheet-out var(--dur-base) var(--ease-exit) both;
+}
+
+/* 顶部下拉面板 */
+[data-mo="sheet-top"][data-state="entering"] {
+  animation: mo-sheet-top-in var(--dur-base) var(--ease-enter) both;
+}
+[data-mo="sheet-top"][data-state="exiting"] {
+  animation: mo-sheet-top-out var(--dur-fast) var(--ease-exit) both;
+}
+
+/* 居中对话框 */
+[data-mo="modal"][data-state="entering"] {
+  animation: mo-modal-in var(--dur-medium) var(--ease-enter) both;
+}
+[data-mo="modal"][data-state="exiting"] {
+  animation: mo-modal-out var(--dur-fast) var(--ease-exit) both;
+}
+
+/* 贴锚点浮层 */
+[data-mo="pop"][data-state="entering"] {
+  transform-origin: var(--mo-origin, top center);
+  animation: mo-pop-in var(--dur-base) var(--ease-enter) both;
+}
+[data-mo="pop"][data-state="exiting"] {
+  transform-origin: var(--mo-origin, top center);
+  animation: mo-pop-out var(--dur-fast) var(--ease-exit) both;
+}
+
+/* 抽屉 */
+[data-mo="drawer-right"][data-state="entering"] {
+  animation: mo-drawer-right-in var(--dur-medium) var(--ease-sheet) both;
+}
+[data-mo="drawer-right"][data-state="exiting"] {
+  animation: mo-drawer-right-out var(--dur-fast) var(--ease-exit) both;
+}
+[data-mo="drawer-left"][data-state="entering"] {
+  animation: mo-drawer-left-in var(--dur-medium) var(--ease-sheet) both;
+}
+[data-mo="drawer-left"][data-state="exiting"] {
+  animation: mo-drawer-left-out var(--dur-fast) var(--ease-exit) both;
+}
+
+/* 窄屏：右侧抽屉的盒子在样式层已经变成底部弹层（宽 100%、贴底），
+   动效要跟着改，不然一块满宽的面板横向飞进来会很别扭 */
+@media (max-width: 640px) {
+  [data-mo="drawer-right"][data-state="entering"],
+  [data-mo="drawer-left"][data-state="entering"] {
+    animation: mo-sheet-in var(--dur-slow) var(--ease-sheet) both;
+  }
+  [data-mo="drawer-right"][data-state="exiting"],
+  [data-mo="drawer-left"][data-state="exiting"] {
+    animation: mo-sheet-out var(--dur-base) var(--ease-exit) both;
+  }
+}
+
+/* 整屏自下而上（例如设置页、新页面覆盖） */
+[data-mo="screen-up"][data-state="entering"] {
+  animation: mo-screen-up-in var(--dur-medium) var(--ease-sheet) both;
+}
+[data-mo="screen-up"][data-state="exiting"] {
+  animation: mo-screen-up-out var(--dur-fast) var(--ease-exit) both;
+}
+
+/* pre 阶段还没挂动画，先整层透明，避免挂载那一两帧先按终态亮一下 */
+[data-mo][data-state="pre"] {
+  opacity: 0;
+}
+
+/* 退场期间不吃点击，避免连点重复关闭 / 穿透误触 */
+[data-mo][data-state="exiting"] {
+  pointer-events: none;
+}
+
+/* Android：缩短位移，modal 只淡入不缩放（大屏缩放会晕） */
+[data-platform="android"] [data-mo="modal"][data-state="entering"] {
+  animation: mo-scrim-in var(--dur-base) var(--ease-standard) both;
+}
+[data-platform="android"] [data-mo="modal"][data-state="exiting"] {
+  animation: mo-scrim-out var(--dur-fast) var(--ease-exit) both;
+}
+
+/* ============================================================
+ * M2a-3.2 页面转场
+ * data-role（enter / exit）+ data-dir（forward / back / lateral）驱动；
+ * 两层叠在 .nr-stage 里，变暗用页面自己的 ::after（只动 opacity，不用 filter）。
+ * ============================================================ */
+@keyframes mo-page-fwd-in {
+  from { transform: translate3d(var(--shift-page-in), 0, 0); opacity: var(--page-enter-opacity); }
+  to   { transform: none; opacity: 1; }
+}
+@keyframes mo-page-fwd-out {
+  from { transform: none; opacity: 1; }
+  to   { transform: translate3d(var(--shift-page-out), 0, 0); opacity: 1; }
+}
+@keyframes mo-page-back-in {
+  from { transform: translate3d(var(--shift-page-out), 0, 0); opacity: 1; }
+  to   { transform: none; opacity: 1; }
+}
+@keyframes mo-page-back-out {
+  from { transform: none; opacity: 1; }
+  to   { transform: translate3d(var(--shift-page-in), 0, 0); opacity: var(--page-enter-opacity); }
+}
+@keyframes mo-page-lat-in {
+  from { opacity: 0; transform: scale(0.98); }
+  to   { opacity: 1; transform: none; }
+}
+@keyframes mo-page-lat-out {
+  from { opacity: 1; transform: none; }
+  to   { opacity: 0; transform: none; }
+}
+@keyframes mo-page-darken {
+  from { opacity: 0; }
+  to   { opacity: var(--page-scrim); }
+}
+@keyframes mo-page-lighten {
+  from { opacity: var(--page-scrim); }
+  to   { opacity: 0; }
+}
+
+/* 变暗层：常驻在页面里，只在转场时播（pointer-events 已关，不挡交互） */
+.nr-screen::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  /* z 要高于页面内部的高层级块（顶栏 30 / 设置页 40），否则盖不住 */
+  z-index: 90;
+  background: #000;
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* 前进：新页面在上推入，旧页面在下左移 + 变暗 */
+.nr-screen[data-role="enter"][data-dir="forward"] {
+  z-index: 2;
+  animation: mo-page-fwd-in var(--dur-page) var(--ease-sheet) both;
+}
+.nr-screen[data-role="exit"][data-dir="forward"] {
+  z-index: 1;
+  animation: mo-page-fwd-out var(--dur-page) var(--ease-sheet) both;
+}
+/* 旧页面变暗：只动它自己的变暗层 */
+.nr-screen[data-role="exit"][data-dir="forward"]::after {
+  animation: mo-page-darken var(--dur-page) var(--ease-sheet) both;
+}
+
+/* 返回：当前页面在上向右退，下层页面从左侧回位 + 变亮 */
+.nr-screen[data-role="enter"][data-dir="back"] {
+  z-index: 1;
+  animation: mo-page-back-in var(--dur-page-back) var(--ease-sheet) both;
+}
+.nr-screen[data-role="exit"][data-dir="back"] {
+  z-index: 2;
+  animation: mo-page-back-out var(--dur-page-back) var(--ease-sheet) both;
+}
+/* 返回时新页面（下层）由暗变亮 */
+.nr-screen[data-role="enter"][data-dir="back"]::after {
+  animation: mo-page-lighten var(--dur-page-back) var(--ease-sheet) both;
+}
+
+/* 同级：旧页淡出（快），新页延迟 60ms 淡入 + 轻微放大 */
+.nr-screen[data-role="exit"][data-dir="lateral"] {
+  z-index: 1;
+  animation: mo-page-lat-out var(--dur-fast) var(--ease-exit) both;
+}
+.nr-screen[data-role="enter"][data-dir="lateral"] {
+  z-index: 2;
+  animation: mo-page-lat-in var(--dur-base) var(--ease-enter) 60ms both;
+}
+
+/* 转场期间两层都提层，结束后自动撤掉 */
+[data-transitioning] .nr-screen { will-change: transform, opacity; }
+
+/* ---------- 转场性能（60Hz / 120Hz 屏上都不能掉帧） ---------- */
+/* 1) 整层位移时，页面内每个 backdrop-filter 都要每帧重算模糊，是掉帧最大头；
+      位移期间统一关掉，转场结束自动恢复 */
+[data-transitioning] .nr-screen * {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+/* 2) 元素自带的模糊阴影跟着层一起挪 = 每帧重画一整屏模糊，位移期间先不画 */
+[data-transitioning] .nr-screen {
+  box-shadow: none !important;
+}
+/* 3) 常驻循环动画（漂浮粒子 / 呼吸点 / 打字点）转场期间先暂停，结束后继续 */
+[data-transitioning] .nr-screen .seed-particles,
+[data-transitioning] .nr-screen .seed-particle,
+[data-transitioning] .nr-screen .nx-chat-progress-dot,
+[data-transitioning] .nr-screen .typing-dot {
+  animation-play-state: paused !important;
+}
+
+/* Android：上层页面带左侧阴影（阴影跟元素一起移动，不单独动画） */
+[data-platform="android"] .nr-screen[data-role="enter"][data-dir="forward"],
+[data-platform="android"] .nr-screen[data-role="exit"][data-dir="back"] {
+  box-shadow: -8px 0 24px rgba(0, 0, 0, 0.12);
+}
+
+/* 常驻页面的隐藏态：不占绘制、不吃点击、不进焦点 */
+.nr-screen[data-role="hidden"] {
+  visibility: hidden;
+  pointer-events: none;
+  content-visibility: hidden;
+}
+
+/* 页内内容切换（tab / 步骤）：与页面 lateral 同规格，只做淡入 + 轻微放大 */
+.mo-tab-in {
+  animation: mo-page-lat-in var(--dur-base) var(--ease-enter) both;
+}
+
+/* ---------- 通用遮罩容器（新浮层默认用它） ---------- */
+.nr-mo-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 3000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.36);
+  -webkit-backdrop-filter: blur(2px);
+  backdrop-filter: blur(2px);
+}
+/* 菜单类：不要背景、不用居中（位置由 Popover 自己算） */
+.nr-mo-mask--bare {
+  background: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  display: block;
+}
+
+/* 弹层超出屏幕时的兜底滚动 */
+.nr-mo-mask > * {
+  max-height: calc(100% - 24px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
 
 /* ---------- 减少动态（全项目只保留这一处，见 M0-5） ---------- */
 @media (prefers-reduced-motion: reduce) {

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useProviderStore } from "@/stores/providerStore";
 import { registerBackHandler } from "@/lib/androidBack";
+import { Modal } from "@/components/motion";
 import {
   ERROR_ACTION_LABELS,
   ERROR_RATE_RETRY_LABEL,
@@ -104,19 +105,21 @@ export function ErrorCard({
         </div>
       </div>
 
-      {showDetail && (
-        <div className="nx-rawdialog-mask" onClick={() => setShowDetail(false)}>
-          <div className="nx-rawdialog" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
-            <div className="nx-rawdialog-head">
-              <span>错误详情</span>
-              <button type="button" className="nx-errbtn nx-errbtn--ghost" onClick={() => setShowDetail(false)}>
-                关闭
-              </button>
-            </div>
-            <pre className="nx-rawdialog-body">{error.raw || "（没有更多信息）"}</pre>
-          </div>
+      <Modal
+        open={showDetail}
+        onClose={() => setShowDetail(false)}
+        className="nx-rawdialog"
+        maskClassName="nx-rawdialog-mask"
+        labelledBy="nr-errdetail-title"
+      >
+        <div className="nx-rawdialog-head">
+          <span id="nr-errdetail-title">错误详情</span>
+          <button type="button" className="nx-errbtn nx-errbtn--ghost" onClick={() => setShowDetail(false)}>
+            关闭
+          </button>
         </div>
-      )}
+        <pre className="nx-rawdialog-body">{error.raw || "（没有更多信息）"}</pre>
+      </Modal>
     </>
   );
 }

@@ -1,11 +1,11 @@
 import { useEffect, useState } from "react";
-import { createPortal } from "react-dom";
 import { useCharacterStore } from "@/stores/characterStore";
 import { useGenerationStore } from "@/stores/generationStore";
 import { useUIStore } from "@/stores/uiStore";
 import { useWorldStore } from "@/stores/worldStore";
 import { getTopicOpeningScenarios } from "@/lib/topicOpenings";
 import { getCustomBookOpeningScenarios } from "@/lib/worldOpeningScenarios";
+import { Modal } from "@/components/motion";
 
 interface Props {
   onComplete: () => void;
@@ -24,7 +24,6 @@ export function ProtagonistSelect({ onComplete }: Props) {
     setSelectedScenario,
     onboardingAudience,
   } = useUIStore();
-  const effTheme = useUIStore((s) => s.effectiveTheme)();
   // 开局选主角：只显示自定义角色（内置功能性角色用于扮演/工具场景，不参与冒险主角）
   const characters = useCharacterStore((s) => s.characters).filter((c) => !c.isBuiltin);
   const addCharacter = useCharacterStore((s) => s.addCharacter);
@@ -287,11 +286,17 @@ export function ProtagonistSelect({ onComplete }: Props) {
         3 <span style={{ opacity: 0.4 }}>/ 3</span>
       </div>
 
-      {showCreate && createPortal(
-        <div className={effTheme === "light" ? "theme-light" : "theme-dark"} style={{ position: "fixed", inset: 0, zIndex: 300, background: "var(--seed-overlay)", display: "flex", alignItems: "center", justifyContent: "center", padding: 24 }} onClick={() => { if (!createBusy) setShowCreate(false); }}>
-          <div className="glass-modal" style={{ width: "100%", maxWidth: 460, maxHeight: "86vh", overflowY: "auto", borderRadius: 20, padding: 26 }} onClick={(e) => e.stopPropagation()}>
+      <Modal
+        open={showCreate}
+        onClose={() => { if (!createBusy) setShowCreate(false); }}
+        dismissible={!createBusy}
+        className="glass-modal"
+        labelledBy="nr-createchar-title"
+        contentStyle={{ width: "100%", maxWidth: 460, maxHeight: "86vh", overflowY: "auto", borderRadius: 20, padding: 26 }}
+        maskStyle={{ zIndex: 300, background: "var(--seed-overlay)", padding: 24 }}
+      >
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 20 }}>
-              <div style={{ fontSize: 19, fontWeight: 700, color: "var(--seed-fg)" }}>创建自定义角色</div>
+              <div id="nr-createchar-title" style={{ fontSize: 19, fontWeight: 700, color: "var(--seed-fg)" }}>创建自定义角色</div>
               <button onClick={() => setShowCreate(false)} style={{ background: "none", border: "none", cursor: "pointer", color: "var(--seed-muted)", fontSize: 20, lineHeight: 1, padding: 4 }} aria-label="关闭">×</button>
             </div>
 
@@ -347,10 +352,7 @@ export function ProtagonistSelect({ onComplete }: Props) {
                 {createBusy ? "创建中..." : "创建并选中"}
               </button>
             </div>
-          </div>
-        </div>,
-        document.body,
-      )}
+      </Modal>
     </div>
   );
 }

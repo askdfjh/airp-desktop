@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from "react";
 import { X, Plus, Trash2, Edit3, Check, Hash, ChevronRight } from "lucide-react";
 import { useTemplateStore } from "@/stores/templateStore";
+import { Popover } from "@/components/motion";
 
 interface TemplatePickerProps {
   open: boolean;
@@ -40,20 +41,6 @@ export function TemplatePicker({ open, onClose, onInsert, anchorRef }: TemplateP
       setSearchQuery("");
     }
   }, [open]);
-
-  useEffect(() => {
-    if (!open) return;
-    const handler = (e: MouseEvent) => {
-      if (panelRef.current && !panelRef.current.contains(e.target as Node)) {
-        if (anchorRef?.current && anchorRef.current.contains(e.target as Node)) return;
-        onClose();
-      }
-    };
-    document.addEventListener("mousedown", handler);
-    return () => document.removeEventListener("mousedown", handler);
-  }, [open, onClose, anchorRef]);
-
-  if (!open) return null;
 
   const filteredTemplates = searchQuery.trim()
     ? templates.filter(
@@ -116,12 +103,14 @@ export function TemplatePicker({ open, onClose, onInsert, anchorRef }: TemplateP
   const displayCategories = isSearching ? [] : categories;
 
   return (
-    <div
-      ref={panelRef}
-      style={{
-        position: "absolute",
-        bottom: "calc(100% + 8px)",
-        right: 0,
+    <Popover
+      open={open}
+      onClose={onClose}
+      anchor={anchorRef?.current ?? null}
+      prefer="up"
+      align="right"
+      maxWidth={420}
+      contentStyle={{
         width: 420,
         maxHeight: 480,
         background: "var(--bg-overlay)",
@@ -130,12 +119,12 @@ export function TemplatePicker({ open, onClose, onInsert, anchorRef }: TemplateP
         boxShadow: "0 4px 24px rgba(0,0,0,0.15)",
         backdropFilter: "blur(30px)",
         WebkitBackdropFilter: "blur(30px)",
-        zIndex: "var(--z-picker)",
         display: "flex",
         flexDirection: "column",
         overflow: "hidden",
       }}
     >
+      <div ref={panelRef} style={{ display: "flex", flexDirection: "column", minHeight: 0, overflow: "hidden" }}>
       {/* Header */}
       <div style={{ padding: "12px 14px 8px", borderBottom: "1px solid var(--seed-border)" }}>
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 10 }}>
@@ -438,6 +427,7 @@ export function TemplatePicker({ open, onClose, onInsert, anchorRef }: TemplateP
       <div style={{ padding: "6px 14px", borderTop: "1px solid var(--seed-border)", fontSize: "var(--fs-10)", color: "var(--seed-muted)", textAlign: "center" }}>
         点击 <span style={{ color: "var(--seed-accent)" }}>›</span> 插入模板到对话
       </div>
-    </div>
+      </div>
+    </Popover>
   );
 }

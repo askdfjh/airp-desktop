@@ -10,7 +10,6 @@ import {
 } from "lucide-react";
 import { NarraModel, NarraCharacter, NarraWorld, NarraAppearance, NarraTools, NarraMcp, NarraData } from "@/components/icons/NarraIcon";
 import type { ProviderType, ProviderConfig } from "@/types";
-import type { AnimPhase } from "@/hooks/useAnimatedVisibility";
 import { visionModelsOf } from "@/lib/vision";
 import { PRESETS, PRESET_ORDER } from "@/lib/providerPresets";
 import { applyProviderSmartDefaults } from "@/lib/smartDefaults";
@@ -1298,7 +1297,6 @@ function SectionContent({ activeTab }: { activeTab: NavKey }) {
 }
 
 interface ProviderConfigPanelProps {
-  phase?: AnimPhase;
   /** 嵌进高级设置外壳（规范 UI5-6）：去掉自带全屏外框与背景 */
   embedded?: boolean;
   /** 只渲染当前分区内容：标题、标签栏由高级设置外壳统一负责 */
@@ -1313,7 +1311,6 @@ interface ProviderConfigPanelProps {
 }
 
 export function ProviderConfigPanel({
-  phase = "in",
   embedded = false,
   chromeless = false,
   hiddenTabs = [],
@@ -1361,7 +1358,7 @@ export function ProviderConfigPanel({
 
   return (
     <div
-      className={embedded ? "nx-adv-inner" : "fixed " + (phase === "in" ? "anim-sheet-in" : phase === "out" ? "anim-sheet-out" : "anim-init")}
+      className={embedded ? "nx-adv-inner" : "fixed"}
       style={rootStyle}>
       {/* 主内容区 */}
       <div style={{ flex: 1, display: "flex", flexDirection: "column", minHeight: 0 }}>
@@ -1401,7 +1398,7 @@ export function ProviderConfigPanel({
           className={chromeless ? "nx-adv-content" : undefined}
           style={{ padding: chromeless ? "4px 20px 24px" : "16px 24px 24px", flex: 1, minHeight: 0, overflowY: "auto", overflowX: "hidden" }}
         >
-          <div key={activeTab} className="anim-content-in" style={{ width: "100%", maxWidth: chromeless ? (activeTab === "models" ? "none" : 820) : activeTab === "models" ? 1040 : 760, margin: chromeless ? 0 : "0 auto", display: "flex", flexDirection: "column", gap: 12 }}>
+          <div key={activeTab} className="mo-tab-in" style={{ width: "100%", maxWidth: chromeless ? (activeTab === "models" ? "none" : 820) : activeTab === "models" ? 1040 : 760, margin: chromeless ? 0 : "0 auto", display: "flex", flexDirection: "column", gap: 12 }}>
             <SectionContent activeTab={activeTab} />
             <ComplianceNotice>
               请仅在符合中国法律法规、平台规则且你有权使用的内容与数据上启用外联功能（第三方模型、网页搜索、MCP、云同步和文件导入）。

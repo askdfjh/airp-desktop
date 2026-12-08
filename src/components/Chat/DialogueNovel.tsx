@@ -1,4 +1,4 @@
-import { useRef, useEffect, useState, useCallback, useMemo } from "react";
+import { useRef, useEffect, useLayoutEffect, useState, useCallback, useMemo } from "react";
 import { X, FileText } from "lucide-react";
 import { useChat, getSendBlocker } from "@/hooks/useChat";
 import { useSessionStore } from "@/stores/sessionStore";
@@ -23,6 +23,7 @@ import { AttachmentPicker, type Attachment } from "./AttachmentPicker";
 import { SimpleChat } from "./SimpleChat";
 import { ctxHandler } from "@/lib/contextMenu";
 import { longPressHandlers } from "@/hooks/useLongPress";
+import { previewSnippet } from "./MessageActions";
 
 function ClassicDialogue() {
   const { messages, sendMessage, streaming, busy, stopStreaming, regenerate, editAndSend, editMessage, deleteMessage, analysingScene } = useChat();
@@ -39,6 +40,8 @@ function ClassicDialogue() {
   const compressStage = useUIStore((s) => s.compressStage);
   const compressPrompt = useUIStore((s) => s.compressPrompt);
   const compressPromptCallbacks = useUIStore((s) => s.compressPromptCallbacks);
+  // 对话页是否在显示（隐藏时滚动位置不可信，交给下面的恢复逻辑）
+  const onChatRoute = useUIStore((s) => s.simpleRoute === "chat");
   const [inputValue, setInputValue] = useState("");
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   // 长故事提示条只对当前会话生效
@@ -87,6 +90,8 @@ function ClassicDialogue() {
   const lastScrollTopRef = useRef(0);
   const handleScroll = useCallback(() => {
     if (!scrollRef.current) return;
+    // 隐藏中（转场/回书架）收到的滚动事件没有参考价值
+    if (!onChatRoute) return;
     const el = scrollRef.current;
     const threshold = 100;
     const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < threshold;
@@ -102,7 +107,7 @@ function ClassicDialogue() {
     }
     if (dir > 10) setInputHidden(true);
     else if (dir < -10) setInputHidden(false);
-  }, [streaming]);
+  }, [streaming, onChatRoute]);
 
   // 切换会话时重置隐藏状态与滚动记录
   useEffect(() => {
@@ -110,8 +115,34 @@ function ClassicDialogue() {
     lastScrollTopRef.current = 0;
   }, [activeSession?.id]);
 
+  // 对话页隐藏期间 scrollHeight 不可信：显式记位置，回来时在 useLayoutEffect 里恢复
+  const chatScrollMemo = useRef({ top: 0, atBottom: true, streaming: false });
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    if (!onChatRoute) {
+      chatScrollMemo.current = {
+        top: el.scrollTop,
+        atBottom: el.scrollHeight - el.scrollTop - el.clientHeight < 100,
+        streaming,
+      };
+      return;
+    }
+    const m = chatScrollMemo.current;
+    if (m.atBottom || m.streaming) {
+      el.scrollTop = el.scrollHeight;
+      setIsAtBottom(true);
+    } else {
+      el.scrollTop = m.top;
+      setIsAtBottom(false);
+    }
+    lastScrollTopRef.current = el.scrollTop;
+  }, [onChatRoute, streaming]);
+
   useEffect(() => {
     if (!isAtBottom || !scrollRef.current) return;
+    // 隐藏中不滚：高度是错的，等重新进入时统一恢复
+    if (!onChatRoute) return;
     const el = scrollRef.current;
     // 流式期间用即时滚动 + rAF 节流，结束后再平滑滚底（避免动画叠加卡顿）
     if (scrollRafRef.current) return;
@@ -125,7 +156,7 @@ function ClassicDialogue() {
         scrollRafRef.current = 0;
       }
     };
-  }, [messages, isAtBottom, streaming]);
+  }, [messages, isAtBottom, streaming, onChatRoute]);
 
   // 搜索结果跳转：切换到目标会话后，等消息加载完成再滚动到目标消息并高亮
   useEffect(() => {
@@ -660,7 +691,7 @@ function ClassicDialogue() {
                       { label: "复制", onClick: () => handleCopy(msg) },
                       { label: "编辑", onClick: () => handleStartEdit(msg) },
                       { label: "创建分支", onClick: () => setBranchTarget(msg) },
-                    ])}
+                    ], 500, () => previewSnippet(msg.content))}
                   >
                     {/* 显示用户上传的图片 */}
                     {msg.images && msg.images.length > 0 && (
@@ -781,7 +812,7 @@ function ClassicDialogue() {
                     { label: "复制", onClick: () => handleCopy(msg) },
                     { label: "重新回答", onClick: () => handleRegenerate(msg.id) },
                     { label: "创建分支", onClick: () => setBranchTarget(msg) },
-                  ])}
+                  ], 500, () => previewSnippet(msg.content))}
                 >
                   <div
                     className={
@@ -1013,31 +1044,29 @@ function ClassicDialogue() {
         </div>
       </div>
 
-      {branchTarget && activeSession && (
-        <ConfirmDialog
-          title="创建分支话题"
-          message="将以本条消息为分叉点，把本条及以上所有内容复制到一个新话题并切换过去，两个话题之后各自独立。确定创建分支？"
-          confirmLabel="创建分支"
-          cancelLabel="取消"
-          onConfirm={handleBranchConfirm}
-          onCancel={() => setBranchTarget(null)}
-        />
-      )}
+      <ConfirmDialog
+        open={!!(branchTarget && activeSession)}
+        title="创建分支话题"
+        message="将以本条消息为分叉点，把本条及以上所有内容复制到一个新话题并切换过去，两个话题之后各自独立。确定创建分支？"
+        confirmLabel="创建分支"
+        cancelLabel="取消"
+        onConfirm={handleBranchConfirm}
+        onCancel={() => setBranchTarget(null)}
+      />
 
       {/* 自动压缩确认：对话过长时提示（含 token 估算与保留说明） */}
-      {compressPrompt && compressPromptCallbacks && (
-        <ConfirmDialog
-          title="对话较长，建议保存记忆"
-          message={`当前会话已有 ${compressPrompt.count} 条消息。整理将新建一个续集会话（第 ${(() => {
-            const cur = useSessionStore.getState().sessions.find((s) => s.id === compressPrompt.sessionId);
-            return (cur?.chainIndex ?? 1) + 1;
-          })()} 卷）：继承本会话的设定与角色卡，自动生成剧情档案带入续集，相关旧消息在后续对话中按需触发注入；原会话将锁定只读（仍可创建分支）。预计消耗约 ${compressPrompt.estimatedTokens} token，整理期间无法操作。是否整理？`}
-          confirmLabel="整理"
-          cancelLabel="暂不"
-          onConfirm={compressPromptCallbacks.onConfirm}
-          onCancel={compressPromptCallbacks.onCancel}
-        />
-      )}
+      <ConfirmDialog
+        open={!!(compressPrompt && compressPromptCallbacks)}
+        title="对话较长，建议保存记忆"
+          message={`当前会话已有 ${compressPrompt?.count ?? 0} 条消息。整理将新建一个续集会话（第 ${(() => {
+          const cur = useSessionStore.getState().sessions.find((s) => s.id === compressPrompt?.sessionId);
+          return (cur?.chainIndex ?? 1) + 1;
+        })()} 卷）：继承本会话的设定与角色卡，自动生成剧情档案带入续集，相关旧消息在后续对话中按需触发注入；原会话将锁定只读（仍可创建分支）。预计消耗约 ${compressPrompt?.estimatedTokens ?? 0} token，整理期间无法操作。是否整理？`}
+        confirmLabel="整理"
+        cancelLabel="暂不"
+        onConfirm={() => compressPromptCallbacks?.onConfirm()}
+        onCancel={() => compressPromptCallbacks?.onCancel()}
+      />
     </div>
   );
 }

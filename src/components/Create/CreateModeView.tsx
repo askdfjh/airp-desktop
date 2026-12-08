@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState, useCallback } from "react";
-import { createPortal } from "react-dom";
 import { ArrowLeft, Wand2, Loader2, Check, ChevronDown, Copy, Pencil, RotateCw, Trash2, History, Sparkles } from "lucide-react";
 import { useUIStore } from "@/stores/uiStore";
 import { useProviderStore } from "@/stores/providerStore";
@@ -19,11 +18,13 @@ import { MarkdownRender } from "@/components/Chat/MarkdownRender";
 import { DraftPreview } from "./DraftPreview";
 import { CreateHistory } from "./CreateHistory";
 import { ConfirmDialog } from "@/components/Layout/ConfirmDialog";
+import { usePresence } from "@/hooks/usePresence";
+import { Popover } from "@/components/motion";
 import type { Message } from "@/types";
-import type { AnimPhase } from "@/hooks/useAnimatedVisibility";
 
-export function CreateModeView({ phase = "in" }: { phase?: AnimPhase }) {
+export function CreateModeView({ open }: { open: boolean }) {
   const ui = useUIStore();
+  const { mounted, state, ref } = usePresence<HTMLDivElement>(open);
   // Android 无自绘标题栏（TitleBar 不渲染），创建模式从顶部 0 开始；桌面端避开 40px 标题栏
   const isAndroid = typeof navigator !== "undefined" && /Android/i.test(navigator.userAgent);
   const { type, guideMode, messages, streaming, generating, preview, savedDraft } = useCreateStore();
@@ -138,19 +139,6 @@ export function CreateModeView({ phase = "in" }: { phase?: AnimPhase }) {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [modelMenuOpen, guideMenuOpen, historyOpen, ui]);
-
-  // 点击菜单外部关闭（portal 内点击不关闭）
-  useEffect(() => {
-    if (!modelMenuOpen && !guideMenuOpen) return;
-    const onDown = (e: MouseEvent) => {
-      const t = e.target as Node;
-      const inPortal = menuPortalRef.current ? menuPortalRef.current.contains(t) : false;
-      if (modelMenuOpen && modelBtnRef.current && !modelBtnRef.current.contains(t) && !inPortal) setModelMenuOpen(false);
-      if (guideMenuOpen && guideBtnRef.current && !guideBtnRef.current.contains(t) && !inPortal) setGuideMenuOpen(false);
-    };
-    document.addEventListener("mousedown", onDown);
-    return () => document.removeEventListener("mousedown", onDown);
-  }, [modelMenuOpen, guideMenuOpen]);
 
   // 切换模型：与会话底栏同源（全局 activeProvider/activeModel + 同步当前会话），选择后保持一致性
   const applyCreateModel = (pid: string, model: string) => {
@@ -322,9 +310,8 @@ export function CreateModeView({ phase = "in" }: { phase?: AnimPhase }) {
 
   const isLastStreaming = (index: number) => streaming && index === messages.length - 1 && messages[index].role === "assistant";
   const canGenerate = messages.length >= 2;
-  // 菜单基础样式：实体背景（无 backdrop-filter，避免 Tauri WebView 渲染伪影），定位由 portal fixed 覆盖
+  // 菜单基础样式：实体背景（无 backdrop-filter，避免 Tauri WebView 渲染伪影），定位由 Popover 覆盖
   const menuStyle: React.CSSProperties = {
-    position: "fixed",
     minWidth: 200,
     maxWidth: 260,
     maxHeight: 280,
@@ -334,7 +321,6 @@ export function CreateModeView({ phase = "in" }: { phase?: AnimPhase }) {
     borderRadius: 12,
     boxShadow: "0 8px 30px rgba(0,0,0,0.25)",
     padding: 4,
-    zIndex: 300,
   };
   const itemStyle = (active: boolean): React.CSSProperties => ({
     display: "flex",
@@ -351,18 +337,14 @@ export function CreateModeView({ phase = "in" }: { phase?: AnimPhase }) {
     textOverflow: "ellipsis",
   });
 
-  // 菜单定位：向上弹出（bottom = chip 顶部 + 6px），left 防溢出视口
-  const menuPortalRef = useRef<HTMLDivElement>(null);
-  const guideRect = guideMenuOpen && guideBtnRef.current ? guideBtnRef.current.getBoundingClientRect() : null;
-  const modelRect = modelMenuOpen && modelBtnRef.current ? modelBtnRef.current.getBoundingClientRect() : null;
-  const menuPos = (rect: DOMRect, w = 240) => ({
-    bottom: window.innerHeight - rect.top + 6,
-    left: Math.max(8, Math.min(rect.left, window.innerWidth - w - 8)),
-  });
+  if (!mounted) return null;
 
   return (
     <div
-      className={`theme-${ui.effectiveTheme()} ` + (phase === "in" ? "anim-sheet-in" : phase === "out" ? "anim-sheet-out" : "anim-init")}
+      ref={ref}
+      data-mo="screen-up"
+      data-state={state}
+      className={`theme-${ui.effectiveTheme()}`}
       style={{
         position: "fixed",
         top: isAndroid ? 0 : 40,
@@ -603,70 +585,75 @@ export function CreateModeView({ phase = "in" }: { phase?: AnimPhase }) {
       {historyOpen && <CreateHistory onClose={() => setHistoryOpen(false)} />}
 
       {/* 切换引导方式：已聊过时确认重置 */}
-      {pendingGuide && (
-        <ConfirmDialog
-          title="切换引导方式"
-          message={`将清空当前对话并重新开始（${pendingGuide === "free" ? "自由描述" : "AI 提问"}模式）。确定切换？`}
-          confirmLabel="清空并切换"
-          onConfirm={confirmGuideChange}
-          onCancel={() => setPendingGuide(null)}
-        />
-      )}
+      <ConfirmDialog
+        open={!!pendingGuide}
+        title="切换引导方式"
+        message={`将清空当前对话并重新开始（${pendingGuide === "free" ? "自由描述" : "AI 提问"}模式）。确定切换？`}
+        confirmLabel="清空并切换"
+        onConfirm={confirmGuideChange}
+        onCancel={() => setPendingGuide(null)}
+      />
 
-      {/* 引导/模型菜单：portal 到 body（fixed 定位 + 实体背景，避免底栏 backdrop-filter 祖先导致安卓 WebView 弹出异常） */}
-      {(guideMenuOpen || modelMenuOpen) && createPortal(
-        <div className={`theme-${ui.effectiveTheme()}`} ref={menuPortalRef}>
-          {guideMenuOpen && guideRect && (
-            <div style={{ ...menuStyle, bottom: menuPos(guideRect, 240).bottom, left: menuPos(guideRect, 240).left, width: 240 }}>
-              <div
-                style={{ ...itemStyle(guideMode === "ask"), flexDirection: "column", alignItems: "stretch", gap: 2 }}
-                onClick={() => handleGuideModeChange("ask")}
-              >
-                <div style={{ display: "flex", alignItems: "center", gap: 8, width: "100%" }}>
-                  <span style={{ flex: 1 }}>AI 提问</span>
-                  {guideMode === "ask" && <Check size={12} style={{ flexShrink: 0 }} />}
-                </div>
-                <span style={{ fontSize: 11, color: "var(--seed-muted)", whiteSpace: "normal", lineHeight: 1.4 }}>设定师逐题提问，引导你完善设定</span>
-              </div>
-              <div
-                style={{ ...itemStyle(guideMode === "free"), flexDirection: "column", alignItems: "stretch", gap: 2 }}
-                onClick={() => handleGuideModeChange("free")}
-              >
-                <div style={{ display: "flex", alignItems: "center", gap: 8, width: "100%" }}>
-                  <span style={{ flex: 1 }}>自由描述</span>
-                  {guideMode === "free" && <Check size={12} style={{ flexShrink: 0 }} />}
-                </div>
-                <span style={{ fontSize: 11, color: "var(--seed-muted)", whiteSpace: "normal", lineHeight: 1.4 }}>直接描述你的想法，结束后帮你整理</span>
-              </div>
+      {/* 引导/模型菜单：贴住对应按钮向上弹 */}
+      <Popover
+        open={guideMenuOpen}
+        onClose={() => setGuideMenuOpen(false)}
+        anchor={guideBtnRef.current}
+        prefer="up"
+        maxWidth={240}
+        contentStyle={{ ...menuStyle, width: 240 }}
+      >
+        <div
+          style={{ ...itemStyle(guideMode === "ask"), flexDirection: "column", alignItems: "stretch", gap: 2 }}
+          onClick={() => handleGuideModeChange("ask")}
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: 8, width: "100%" }}>
+            <span style={{ flex: 1 }}>AI 提问</span>
+            {guideMode === "ask" && <Check size={12} style={{ flexShrink: 0 }} />}
+          </div>
+          <span style={{ fontSize: 11, color: "var(--seed-muted)", whiteSpace: "normal", lineHeight: 1.4 }}>设定师逐题提问，引导你完善设定</span>
+        </div>
+        <div
+          style={{ ...itemStyle(guideMode === "free"), flexDirection: "column", alignItems: "stretch", gap: 2 }}
+          onClick={() => handleGuideModeChange("free")}
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: 8, width: "100%" }}>
+            <span style={{ flex: 1 }}>自由描述</span>
+            {guideMode === "free" && <Check size={12} style={{ flexShrink: 0 }} />}
+          </div>
+          <span style={{ fontSize: 11, color: "var(--seed-muted)", whiteSpace: "normal", lineHeight: 1.4 }}>直接描述你的想法，结束后帮你整理</span>
+        </div>
+      </Popover>
+
+      <Popover
+        open={modelMenuOpen}
+        onClose={() => setModelMenuOpen(false)}
+        anchor={modelBtnRef.current}
+        prefer="up"
+        maxWidth={260}
+        contentStyle={{ ...menuStyle, width: 260 }}
+      >
+        {usableProviders.map((p) => (
+          <div key={p.id}>
+            <div style={{ padding: "6px 10px 2px", fontSize: 10, color: "var(--seed-muted)", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.05em" }}>
+              {p.name}
             </div>
-          )}
-          {modelMenuOpen && modelRect && (
-            <div style={{ ...menuStyle, bottom: menuPos(modelRect, 260).bottom, left: menuPos(modelRect, 260).left, width: 260 }}>
-              {usableProviders.map((p) => (
-                <div key={p.id}>
-                  <div style={{ padding: "6px 10px 2px", fontSize: 10, color: "var(--seed-muted)", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.05em" }}>
-                    {p.name}
-                  </div>
-                  {p.models.map((m) => (
-                    <div
-                      key={m}
-                      style={itemStyle(p.id === activeProviderId && m === activeModel)}
-                      onClick={() => applyCreateModel(p.id, m)}
-                    >
-                      <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flex: 1 }}>{m}</span>
-                      {p.id === activeProviderId && m === activeModel && <Check size={12} style={{ flexShrink: 0 }} />}
-                    </div>
-                  ))}
-                </div>
-              ))}
-              {usableProviders.length === 0 && (
-                <div style={{ padding: "10px", fontSize: 12, color: "var(--seed-muted)" }}>未配置可用的模型服务，请先在设置中启用并配置 API Key</div>
-              )}
-            </div>
-          )}
-        </div>,
-        document.body
-      )}
+            {p.models.map((m) => (
+              <div
+                key={m}
+                style={itemStyle(p.id === activeProviderId && m === activeModel)}
+                onClick={() => applyCreateModel(p.id, m)}
+              >
+                <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flex: 1 }}>{m}</span>
+                {p.id === activeProviderId && m === activeModel && <Check size={12} style={{ flexShrink: 0 }} />}
+              </div>
+            ))}
+          </div>
+        ))}
+        {usableProviders.length === 0 && (
+          <div style={{ padding: "10px", fontSize: 12, color: "var(--seed-muted)" }}>未配置可用的模型服务，请先在设置中启用并配置 API Key</div>
+        )}
+      </Popover>
     </div>
   );
 }

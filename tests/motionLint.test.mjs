@@ -8,7 +8,7 @@ import { dirname, join, relative } from "node:path";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "src");
 const MOTION_CSS = "styles/motion.css";
-const ALLOW_REDUCED_MOTION = new Set(["styles/motion.css", "hooks/useAnimatedVisibility.ts"]);
+const ALLOW_REDUCED_MOTION = new Set(["styles/motion.css"]);
 
 function walk(dir) {
   const out = [];
@@ -88,4 +88,91 @@ test("动效参数变量只在 motion.css 定义", () => {
     });
   }
   assert.equal(hits.length, 0, `动效参数只允许在 motion.css 定义\n${hits.join("\n")}`);
+});
+
+// ---------------- M1 追加：浮层统一化的回归约束 ----------------
+
+test("不再使用旧的 useAnimatedVisibility / AnimPhase", () => {
+  const hits = [];
+  for (const f of files.filter((p) => p.endsWith(".ts") || p.endsWith(".tsx"))) {
+    const src = readFileSync(f, "utf8");
+    if (/useAnimatedVisibility|AnimPhase/.test(src) && rel(f) !== "hooks/usePresence.ts") {
+      const lines = src.split("\n");
+      lines.forEach((line, i) => {
+        if (/useAnimatedVisibility|AnimPhase/.test(line) && !line.trim().startsWith("//") && !line.trim().startsWith("*")) {
+          hits.push(`${rel(f)}:${i + 1}: ${line.trim()}`);
+        }
+      });
+    }
+  }
+  assert.equal(hits.length, 0, `浮层统一走 usePresence/Overlay，不再用旧 hook\n${hits.join("\n")}`);
+});
+
+test("不再使用旧的 anim-* 进出场类名", () => {
+  const hits = [];
+  for (const f of files) {
+    if (rel(f) === MOTION_CSS) continue;
+    const lines = readFileSync(f, "utf8").split("\n");
+    lines.forEach((line, i) => {
+      // anim-content-* 仍是 tab 内容过渡，留给 M2a 处理
+      if (/anim-(overlay|modal|pop|sheet|drawer|init)/.test(line)) hits.push(`${rel(f)}:${i + 1}: ${line.trim()}`);
+    });
+  }
+  assert.equal(hits.length, 0, `进出场只能由 data-mo/data-state 驱动\n${hits.join("\n")}`);
+});
+
+test("遮罩/面板类名只在动效组件与 CSS 里出现", () => {
+  const MASK_CLASSES = ["nx-sheetmask", "nx-panel-mask", "nx-ctx-mask", "nr-mo-mask"];
+  const hits = [];
+  for (const f of files.filter((p) => p.endsWith(".tsx") || p.endsWith(".ts"))) {
+    if (rel(f).startsWith("components/motion/")) continue;
+    const lines = readFileSync(f, "utf8").split("\n");
+    lines.forEach((line, i) => {
+      for (const c of MASK_CLASSES) {
+        // 允许通过 maskClassName 交给原语渲染；不允许自己拿它当容器 className
+        if (!line.includes(c) || line.includes("maskClassName")) continue;
+        hits.push(`${rel(f)}:${i + 1}: ${line.trim()}（${c} 只能通过 Sheet/Modal/Popover/Drawer 的 maskClassName 传给原语）`);
+      }
+    });
+  }
+  assert.equal(hits.length, 0, `遮罩只能由浮层原语渲染\n${hits.join("\n")}`);
+});
+
+test("每个浮层原语都通过 Overlay 渲染，且 Overlay 只挂一处 portal", () => {
+  const dir = join(root, "components", "motion");
+  for (const name of ["Sheet", "Modal", "Popover", "Drawer"]) {
+    const src = readFileSync(join(dir, `${name}.tsx`), "utf8");
+    assert.match(src, /from "\.\/Overlay"/, `${name} 必须复用 Overlay`);
+  }
+  const overlays = [...files].filter((f) => rel(f).endsWith(".tsx")).map((f) => [rel(f), readFileSync(f, "utf8")]);
+  const portals = overlays.filter(([, src]) => src.includes("createPortal(") && /overlay|sheet|modal|popover/i.test(src[0]));
+  assert.equal(portals.length, 0, `业务组件不允许自己 createPortal 浮层：${portals.map(([n]) => n).join(", ")}`);
+});
+// ---------------- M2a 追加：页面转场回归约束 ----------------
+
+test("页面不靠 display 切换（必须走 RouteTransition 的 data-role）", () => {
+  const hits = [];
+  for (const f of files.filter((p) => p.endsWith(".tsx") || p.endsWith(".ts"))) {
+    const lines = readFileSync(f, "utf8").split("\n");
+    lines.forEach((line, i) => {
+      if (/display:\s*\w*[Rr]oute\s*\?/.test(line)) hits.push(`${rel(f)}:${i + 1}: ${line.trim()}`);
+    });
+  }
+  assert.equal(hits.length, 0, `页面显隐不能再用 display 切换\n${hits.join("\n")}`);
+});
+
+test(".nr-screen 的样式里不直接写 animation（只能由 data-role/data-dir 提供）", () => {
+  const hits = [];
+  for (const f of files.filter((p) => p.endsWith(".css"))) {
+    const src = readFileSync(f, "utf8");
+    // 抓 .nr-screen { ... } 这一条规则体
+    const re = /\.nr-screen\s*\{([^}]*)\}/g;
+    let m;
+    while ((m = re.exec(src))) {
+      if (!/(^|\s)animation\s*:/.test(m[1])) continue;
+      const line = src.slice(0, m.index).split("\n").length;
+      hits.push(`${rel(f)}:${line}: .nr-screen 里出现 animation`);
+    }
+  }
+  assert.equal(hits.length, 0, `.nr-screen 不允许自带页面动画\n${hits.join("\n")}`);
 });

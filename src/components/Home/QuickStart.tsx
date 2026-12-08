@@ -15,6 +15,7 @@ import { pickMainEntries } from "@/components/Onboarding/onboardingHelpers";
 import { pickRandomName } from "@/lib/randomNames";
 import { inferWorldBookAudience, type WorldAudience } from "@/lib/worldAudience";
 import { registerBackHandler } from "@/lib/androidBack";
+import { Sheet } from "@/components/motion";
 import { drawSession, type SessionDraw } from "@/lib/randomness/draw";
 import { loadDrawHistory } from "@/lib/randomness/drawHistoryStore";
 
@@ -211,12 +212,14 @@ export function QuickStart() {
 
   return (
     <div className="nx-page nx-quick">
+      <header className="nr-phead">
+        <div className="nr-phead-inner">
+          <h1>开始新故事</h1>
+        </div>
+      </header>
       <div className="nx-page-scroll">
         <div className="nx-wrap">
-          <header className="nr-page-head">
-            <h1>开始新故事</h1>
-            <p>选一个题材，剩下的交给灵叙。</p>
-          </header>
+          <p className="nr-phead-sub">选一个题材，剩下的交给灵叙。</p>
 
           <div className="nr-field">
             <label>题材</label>
@@ -387,47 +390,48 @@ export function QuickStart() {
         </button>
       </div>
 
-      {bookSheet && (
-        <div className="nx-sheetmask anim-overlay-in" onClick={() => setBookSheet(false)}>
-          <div className="nx-sheet nx-sheet-in" role="dialog" aria-label="选择我的世界" onClick={(e) => e.stopPropagation()}>
-            <div className="nx-sheet-head">
-              <h3>选择我的世界</h3>
-              <button className="nx-iconbtn" onClick={() => setBookSheet(false)} aria-label="关闭">
-                <X size={18} />
-              </button>
-            </div>
-            <div className="nx-book-list">
-              {customBooks.map((b) => (
-                <button
-                  key={b.id}
-                  className={`nx-bookitem ${pick.type === "book" && pick.id === b.id ? "on" : ""}`}
-                  onClick={() => {
-                    setPick({ type: "book", id: b.id });
-                    setBookSheet(false);
-                  }}
-                >
-                  <span className="nx-bookitem-n">{b.name}</span>
-                  <span className="nx-bookitem-d">
-                    {b.description || b.theme || "自定义世界"} · {b.entries.filter((e) => !e.disable).length} 条设定
-                  </span>
-                </button>
-              ))}
-            </div>
-            <div className="nx-sheet-ops">
-              <button
-                className="nx-btn nx-btn--text"
-                onClick={() => {
-                  setBookSheet(false);
-                  setLibraryTab("world");
-                  setSimpleRoute("library");
-                }}
-              >
-                <Sparkles size={15} /> 去素材库看看 ›
-              </button>
-            </div>
-          </div>
+      <Sheet
+        open={bookSheet}
+        onClose={() => setBookSheet(false)}
+        className="nx-sheet"
+        labelledBy="nr-booksheet-title"
+      >
+        <div className="nx-sheet-head">
+          <h3 id="nr-booksheet-title">选择我的世界</h3>
+          <button className="nx-iconbtn" onClick={() => setBookSheet(false)} aria-label="关闭">
+            <X size={18} />
+          </button>
         </div>
-      )}
+        <div className="nx-book-list">
+          {customBooks.map((b) => (
+            <button
+              key={b.id}
+              className={`nx-bookitem ${pick.type === "book" && pick.id === b.id ? "on" : ""}`}
+              onClick={() => {
+                setPick({ type: "book", id: b.id });
+                setBookSheet(false);
+              }}
+            >
+              <span className="nx-bookitem-n">{b.name}</span>
+              <span className="nx-bookitem-d">
+                {b.description || b.theme || "自定义世界"} · {b.entries.filter((e) => !e.disable).length} 条设定
+              </span>
+            </button>
+          ))}
+        </div>
+        <div className="nx-sheet-ops">
+          <button
+            className="nx-btn nx-btn--text"
+            onClick={() => {
+              setBookSheet(false);
+              setLibraryTab("world");
+              setSimpleRoute("library");
+            }}
+          >
+            <Sparkles size={15} /> 去素材库看看 ›
+          </button>
+        </div>
+      </Sheet>
     </div>
   );
 }

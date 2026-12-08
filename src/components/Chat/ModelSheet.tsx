@@ -4,7 +4,7 @@ import { useProviderStore } from "@/stores/providerStore";
 import { useSessionStore } from "@/stores/sessionStore";
 import { useUIStore } from "@/stores/uiStore";
 import { isNonChatModel } from "@/lib/smartDefaults";
-import { registerBackHandler } from "@/lib/androidBack";
+import { Sheet } from "@/components/motion";
 import type { Session } from "@/types";
 
 /**
@@ -12,9 +12,11 @@ import type { Session } from "@/types";
  * 选择后同时更新全局 activeModel 和当前会话的 model。
  */
 export function ModelSheet({
+  open,
   session,
   onClose,
 }: {
+  open: boolean;
   session: Session;
   onClose: () => void;
 }) {
@@ -38,13 +40,6 @@ export function ModelSheet({
   const models = (provider?.models ?? []).filter((m) => !isNonChatModel(m));
   const recommended = models.slice(0, 2);
 
-  useEffect(() =>
-    registerBackHandler(() => {
-      onClose();
-      return true;
-    }),
-  [onClose]);
-
   // UI6-7：Esc 关闭换模型弹层
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -66,10 +61,15 @@ export function ModelSheet({
   };
 
   return (
-    <div className="nx-panel-mask" onClick={onClose}>
-      <div className="nx-sheet nx-model-sheet" onClick={(e) => e.stopPropagation()}>
+    <Sheet
+      open={open}
+      onClose={onClose}
+      className="nx-sheet nx-model-sheet"
+      maskClassName="nx-panel-mask"
+      labelledBy="nr-modelsheet-title"
+    >
         <div className="nx-panel-head">
-          <span className="nx-panel-title">换个 AI 模型</span>
+          <span id="nr-modelsheet-title" className="nx-panel-title">换个 AI 模型</span>
           <button type="button" className="nx-iconbtn" aria-label="关闭" onClick={onClose}>
             <X size={18} />
           </button>
@@ -127,7 +127,6 @@ export function ModelSheet({
         <p className="nx-panel-hint nx-model-hint">
           <ShieldAlert size={13} /> 需要更多模型？在 设置 → 高级设置 → AI 服务 里管理
         </p>
-      </div>
-    </div>
+    </Sheet>
   );
 }

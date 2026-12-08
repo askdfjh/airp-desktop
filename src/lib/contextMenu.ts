@@ -35,14 +35,20 @@ export function installContextMenuGuard(): () => void {
   return () => document.removeEventListener("contextmenu", handler, true);
 }
 
+/** 触屏设备判定（与 hooks/useLongPress 保持同一口径） */
+const isTouchUA = typeof navigator !== "undefined" && /Android/i.test(navigator.userAgent);
+
 /**
  * 组件接线助手：给列表项/卡片/消息加右键。
  * 目标是输入框时直接放行（编辑菜单已由全局守卫处理，避免两层菜单互相覆盖）。
+ * 触屏：WebView 长按除了触发本地长按计时器，还会额外派发一次 contextmenu 事件；
+ * 这里必须放行（只拦原生菜单），否则同一次长按会叠出两套菜单（二段弹窗）。
  */
 export function ctxHandler(factory: () => CtxMenuItem[]) {
   return (e: ReactMouseEvent) => {
     if (editableOf(e.target)) return;
     e.preventDefault();
+    if (isTouchUA) return;
     openContextMenu(e, factory());
   };
 }

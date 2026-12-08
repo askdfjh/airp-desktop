@@ -628,9 +628,9 @@ export function CharacterPanel({ simple = false }: { simple?: boolean }) {
         <UndoToast message={undoMsg.text} onUndo={undoMsg.run} onClose={() => setUndoMsg(null)} />
       )}
 
-      {editTarget && (
-        <EditDialog
-          title={"编辑角色 - " + editTarget.name}
+      <EditDialog
+        open={!!editTarget}
+        title={"编辑角色 - " + (editTarget?.name ?? "")}
           fields={[
             { key: "name", label: "名称", type: "text", value: editName, onChange: setEditName, placeholder: "角色名称" },
             { key: "appearance", label: "外貌描述", type: "textarea", value: editAppearance, onChange: setEditAppearance, placeholder: "外貌描述", rows: 3 },
@@ -638,10 +638,9 @@ export function CharacterPanel({ simple = false }: { simple?: boolean }) {
             { key: "background", label: "背景故事", type: "textarea", value: editBackground, onChange: setEditBackground, placeholder: "背景故事", rows: 4 },
             { key: "tags", label: "标签（逗号分隔）", type: "text", value: editTags, onChange: setEditTags, placeholder: "标签1, 标签2, 标签3" },
           ]}
-          onSave={saveEdit}
-          onCancel={() => setEditTarget(null)}
-        />
-      )}
+        onSave={saveEdit}
+        onCancel={() => setEditTarget(null)}
+      />
     </div>
   );
 }

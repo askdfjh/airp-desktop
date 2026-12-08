@@ -1,61 +1,58 @@
 import { LogOut } from "lucide-react";
+import { Modal } from "@/components/motion";
 import { useEffect } from "react";
-import type { AnimPhase } from "@/hooks/useAnimatedVisibility";
 
 interface ConfirmDialogProps {
+  open: boolean;
   title: string;
   message: string;
   confirmLabel?: string;
   cancelLabel?: string;
   onConfirm: () => void;
   onCancel: () => void;
-  /** 进出场动画阶段：由父级 useAnimatedVisibility 控制 */
-  phase?: AnimPhase;
 }
 
 export function ConfirmDialog({
+  open,
   title,
   message,
   confirmLabel = "确认",
   cancelLabel = "取消",
   onConfirm,
   onCancel,
-  phase = "in",
 }: ConfirmDialogProps) {
   useEffect(() => {
+    if (!open) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onCancel();
       if (e.key === "Enter") onConfirm();
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [onConfirm, onCancel]);
+  }, [open, onConfirm, onCancel]);
 
   return (
-    <div
-      className={"fixed inset-0 z-50 flex items-center justify-center " + (phase === "in" ? "anim-overlay-in" : phase === "out" ? "anim-overlay-out" : "anim-init")}
-      style={{
+    <Modal
+      open={open}
+      onClose={onCancel}
+      dismissible={false}
+      labelledBy="nr-confirm-title"
+      maskStyle={{
         background: "rgba(0,0,0,0.45)",
         backdropFilter: "blur(8px)",
         WebkitBackdropFilter: "blur(8px)",
         zIndex: 2000,
       }}
-      onClick={onCancel}
+      contentStyle={{
+        width: 360,
+        maxWidth: "calc(100vw - 32px)",
+        padding: "28px 28px 24px",
+        textAlign: "center",
+        background: "var(--seed-surface)",
+        border: "1px solid var(--seed-border)",
+        borderRadius: 16,
+        boxShadow: "0 16px 64px rgba(0,0,0,0.5)",
+      }}
     >
-      <div
-        className={phase === "in" ? "anim-modal-in" : phase === "out" ? "anim-modal-out" : "anim-init"}
-        style={{
-          width: 360,
-          maxWidth: "calc(100vw - 32px)",
-          padding: "28px 28px 24px",
-          textAlign: "center",
-          background: "var(--seed-surface)",
-          border: "1px solid var(--seed-border)",
-          borderRadius: 16,
-          boxShadow: "0 16px 64px rgba(0,0,0,0.5)",
-        }}
-        onClick={(e) => e.stopPropagation()}
-      >
         <div
           style={{
             width: 44,
@@ -71,7 +68,7 @@ export function ConfirmDialog({
           <LogOut size={20} style={{ color: "var(--seed-accent)" }} />
         </div>
 
-        <span style={{ display: "block", marginBottom: 8, fontSize: 16, fontWeight: 600, color: "var(--seed-fg)" }}>
+        <span id="nr-confirm-title" style={{ display: "block", marginBottom: 8, fontSize: 16, fontWeight: 600, color: "var(--seed-fg)" }}>
           {title}
         </span>
 
@@ -129,7 +126,6 @@ export function ConfirmDialog({
             {confirmLabel}
           </button>
         </div>
-      </div>
-    </div>
+    </Modal>
   );
 }

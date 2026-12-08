@@ -160,7 +160,6 @@ export function AdvancedSettings({ onBack }: { onBack: () => void }) {
         <ProviderConfigPanel
           embedded
           chromeless
-          phase="in"
           initialTab={tab}
           onTabChange={(t) => setTab(t as AdvTab)}
           hiddenTabs={["character", "world"]}

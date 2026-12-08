@@ -127,22 +127,10 @@ body {
   border-radius: 999px;
 }
 
-@keyframes nr-fade-in { from { opacity: 0; } to { opacity: 1; } }
 @keyframes nr-screen-in {
   from { opacity: 0; transform: translateY(8px) scale(0.995); }
   to { opacity: 1; transform: none; }
 }
-/* 与 nr-screen-in 对称的退场，供覆盖层页面（我的/设置）使用 */
-@keyframes nr-screen-out {
-  from { opacity: 1; transform: none; }
-  to { opacity: 0; transform: translateY(6px) scale(0.995); }
-}
-/* 页面切换统一用这条：书架 / 新故事 / 素材 / 我的 同一时长、同一缓动 */
-@keyframes nr-sheet-up {
-  from { transform: translateY(26px); opacity: 0.6; }
-  to { transform: none; opacity: 1; }
-}
-@keyframes nr-sheet-down { to { transform: translateY(100%); } }
 
 /* ---------- 3. 外壳：底部导航 / 桌面侧栏 ---------- */
 .nr-app {
@@ -162,45 +150,52 @@ body {
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  /* 底栏改成浮在底部后，页面用这个内边距给自己让位 */
+  --nr-tabbar-h: calc(64px + env(safe-area-inset-bottom));
 }
-.nr-screen {
+/* 页面舞台：转场期间新旧两页叠在这里 */
+.nr-stage {
   position: relative;
   flex: 1 1 auto;
   min-height: 0;
+  height: 100%;
   overflow: hidden;
-  animation: nr-screen-in var(--motion-4) var(--ease-drawer) backwards;
 }
-/* 覆盖层（如设置）：脱离 flex 列流，否则会被前一个已占满高度的屏幕压成 0 高 */
-.nr-screen--overlay {
+.nr-screen {
   position: absolute;
   inset: 0;
-  flex: none;
-  /* 内容自己播页面动画；两层同时播会叠成双倍位移 */
-  animation: none;
+  overflow: hidden;
+  /* 转场时新页面盖在旧页面上，必须是不透明的，否则会透出下层 */
+  background: var(--seed-bg);
+  padding-bottom: var(--nr-tabbar-h, 0px);
 }
-/* 覆盖层页面（我的/设置）与普通页面共用同一条进场动画 */
-.nx-settings--page-in { animation: nr-cover-in var(--motion-4) var(--ease-drawer) backwards; }
-/* 覆盖层进场不做淡入：底下垫着书架，淡入会先透出书架，看起来像“闪一下书架页”。
-   改成纯位移，首帧就已经是实心页面。 */
-@keyframes nr-cover-in {
-  from { transform: translateY(10px); }
-  to { transform: none; }
-}
-.nx-settings.anim-init { opacity: 1; }
-.nx-settings--page-out { animation: nr-screen-out var(--motion-3) var(--ease-in) forwards; pointer-events: none; }
+/* 对话页没有底栏，不需要留白 */
+.nr-screen[data-screen="chat"] { padding-bottom: 0; }
 
-/* 底部导航（手机 / 窄窗）：跟在内容后面，不遮挡页面底部的操作栏 */
+/* 底部导航（手机 / 窄窗）：浮在页面之上，进对话页时整条滑下去 */
 .nr-tabbar {
-  position: relative;
-  flex: 0 0 auto;
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
   z-index: 60;
   display: flex;
-  height: calc(64px + env(safe-area-inset-bottom));
+  height: var(--nr-tabbar-h, calc(64px + env(safe-area-inset-bottom)));
   padding-bottom: env(safe-area-inset-bottom);
   border-top: 1px solid var(--nr-line-soft);
   background: color-mix(in srgb, var(--seed-bg) 92%, transparent);
   backdrop-filter: blur(18px);
   -webkit-backdrop-filter: blur(18px);
+  transform: translateY(0);
+  transition:
+    transform var(--dur-medium) var(--ease-sheet),
+    backdrop-filter var(--dur-fast) linear;
+}
+/* 隐藏：整条滑出屏幕；移动期间关掉毛玻璃（Android 上带毛玻璃移动很贵） */
+.nr-tabbar[data-hidden] {
+  transform: translateY(100%);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
 }
 .nr-tabbar button {
   flex: 1;
@@ -305,6 +300,7 @@ body {
 @media (min-width: 1000px) {
   .nr-rail { display: flex; }
   .nr-tabbar { display: none; }
+  .nr-main { --nr-tabbar-h: 0px; }
 }
 
 /* ---------- 4. 基础组件 ---------- */
@@ -923,7 +919,6 @@ body {
   margin-top: 4px;
   padding-top: 4px;
   border-top: 1px solid var(--nr-line-soft);
-  animation: nr-screen-in var(--motion-3) var(--ease-out) backwards;
 }
 .nx-more-row { margin-bottom: 22px; }
 .nx-more-row .nx-label { margin: 18px 0 9px; }
@@ -1347,7 +1342,6 @@ body {
   padding: 20px;
   background: var(--nr-scrim);
   backdrop-filter: blur(6px);
-  animation: nr-fade-in var(--motion-3) var(--ease-out) backwards;
 }
 .nx-setmodal {
   width: 440px;
@@ -1361,7 +1355,6 @@ body {
   border-radius: 20px;
   background: var(--nr-surface);
   box-shadow: var(--nr-shadow-pop);
-  animation: nr-screen-in var(--motion-4) var(--ease-drawer) backwards;
 }
 .nx-setmodal-h { font-family: var(--nr-serif); font-size: 18px; font-weight: 600; color: var(--seed-fg); }
 .nx-setmodal-p { margin: 0; font-size: 13px; line-height: 1.7; color: var(--nr-ink-2); }
@@ -1634,7 +1627,6 @@ body {
   border-radius: 14px;
   background: var(--nr-surface);
   box-shadow: var(--nr-shadow-pop);
-  animation: nr-screen-in var(--motion-2) var(--ease-out) backwards;
 }
 .nx-msg-menu-item {
   height: 40px;
@@ -1851,7 +1843,7 @@ body {
 .nx-attach-item > button { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border: 0; border-radius: 6px; background: transparent; color: var(--nr-ink-3); cursor: pointer; }
 
 /* 故事设定面板 */
-.nx-panel-mask { position: fixed; inset: 0; z-index: 240; display: flex; justify-content: flex-end; background: var(--nr-scrim); animation: nr-fade-in var(--motion-3) var(--ease-out) backwards; }
+.nx-panel-mask { position: fixed; inset: 0; z-index: 240; display: flex; justify-content: flex-end; background: var(--nr-scrim); }
 .nx-panel {
   width: 380px;
   max-width: 92vw;
@@ -1861,9 +1853,7 @@ body {
   border-left: 1px solid var(--nr-line-soft);
   background: var(--seed-bg);
   box-shadow: -12px 0 40px rgba(16, 20, 18, 0.16);
-  animation: nr-panel-in var(--motion-4) var(--ease-drawer) backwards;
 }
-@keyframes nr-panel-in { from { transform: translateX(24px); opacity: 0.6; } to { transform: none; opacity: 1; } }
 .nx-panel-head { flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; height: 56px; padding: 0 10px 0 18px; border-bottom: 1px solid var(--nr-line-soft); }
 .nx-panel-title { font-family: var(--nr-serif); font-size: 16px; font-weight: 600; }
 .nx-panel-tabs { padding: 8px 12px; }
@@ -1920,7 +1910,6 @@ body {
   background: var(--nr-surface);
   box-shadow: var(--nr-shadow-pop);
   overflow: hidden;
-  animation: nr-screen-in var(--motion-3) var(--ease-out) backwards;
 }
 .nx-model-providers { display: flex; flex-wrap: wrap; gap: 6px; padding: 12px 14px 0; }
 .nx-model-list { flex: 1; min-height: 0; overflow-y: auto; padding: 10px 14px; display: flex; flex-direction: column; gap: 6px; }
@@ -1994,7 +1983,6 @@ body {
   display: flex;
   align-items: flex-end;
   background: var(--nr-scrim);
-  animation: nr-fade-in var(--motion-3) var(--ease-out) backwards;
 }
 .nx-sheet {
   width: 100%;
@@ -2005,8 +1993,6 @@ body {
   background: var(--nr-surface);
   box-shadow: var(--nr-shadow-sheet);
 }
-.nx-sheet-in { animation: nr-sheet-up var(--motion-5) var(--ease-drawer) backwards; }
-.nx-sheet-out { animation: nr-sheet-down var(--motion-3) var(--ease-in) forwards; }
 .nx-sheet::before {
   content: "";
   display: block;
@@ -2506,11 +2492,6 @@ body {
   border-radius: 12px;
   background: var(--nr-surface);
   box-shadow: var(--nr-shadow-pop);
-  animation: nx-ctx-in var(--motion-1) var(--ease-out) backwards;
-}
-@keyframes nx-ctx-in {
-  from { opacity: 0; transform: translateY(-2px) scale(0.98); }
-  to { opacity: 1; transform: none; }
 }
 .nx-ctx-item {
   position: relative;
@@ -2560,11 +2541,6 @@ body {
   max-height: 70vh;
   padding: 8px 8px calc(10px + env(safe-area-inset-bottom));
   border-radius: 18px 18px 0 0;
-  animation: nx-ctx-sheet-in var(--motion-3) var(--ease-out) backwards;
-}
-@keyframes nx-ctx-sheet-in {
-  from { transform: translateY(24px); opacity: 0.6; }
-  to { transform: none; opacity: 1; }
 }
 .nx-ctx--sheet .nx-ctx-item { height: 46px; font-size: 14px; }
 
@@ -2584,3 +2560,163 @@ body {
     font-size: max(16px, 1em);
   }
 }
+
+/* ---------- M1：浮层原语补充样式 ---------- */
+/* 连接 AI 全屏页：由 Overlay(screen-up) 承载，撑满并自带底色 */
+.nr-connect-full {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--seed-bg);
+}
+.nr-connect-full > .nx-connect {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+/* ---------- 安卓底部弹层：压掉桌面浮层盒 ---------- */
+/* 有些菜单在安卓上沿用桌面浮层的类名（.nx-msg-menu / .nx-plusmenu），
+   那座盒子是 absolute + 固定宽度（236 / 248px）+ top 锚定；
+   一挂到底部弹层上就会被钉到左上角、宽 236px、再靠 bottom:0 拉满整屏高。
+   这里用双类名提高优先级（不依赖文件加载顺序），把它拉回真正的底部弹层。 */
+.nx-msg-menu.nx-msg-menu--sheet,
+.nx-plusmenu.nx-plusmenu--sheet {
+  position: fixed;
+  inset: auto 0 0 0;
+  width: auto;
+  height: auto;
+  max-width: none;
+  max-height: 70vh;
+  overflow-y: auto;
+  border: none;
+  border-radius: 16px 16px 0 0;
+}
+
+/* ---------- 统一页头：书架 / 新故事 / 素材 / 我的 ---------- */
+/* 四个主页面共用一套页头刻度：同一高度、同一左右缩进、同一字号与基线，
+   切页时标题不再忽上忽下、忽左忽右。 */
+.nr-phead {
+  --nr-phead-h: 56px;
+  --nr-phead-gutter: 16px;
+  --nr-phead-size: 24px;
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  height: var(--nr-phead-h);
+  padding: 0 var(--nr-phead-gutter);
+  box-sizing: border-box;
+}
+.nr-phead-inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  max-width: 860px;
+  margin: 0 auto;
+  height: 100%;
+  min-width: 0;
+}
+.nr-phead h1 {
+  margin: 0;
+  min-width: 0;
+  font-family: var(--nr-serif);
+  font-size: var(--nr-phead-size);
+  font-weight: 600;
+  line-height: 1.15;
+  letter-spacing: 0.02em;
+  color: var(--seed-fg);
+}
+/* 页头右侧的附注（版本号等）：与标题同一基线 */
+.nr-phead-aside {
+  flex: 0 0 auto;
+  font-size: 11.5px;
+  line-height: 1.15;
+  color: var(--nr-ink-3);
+}
+@media (min-width: 641px) {
+  .nr-phead { --nr-phead-gutter: 20px; --nr-phead-size: 26px; }
+}
+@media (min-width: 1000px) {
+  .nr-phead { --nr-phead-gutter: 40px; }
+  .nr-phead-inner { max-width: 880px; }
+}
+/* 安卓：页头顶在状态栏安全区下方，视觉高度仍是 56px */
+[data-platform="android"] .nr-phead {
+  height: calc(var(--nr-phead-h) + var(--android-safe-top, 0px));
+  padding-top: var(--android-safe-top, 0px);
+}
+
+/* 页头下面的第一段正文：新故事页的副标题 */
+.nr-phead-sub {
+  margin: 0 0 18px;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--nr-ink-3);
+}
+/* 素材页的分段标签紧贴新页头，补一点上间距 */
+.nx-lib .nx-page-scroll { padding-top: 8px; }
+/* 安卓：四个主页面（书架 / 新故事 / 素材 / 我的）的页头必须贴顶，
+   安全区只由 .nr-phead 自己加；任何来源的额外顶部内距一律清零，
+   否则标题会比书架页低一截、切页时忽上忽下 */
+[data-platform="android"] .nx-page,
+[data-platform="android"] .nx-quick,
+[data-platform="android"] .nx-lib,
+[data-platform="android"] .nr-main .nx-settings {
+  padding-top: 0 !important;
+  margin-top: 0 !important;
+}
+
+/* ---------- 长按菜单顶部的「这一段」预览：告诉用户正在改哪一段 ---------- */
+.nx-sheet-preview {
+  margin: 2px 0 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--seed-text, #1b1b1b) 5%, transparent);
+  border-left: 2px solid color-mix(in srgb, var(--seed-accent, #4a7c59) 55%, transparent);
+}
+.nx-sheet-preview-label {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  color: var(--seed-text-3, #8a8a8a);
+}
+.nx-sheet-preview-text {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--seed-text-2, #555);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.nx-ctx-preview {
+  margin: 8px 10px 6px;
+  padding: 6px 8px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--seed-text-3, #8a8a8a);
+  border-bottom: 1px solid var(--seed-border, #eee);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* 长按弹层打开时焦点落在第一项上，触屏不需要焦点框 */
+.nx-msg-menu--sheet .nx-msg-menu-item:focus:not(:focus-visible),
+.nx-ctx--sheet .nx-ctx-item:focus:not(:focus-visible) {
+  outline: none;
+  border-color: transparent;
+}
+
+/* 弹层容器为了承接焦点带 tabindex，触屏不画焦点框 */
+.nx-msg-menu--sheet:focus, .nx-ctx--sheet:focus, .nx-msg-menu--sheet:focus-within { outline: none; }
+.nx-msg-menu.nx-msg-menu--sheet, .nx-ctx.nx-ctx--sheet { outline: none; }
+
+
+.nx-msg-menu--sheet [tabindex='-1']:focus, .nx-ctx--sheet [tabindex='-1']:focus { outline: none; }
+

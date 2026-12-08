@@ -9,8 +9,13 @@ export const isTouchDevice =
 /**
  * 触屏长按（500ms）触发上下文菜单。移动超过 10px 视为滚动取消。
  * 用法：`{...longPressHandlers(() => items)}`，与 onContextMenu 配成一套。
+ * 第三个参数可选：返回被操作内容的摘要，菜单顶部会显示"正在处理这一段"。
  */
-export function longPressHandlers(getItems: () => CtxMenuItem[], delay = 500) {
+export function longPressHandlers(
+  getItems: () => CtxMenuItem[],
+  delay = 500,
+  getPreview?: () => string,
+) {
   let start: { x: number; y: number } | null = null;
   let timer: number | null = null;
   let fired = false;
@@ -35,7 +40,7 @@ export function longPressHandlers(getItems: () => CtxMenuItem[], delay = 500) {
       clear();
       timer = window.setTimeout(() => {
         fired = true;
-        if (start) openContextMenuAt(start.x, start.y, getItems());
+        if (start) openContextMenuAt(start.x, start.y, getItems(), getPreview?.() ?? "");
         clear();
       }, delay);
     },

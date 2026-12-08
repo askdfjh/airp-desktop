@@ -11,8 +11,8 @@ import { runCompression, stopCompress, getContextWindowTokens, KEEP_RECENT } fro
 import { SessionPopup } from "./SessionPopup";
 import { SearchPanel } from "./SearchPanel";
 import { WorldInfoPanel } from "./WorldInfoPanel";
+import { Popover } from "@/components/motion";
 import { registerBackHandler } from "@/lib/androidBack";
-import { useAnimatedVisibility } from "@/hooks/useAnimatedVisibility";
 
 type OpenMenu = "provider" | "model" | "style" | null;
 
@@ -30,12 +30,6 @@ export function FunctionBar({ mode = "adventure", historyTokens = 0, messageCoun
   const [showSessionPopup, setShowSessionPopup] = useState(false);
   const [showSearch, setShowSearch] = useState(false);
   const [showWorldInfo, setShowWorldInfo] = useState(false);
-  // 会话弹窗进出场动画：220ms 与 .anim-overlay-in/out、.anim-modal-in/out 时长一致
-  const sessionAnim = useAnimatedVisibility(showSessionPopup, 220);
-  // 搜索面板：Modal 档（220ms）
-  const searchAnim = useAnimatedVisibility(showSearch, 220);
-  // 世界信息浮层：Popover 档（140ms）
-  const worldInfoAnim = useAnimatedVisibility(showWorldInfo, 140);
   const compressing = useUIStore((s) => s.compressing);
   const worldBtnRef = useRef<HTMLButtonElement>(null);
   const [openMenu, setOpenMenu] = useState<OpenMenu>(null);
@@ -45,16 +39,12 @@ export function FunctionBar({ mode = "adventure", historyTokens = 0, messageCoun
     model: useRef<HTMLDivElement>(null),
     style: useRef<HTMLDivElement>(null),
   };
-  const menuPortalRef = useRef<HTMLDivElement>(null);
   const openChipEl = openMenu ? chipRefs[openMenu].current : null;
-  // 二级菜单：Popover 档（140ms）；退出动画期间保留最后的菜单类型与锚点位置（openMenu 已置 null 时内容仍可渲染）
-  const menuAnim = useAnimatedVisibility(openMenu !== null, 140);
   const lastMenuRef = useRef<OpenMenu>(null);
   if (openMenu) lastMenuRef.current = openMenu;
   const chipRectRef = useRef<DOMRect | null>(null);
   if (openChipEl) chipRectRef.current = openChipEl.getBoundingClientRect();
-  const renderMenuType = menuAnim.mounted ? (openMenu ?? lastMenuRef.current) : null;
-  const renderRect = menuAnim.mounted ? chipRectRef.current : null;
+  const renderMenuType = openMenu ?? lastMenuRef.current;
   const eff = effectiveTheme();
 
   const showToast = (msg: string) => notify(msg);
@@ -96,44 +86,9 @@ export function FunctionBar({ mode = "adventure", historyTokens = 0, messageCoun
   // 手动保存记忆门槛：历史消息超过 KEEP_RECENT 条即可整理（不再卡 90% 阈值）
   const canCompressManually = (messageCount || 0) > KEEP_RECENT;
 
-  // 点击外部 / Esc 关闭下拉
-  useEffect(() => {
-    if (!openMenu) return;
-    const onDown = (e: MouseEvent) => {
-      const t = e.target as Node;
-      if (menuPortalRef.current && menuPortalRef.current.contains(t)) return;
-      if (barRef.current && !barRef.current.contains(t)) setOpenMenu(null);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpenMenu(null);
-    };
-    document.addEventListener("mousedown", onDown);
-    window.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onDown);
-      window.removeEventListener("keydown", onKey);
-    };
-  }, [openMenu]);
-
-      // Android back: close popups (session mgmt/search/world info/dropdown) first, then dismiss the keyboard
+  // Android back：浮层关闭交由 Overlay 统一处理，这里只兜底收起键盘
   useEffect(() => {
     const unregister = registerBackHandler(() => {
-      if (showSessionPopup) {
-        setShowSessionPopup(false);
-        return true;
-      }
-      if (showSearch) {
-        setShowSearch(false);
-        return true;
-      }
-      if (showWorldInfo) {
-        setShowWorldInfo(false);
-        return true;
-      }
-      if (openMenu) {
-        setOpenMenu(null);
-        return true;
-      }
       const ae = document.activeElement as HTMLElement | null;
       if (ae && (ae.tagName === "INPUT" || ae.tagName === "TEXTAREA")) {
         ae.blur();
@@ -142,7 +97,7 @@ export function FunctionBar({ mode = "adventure", historyTokens = 0, messageCoun
       return false;
     });
     return unregister;
-  }, [showSessionPopup, showSearch, showWorldInfo, openMenu]);
+  }, []);
 
   // Cycle theme
   // Cycle font size
@@ -188,19 +143,13 @@ export function FunctionBar({ mode = "adventure", historyTokens = 0, messageCoun
   };
 
   const menuStyle: React.CSSProperties = {
-    position: "absolute",
-    bottom: "calc(100% + 6px)",
-    left: 0,
     minWidth: 180,
     maxWidth: 240,
-    maxHeight: 280,
-    overflowY: "auto",
     background: "var(--seed-surface)",
     border: "1px solid var(--seed-border)",
     borderRadius: 12,
     boxShadow: "0 8px 32px rgba(0,0,0,0.45)",
     padding: 4,
-    zIndex: 300,
   };
 
   const itemStyle = (active: boolean): React.CSSProperties => ({
@@ -337,20 +286,20 @@ export function FunctionBar({ mode = "adventure", historyTokens = 0, messageCoun
         )}
       </div>
 
-      {/* 模型/服务/文风 下拉菜单：portal 到 body，fixed 定位，避免窄屏滚动栏裁剪 */}
-      {renderMenuType && renderRect && createPortal(
-        <div className={`theme-${eff}`} ref={menuPortalRef}>
-          <div
-            className={menuAnim.phase === "in" ? "anim-pop-in" : menuAnim.phase === "out" ? "anim-pop-out" : "anim-init"}
-            style={{
-              ...menuStyle,
-              position: "fixed",
-              bottom: window.innerHeight - renderRect.top + 6,
-              left: Math.max(8, Math.min(renderRect.left, window.innerWidth - (renderMenuType === "style" ? 260 : 240) - 8)),
-              ...(renderMenuType === "style" ? { minWidth: 220, maxWidth: 260 } : {}),
-            }}
-          >
-            {renderMenuType === "provider" && (
+      {/* 模型/服务/文风 下拉菜单：贴住对应 chip 向上弹 */}
+      {renderMenuType && (
+        <Popover
+          open={openMenu !== null}
+          onClose={() => setOpenMenu(null)}
+          anchor={chipRectRef.current}
+          prefer="up"
+          maxWidth={renderMenuType === "style" ? 260 : 240}
+          contentStyle={{
+            ...menuStyle,
+            ...(renderMenuType === "style" ? { minWidth: 220, maxWidth: 260 } : {}),
+          }}
+        >
+          {renderMenuType === "provider" && (
               <>
                 {availableProviders.length === 0 && (
                   <div style={{ padding: "8px 10px", fontSize: 12, color: "var(--seed-muted)" }}>
@@ -430,9 +379,7 @@ export function FunctionBar({ mode = "adventure", historyTokens = 0, messageCoun
                 )}
               </>
             )}
-          </div>
-        </div>,
-        document.body
+        </Popover>
       )}
 
       {/* Toast */}
@@ -452,27 +399,14 @@ export function FunctionBar({ mode = "adventure", historyTokens = 0, messageCoun
       )}
 
       {/* Session popup */}
-      {sessionAnim.mounted && createPortal(
-        <div className={`theme-${eff}`}>
-          <SessionPopup phase={sessionAnim.phase} onClose={() => setShowSessionPopup(false)} />
-        </div>,
-        document.body
-      )}
+      <SessionPopup open={showSessionPopup} onClose={() => setShowSessionPopup(false)} />
 
       {/* Search panel */}
-      {searchAnim.mounted && createPortal(
-        <div className={`theme-${eff}`}>
-          <SearchPanel phase={searchAnim.phase} onClose={() => setShowSearch(false)} />
-        </div>,
-        document.body
-      )}
+      <SearchPanel open={showSearch} onClose={() => setShowSearch(false)} />
 
       {/* World info panel (read-only) */}
-      {worldInfoAnim.mounted && !isBlank && createPortal(
-        <div className={`theme-${eff}`}>
-          <WorldInfoPanel phase={worldInfoAnim.phase} anchorRef={worldBtnRef} onClose={() => setShowWorldInfo(false)} />
-        </div>,
-        document.body
+      {!isBlank && (
+        <WorldInfoPanel open={showWorldInfo} anchorRef={worldBtnRef} onClose={() => setShowWorldInfo(false)} />
       )}
     </>
   );

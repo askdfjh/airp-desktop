@@ -7,7 +7,7 @@ import { useWorldStore } from "@/stores/worldStore";
 import { useGenerationStore } from "@/stores/generationStore";
 import { useSessionStore, ensureSessionHydrated } from "@/stores/sessionStore";
 import { useUIStore } from "@/stores/uiStore";
-import { registerBackHandler } from "@/lib/androidBack";
+import { Drawer } from "@/components/motion";
 import { resolveAutoStyleForSession } from "@/lib/styleMatcher";
 
 type Tab = "scene" | "cast" | "world" | "style";
@@ -24,10 +24,12 @@ interface CastItem {
  * 四个标签：当前场景 / 出场角色 / 世界设定 / 文风。
  */
 export function StoryPanel({
+  open,
   session,
   messages,
   onClose,
 }: {
+  open: boolean;
   session: Session;
   messages: Message[];
   onClose: () => void;
@@ -40,11 +42,6 @@ export function StoryPanel({
   const playerName = useUIStore((s) => s.playerName);
   const presets = useGenerationStore((s) => s.presets);
   const setStylePreset = useSessionStore((s) => s.setSessionStylePreset);
-
-  useEffect(() => registerBackHandler(() => {
-    onClose();
-    return true;
-  }), [onClose]);
 
   // UI6-7：Esc 关闭故事设定面板
   useEffect(() => {
@@ -118,10 +115,16 @@ export function StoryPanel({
     presets.find((p) => p.id === autoStyleId)?.name ?? "平衡叙事";
 
   return (
-    <div className="nx-panel-mask" onClick={onClose}>
-      <div className="nx-panel" role="dialog" aria-modal="true" aria-label="故事设定" onClick={(e) => e.stopPropagation()}>
+    <Drawer
+      open={open}
+      onClose={onClose}
+      side="right"
+      className="nx-panel"
+      maskClassName="nx-panel-mask"
+      labelledBy="nr-storypanel-title"
+    >
         <div className="nx-panel-head">
-          <span className="nx-panel-title">故事设定</span>
+          <span id="nr-storypanel-title" className="nx-panel-title">故事设定</span>
           <button type="button" className="nx-iconbtn" aria-label="关闭" onClick={onClose} autoFocus>
             <X size={18} />
           </button>
@@ -246,7 +249,6 @@ export function StoryPanel({
             </div>
           )}
         </div>
-      </div>
-    </div>
+    </Drawer>
   );
 }

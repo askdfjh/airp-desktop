@@ -1,18 +1,17 @@
-import { useState, useEffect, useRef } from "react";
+import { useState } from "react";
 import type { Session } from "@/types";
 import { useSessionStore } from "@/stores/sessionStore";
 import { useUIStore } from "@/stores/uiStore";
 import { TRASH_RETENTION_MS } from "@/lib/db";
 import { useKeyboardShift } from "@/hooks/useKeyboardShift";
-import type { AnimPhase } from "@/hooks/useAnimatedVisibility";
+import { Modal } from "@/components/motion";
 
 interface Props {
+  open: boolean;
   onClose: () => void;
-  /** 进出场动画阶段：由父级 useAnimatedVisibility 控制 */
-  phase?: AnimPhase;
 }
 
-export function SessionPopup({ onClose, phase = "in" }: Props) {
+export function SessionPopup({ open, onClose }: Props) {
   const kbdShift = useKeyboardShift();
   const sessions = useSessionStore((s) => s.sessions);
   const trash = useSessionStore((s) => s.trash);
@@ -27,15 +26,6 @@ export function SessionPopup({ onClose, phase = "in" }: Props) {
   const [search, setSearch] = useState("");
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editValue, setEditValue] = useState("");
-  const overlayRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const handler = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", handler);
-    return () => window.removeEventListener("keydown", handler);
-  }, [onClose]);
 
   // 所有会话按时间排序（updatedAt 倒序，最新在前），并分为冒险会话/空白会话两类
   const filtered = sessions.filter(
@@ -297,42 +287,33 @@ export function SessionPopup({ onClose, phase = "in" }: Props) {
   };
 
   return (
-    <div
-      ref={overlayRef}
-      data-popover-overlay
-      onClick={(e) => { if (e.target === overlayRef.current) onClose(); }}
-      className={phase === "in" ? "anim-overlay-in" : phase === "out" ? "anim-overlay-out" : "anim-init"}
-      style={{
-        position: "fixed",
-        inset: "0px",
+    <Modal
+      open={open}
+      onClose={onClose}
+      labelledBy="nr-session-title"
+      maskStyle={{
         zIndex: 200,
         background: "rgba(0,0,0,0.45)",
         backdropFilter: "blur(8px)",
         WebkitBackdropFilter: "blur(8px)",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
         paddingTop: 0,
         paddingBottom: kbdShift > 0 ? kbdShift + 16 : 0,
       }}
+      contentStyle={{
+        width: "min(480px, 94vw)",
+        minWidth: 0,
+        maxWidth: "94vw",
+        minHeight: "280px",
+        maxHeight: "70vh",
+        background: seed.bg,
+        border: "1px solid " + seed.border,
+        borderRadius: "16px",
+        boxShadow: "0 16px 64px rgba(0,0,0,0.5)",
+        display: "flex",
+        flexDirection: "column",
+        overflow: "hidden",
+      }}
     >
-      <div
-        className={phase === "in" ? "anim-modal-in" : phase === "out" ? "anim-modal-out" : "anim-init"}
-        style={{
-          width: "min(480px, 94vw)",
-          minWidth: 0,
-          maxWidth: "94vw",
-          minHeight: "280px",
-          maxHeight: "70vh",
-          background: seed.bg,
-          border: "1px solid " + seed.border,
-          borderRadius: "16px",
-          boxShadow: "0 16px 64px rgba(0,0,0,0.5)",
-          display: "flex",
-          flexDirection: "column",
-          overflow: "hidden",
-        }}
-      >
         {/* Header */}
         <div
           style={{
@@ -344,7 +325,7 @@ export function SessionPopup({ onClose, phase = "in" }: Props) {
             flex: "0 0 auto",
           }}
         >
-          <span style={{ fontSize: "15px", fontWeight: 600, color: seed.fg }}>会话管理</span>
+          <span id="nr-session-title" style={{ fontSize: "15px", fontWeight: 600, color: seed.fg }}>会话管理</span>
           <div style={{ display: "flex", gap: 6 }}>
             <button
               onClick={() => setTab("blank")}
@@ -704,7 +685,6 @@ export function SessionPopup({ onClose, phase = "in" }: Props) {
             </button>
           </div>
         )}
-      </div>
-    </div>
+    </Modal>
   );
 }

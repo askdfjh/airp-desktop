@@ -1,80 +1,48 @@
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { useRef, useState, type RefObject } from "react";
 import { ChevronDown, ChevronUp } from "lucide-react";
 import { useWorldStore } from "@/stores/worldStore";
 import { useUIStore } from "@/stores/uiStore";
-import type { AnimPhase } from "@/hooks/useAnimatedVisibility";
+import { Popover } from "@/components/motion";
 
 interface WorldInfoPanelProps {
   /** 触发按钮，浮层锚定在其上方 */
   anchorRef: RefObject<HTMLElement | null>;
+  open: boolean;
   onClose: () => void;
-  /** 进出场动画阶段：由父级 useAnimatedVisibility 控制 */
-  phase?: AnimPhase;
 }
 
 /**
  * 世界信息浮层：紧凑展示当前世界，设定条目默认收起，点击展开/收起。
- * 点击触发按钮或外部 / Esc 关闭。
+ * 点击外部 / Esc / 返回键关闭（由 Popover 统一处理）。
  */
-export function WorldInfoPanel({ anchorRef, onClose, phase = "in" }: WorldInfoPanelProps) {
+export function WorldInfoPanel({ anchorRef, open, onClose }: WorldInfoPanelProps) {
   const activeBook = useWorldStore((s) => s.activeBook);
   const selectedWorldName = useUIStore((s) => s.selectedWorldName);
   const [entriesOpen, setEntriesOpen] = useState(false);
   const panelRef = useRef<HTMLDivElement>(null);
-  const [pos, setPos] = useState<{ bottom: number; right: number; maxHeight: number } | null>(null);
 
   const visibleEntries = activeBook?.entries.filter((e) => !e.disable) ?? [];
-
-  // 点击面板外部 / Esc 关闭（触发按钮除外，由按钮 toggle 控制）
-  useEffect(() => {
-    const onDown = (e: MouseEvent) => {
-      const t = e.target as Node;
-      if (anchorRef.current && anchorRef.current.contains(t)) return;
-      if (panelRef.current && panelRef.current.contains(t)) return;
-      onClose();
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    document.addEventListener("mousedown", onDown);
-    window.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onDown);
-      window.removeEventListener("keydown", onKey);
-    };
-  }, [anchorRef, onClose]);
-
-  // 定位：底部锚定在按钮上方，右缘与按钮对齐
-  useLayoutEffect(() => {
-    const btn = anchorRef.current;
-    if (!btn) return;
-    const rect = btn.getBoundingClientRect();
-    const gap = 10;
-    setPos({
-      bottom: window.innerHeight - rect.top + gap,
-      right: window.innerWidth - rect.right,
-      maxHeight: Math.max(160, rect.top - gap - 8),
-    });
-  }, [anchorRef]);
 
   const worldName = selectedWorldName || activeBook?.name || "";
 
   return (
-    <div
-      ref={panelRef}
-      className={"seed-card " + (phase === "in" ? "anim-pop-in" : phase === "out" ? "anim-pop-out" : "anim-init")}
-      style={{
-        position: "fixed",
-        zIndex: 6000,
+    <Popover
+      open={open}
+      onClose={onClose}
+      anchor={anchorRef.current}
+      prefer="up"
+      align="right"
+      maxWidth={320}
+      contentStyle={{
         width: 320,
         maxWidth: "calc(100vw - 24px)",
-        maxHeight: pos?.maxHeight ?? 480,
+        maxHeight: "min(480px, calc(100vh - 120px))",
         display: "flex",
         flexDirection: "column",
         overflow: "hidden",
-        ...(pos ? { bottom: pos.bottom, right: pos.right } : {}),
       }}
     >
+      <div ref={panelRef} className="seed-card" style={{ display: "flex", flexDirection: "column", minHeight: 0 }}>
       {/* Header：纯文字居中展示当前世界（无需图标与关闭按钮，点击外部/再点按钮即可关闭） */}
       <div style={{ padding: "16px 14px 10px", flexShrink: 0, textAlign: "center" }}>
         <div
@@ -211,6 +179,7 @@ export function WorldInfoPanel({ anchorRef, onClose, phase = "in" }: WorldInfoPa
           </>
         )}
       </div>
-    </div>
+      </div>
+    </Popover>
   );
 }
