@@ -266,21 +266,8 @@ export function QuickStart() {
                   <span className="nx-draw-stage">{draw.stage.label}</span>
                   <span className="nx-draw-tag">{getWorldFoundation(draw.stage.base).label}</span>
                   <span className="nx-draw-tag">{draw.protagonistGender === "female" ? "女主" : "男主"}</span>
-                  {draw.mechanics.map((m) => (
-                    <span key={m.id} className="nx-draw-tag nx-draw-tag--mech">
-                      {m.label}
-                    </span>
-                  ))}
                 </div>
-                <div className="nx-draw-cast">
-                  {draw.cast.map((member) => (
-                    <div key={member.slot} className="nx-draw-member">
-                      <span className="nx-draw-slot">{member.slotLabel}</span>
-                      <span className="nx-draw-flavor">{member.persona.flavor}</span>
-                    </div>
-                  ))}
-                </div>
-                <p className="nx-draw-note">主要角色按这些功能位在开局后后台生成，第一幕不用等。</p>
+                <p className="nx-draw-note">角色和设定在开局后自动生成，这里只看题材就够了。</p>
               </div>
             )}
           </div>

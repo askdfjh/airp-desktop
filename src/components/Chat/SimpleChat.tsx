@@ -9,6 +9,7 @@ import { openExternalUrl, topupUrlOf } from "@/lib/friendlyError";
 import { StreamingText } from "./StreamingText";
 import { MarkdownRender } from "./MarkdownRender";
 import { MessageActions } from "./MessageActions";
+import { ctxHandler } from "@/lib/contextMenu";
 import { ChatHeader } from "./ChatHeader";
 import { Composer } from "./Composer";
 import { StoryPanel } from "./StoryPanel";
@@ -574,6 +575,7 @@ export function SimpleChat() {
                   data-msg-id={m.id}
                   className={"nx-msg nx-msg--" + m.role + (highlight ? " nx-msg-highlight" : "")}
                   onMouseEnter={() => { if (!showActions) setMenuMsgId((cur) => (cur === null ? cur : cur)); }}
+                  onContextMenu={ctxHandler(() => menuItemsFor(m))}
                   onTouchStart={() => startLongPress(m.id)}
                   onTouchEnd={endLongPress}
                   onTouchMove={endLongPress}

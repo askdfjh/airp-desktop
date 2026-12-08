@@ -7,6 +7,8 @@ import { groupSessions, type StoryGroup } from "@/lib/storyGroups";
 import { deriveChapterInfo } from "@/lib/chapterInfo";
 import { takePendingGroupUndo } from "@/lib/groupUndo";
 import { registerBackHandler } from "@/lib/androidBack";
+import { ctxHandler } from "@/lib/contextMenu";
+import { longPressHandlers } from "@/hooks/useLongPress";
 
 /** 相对时间（与原型 ago() 文案一致） */
 function ago(ts: number): string {
@@ -175,6 +177,24 @@ export function Bookshelf() {
     undoTimerRef.current = setTimeout(() => setUndo(null), 5000);
   };
 
+  /** 右键/长按菜单：只保留四个高频动作 */
+  const contextItems = (g: StoryGroup) => [
+    { label: "打开", onClick: () => openGroup(g) },
+    {
+      label: "重命名",
+      onClick: () => {
+        setRenameTarget(g);
+        setRenameValue(g.title);
+      },
+    },
+    {
+      label: g.favorite ? "取消收藏" : "收藏",
+      checked: g.favorite,
+      onClick: () => handleToggleFavorite(g),
+    },
+    { label: "删除", danger: true, onClick: () => handleDelete(g) },
+  ];
+
   // 对话页删除故事后回到书架：把刚删的那组接过来，弹 5 秒可撤销提示（规范 UI4-2）
   useEffect(() => {
     const p = takePendingGroupUndo();
@@ -330,6 +350,8 @@ export function Bookshelf() {
                   onKeyDown={(e) => {
                     if (e.key === "Enter" || e.key === " ") openGroup(g);
                   }}
+                  onContextMenu={ctxHandler(() => contextItems(g))}
+                  {...longPressHandlers(() => contextItems(g))}
                 >
                   <span className="nx-row-ic">{g.kind === "story" ? g.title.slice(0, 1) : <MessageSquare size={15} />}</span>
                   <span className="nx-row-b">

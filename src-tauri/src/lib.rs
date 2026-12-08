@@ -231,6 +231,12 @@ async fn http_fetch(
 /// 始终返回 (status, body)，HTTP 4xx/5xx 不回 Err，由前端根据状态码决策（404=文件不存在、409=需先建目录、405=目录已存在）。
 #[tauri::command]
 async fn webdav_request(args: WebdavArgs) -> Result<(u16, String), String> {
+    // 与 http_fetch 对齐：只允许 http/https，防止借 WebDAV 访问 file: 等本地协议
+    let parsed = Url::parse(&args.url).map_err(|e| format!("无效 URL: {}", e))?;
+    match parsed.scheme() {
+        "http" | "https" => {}
+        other => return Err(format!("不支持的协议: {}（仅允许 http/https）", other)),
+    }
     let client = get_http_client();
     let method = match args.method.to_uppercase().as_str() {
         "PUT" => reqwest::Method::PUT,

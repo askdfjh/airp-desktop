@@ -67,9 +67,9 @@ export function CharacterPanel({ simple = false }: { simple?: boolean }) {
   const [editBackground, setEditBackground] = useState("");
   const [editTags, setEditTags] = useState("");
 
-  useEffect(() => { loadCharactersFromDb(); }, []);
-  useEffect(() => { loadFromDb(); }, []);
-  useEffect(() => { loadTrashFromDb(); }, []);
+  useEffect(() => { loadCharactersFromDb(); }, [loadCharactersFromDb]);
+  useEffect(() => { loadFromDb(); }, [loadFromDb]);
+  useEffect(() => { loadTrashFromDb(); }, [loadTrashFromDb]);
 
   const extractedCards = cards.filter((c) => c.isExtracted);
   const selected = detailId ? characters.find(c => c.id === detailId) ?? null : null;
@@ -78,7 +78,7 @@ export function CharacterPanel({ simple = false }: { simple?: boolean }) {
     if (selected) {
       loadArcs(selected.id, worldContext || undefined);
     }
-  }, [selected, worldContext]);
+  }, [selected, worldContext, loadArcs]);
 
   const q = searchQuery.trim().toLowerCase();
   const filtered = (q

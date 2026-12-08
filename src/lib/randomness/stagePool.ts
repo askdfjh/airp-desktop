@@ -59,7 +59,7 @@ export const STAGES: readonly Stage[] = [
   },
   {
     id: "silver",
-    label: "银发生活",
+    label: "退休生活",
     base: "modern",
     currency: "退休金与体检名额",
     pressures: ["身体一年不如一年", "子女的时间要预约", "积蓄经不起一次大病"],

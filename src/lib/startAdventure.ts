@@ -25,6 +25,8 @@ import { buildOpeningBrief, formatOpeningBrief, openingBriefDirective, pickRando
 import { resolveAutoStylePresetId } from "@/lib/styleMatcher";
 import { autoGenerateCast } from "@/lib/randomness/autoCast";
 import type { SessionDraw } from "@/lib/randomness/draw";
+import { formatStageOpeningBrief, seedStageState, stageOpeningDirective } from "@/lib/randomness/stageState";
+import { saveStageState } from "@/lib/db";
 
 /** 开局参数（规范 UI3-2）：原来由 uiStore 的 selected* 字段读取，改为显式传入 */
 export interface StartAdventureOptions {
@@ -228,6 +230,11 @@ export async function startAdventure(opts: StartAdventureOptions): Promise<strin
       : hasFullSetup
         ? useOnboardingStore.getState().buildSystemPrompt(scenarioId as string, playerName, mode as "novel" | "player" | "custom")
         : "";
+  // 随机开局抽到的舞台是硬参数：写进系统提示，第一幕必须落在它的资源与压力上
+  const stageBriefPrompt = opts.draw ? formatStageOpeningBrief(opts.draw) : "";
+  const finalSystemPrompt = stageBriefPrompt
+    ? [stageBriefPrompt, systemPrompt].filter(Boolean).join("\n\n")
+    : systemPrompt;
   // 开局开场消息：选中开局场景时，按场景设定自动发送给 AI 作为第一条消息
   const mainEntryOpeningDirective = selectedMainEntryName
     ? `\n\n【基础规则块】第一幕优先从「${selectedMainEntryName}」切入。`
@@ -236,21 +243,22 @@ export async function startAdventure(opts: StartAdventureOptions): Promise<strin
     ? `\n\n【风格】以「${selectedStylePresetName}」作为气质修饰。`
     : "";
   const tropeOpeningDirective = buildTropeOpeningDirective({ tropeId: effectiveTropeId, worldviewId });
+  const stageOpeningTail = opts.draw ? stageOpeningDirective(opts.draw) : "";
   const openingMessage = isAIOpening
     ? useOnboardingStore.getState().buildAIOpeningMessage(selectedWorldName || "未知世界", playerName, mode || "novel", selectedAudience, effectiveTropeId, worldviewId)
       + (openingBrief ? openingBriefDirective(openingBrief) : "")
-      + mainEntryOpeningDirective + styleOpeningDirective
+      + mainEntryOpeningDirective + styleOpeningDirective + stageOpeningTail
     : selectedScenario
-      ? selectedScenario.openingMessage.replace("{characterName}", playerName) + mainEntryOpeningDirective + tropeOpeningDirective + styleOpeningDirective
+      ? selectedScenario.openingMessage.replace("{characterName}", playerName) + mainEntryOpeningDirective + tropeOpeningDirective + styleOpeningDirective + stageOpeningTail
       : scenarioId
-        ? useOnboardingStore.getState().buildOpeningMessage(scenarioId, playerName) + mainEntryOpeningDirective + tropeOpeningDirective + styleOpeningDirective
+        ? useOnboardingStore.getState().buildOpeningMessage(scenarioId, playerName) + mainEntryOpeningDirective + tropeOpeningDirective + styleOpeningDirective + stageOpeningTail
         : "";
 
   const now = Date.now();
   const session = {
     id: crypto.randomUUID(),
     title: playerName ? playerName + "的冒险" : "新冒险",
-    systemPrompt,
+    systemPrompt: finalSystemPrompt,
     providerId: useProviderStore.getState().activeProviderId || "",
     model: useProviderStore.getState().activeModel || "",
     thinkingEnabled: true,
@@ -271,6 +279,14 @@ export async function startAdventure(opts: StartAdventureOptions): Promise<strin
   }
 
   useSessionStore.getState().add(session);
+  // 抽到的舞台落成会话级局势：资源/压力/筹码从这里开始被跟踪，每轮由局势锚点注入
+  if (opts.draw) {
+    try {
+      await saveStageState(session.id, seedStageState(opts.draw));
+    } catch (e) {
+      console.error("[stage] 局势落库失败:", e);
+    }
+  }
   // 激活新创建的会话，让 DialogueNovel/useChat 能正确加载
   useSessionStore.getState().setActive(session.id);
   ui.resetOnboarding();

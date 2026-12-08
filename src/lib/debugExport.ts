@@ -4,7 +4,7 @@ import { useWorldStore } from "@/stores/worldStore";
 import { useGenerationStore } from "@/stores/generationStore";
 import { useUIStore } from "@/stores/uiStore";
 import { usePromptInjectionStore } from "@/stores/promptInjectionStore";
-import { loadMessages, loadSessionCharacterCards, loadCharacterStates } from "@/lib/db";
+import { loadMessages, loadSessionCharacterCards, loadCharacterStates, loadStageState } from "@/lib/db";
 import { buildAnalyzePrompt } from "@/lib/sceneAnalyzer";
 import { estimateTokens } from "@/lib/characterExtract";
 import { buildApiMessageList, toolsOnForSession, UNLABELED_SYSTEM_SOURCE } from "@/lib/apiMessageBuilder";
@@ -68,10 +68,11 @@ export async function buildRequestPreview(): Promise<{
       .items.filter((i) => i.applied && (!i.modelIds?.length || i.modelIds.includes(ps.activeModel || "")))
       .map((i) => i.text.trim())
       .filter(Boolean);
-    const [cardRows, characterStates, parentMessages] = await Promise.all([
+    const [cardRows, characterStates, parentMessages, stageState] = await Promise.all([
       loadSessionCharacterCards(session.id),
       loadCharacterStates(session.id),
       session.parentId ? loadMessages(session.parentId) : Promise.resolve([] as Message[]),
+      loadStageState(session.id),
     ]);
     messages = buildApiMessageList({
       sessionId: session.id,
@@ -90,6 +91,7 @@ export async function buildRequestPreview(): Promise<{
         description: r.description,
       })),
       sessionStates: characterStates,
+      stageState,
       parentMessages,
       onSystem: (source, content) => labeled.push({ source, content }),
     });

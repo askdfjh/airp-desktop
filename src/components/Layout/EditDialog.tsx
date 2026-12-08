@@ -26,7 +26,7 @@ export function EditDialog({ title, fields, onSave, onCancel, saveLabel = "ä¿å­
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, []);
+  }, [onCancel]);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center"

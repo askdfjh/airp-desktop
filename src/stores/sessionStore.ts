@@ -12,7 +12,7 @@ import {
   loadSessionHeavyFields,
   loadFavorites, addFavorite as addFavoriteDb,
   removeFavorite as removeFavoriteDb, searchMessages as searchMessagesDb,
-  loadSessionCharacterCards, duplicateCharacterCard, insertMessage,
+  loadSessionCharacterCards, duplicateCharacterCard, insertMessage, copyStageState,
   type Favorite, type SearchResult,
 } from "@/lib/db";
 
@@ -456,6 +456,12 @@ export const useSessionStore = create<SessionState>((set, get) => ({
         }
       } catch (e) {
         console.warn("[continuation] copy baseline cards failed:", e);
+      }
+      // 舞台局势跟着故事走：不搬的话新卷的资源存量与压力会归零
+      try {
+        await copyStageState(source.id, id);
+      } catch (e) {
+        console.warn("[continuation] copy stage state failed:", e);
       }
     }
     set((st) => ({ sessions: [session, ...st.sessions], activeId: id }));

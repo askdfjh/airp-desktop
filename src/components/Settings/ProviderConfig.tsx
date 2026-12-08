@@ -213,6 +213,8 @@ function ModelsSection() {
 
   useEffect(() => {
     initEnabledProviders(providers);
+    // 只在服务数量变化时补默认开关：依赖整个 providers 会在每次编辑（改名/换 key）时重跑，覆盖用户手动的启停
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [providers.length]);
 
   const addPreset = (type: ProviderType) => {
@@ -593,6 +595,9 @@ function groupModels(models: string[]): { group: string; items: string[] }[] {
   return Object.entries(groups).map(([group, items]) => ({ group, items: items.sort() }));
 }
 
+/** 共享空数组：避免 `?? []` 每次渲染生成新引用，导致下游 useMemo 白算 */
+const EMPTY_MODELS: string[] = [];
+
 function ProviderDetail({
   provider: p, status, statusMsg, testConnection,
   showKey, setShowKey, fetching, fetchError, fetchedModels,
@@ -600,7 +605,7 @@ function ProviderDetail({
   toggleModel, removeModel, addModelManually, handleFetchModels,
   collapsedGroups, toggleGroup, enabledProviders, setEnabledProvider, setActiveProvider, activeProviderId,
 }: ProviderDetailProps) {
-  const fetched = fetchedModels[p.id] || [];
+  const fetched = useMemo(() => fetchedModels[p.id] ?? EMPTY_MODELS, [fetchedModels, p.id]);
   const hasFetched = fetched.length > 0;
   const fetchingNow = !!fetching[p.id];
   const fetchErr = fetchError[p.id] || '';
@@ -641,7 +646,7 @@ function ProviderDetail({
     };
     document.addEventListener('mousedown', handler);
     return () => document.removeEventListener('mousedown', handler);
-  }, [editingName, nameDraft, p.id, updateProvider]);
+  }, [editingName, nameDraft, p.id, p.name, updateProvider]);
 
   return (
     <div style={{

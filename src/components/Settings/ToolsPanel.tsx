@@ -28,7 +28,7 @@ export function ToolsPanel() {
       if (p && PROVIDER_KEYS.includes(p as SearchProvider)) setProvider(p as SearchProvider);
       setApiKey(k || "");
     })();
-  }, []);
+  }, [setEnabled]);
 
   const toggleEnabled = async () => {
     const next = !enabled;

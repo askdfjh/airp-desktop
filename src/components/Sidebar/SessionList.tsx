@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { useSessionStore } from "@/stores/sessionStore";
 import { useProviderStore } from "@/stores/providerStore";
+import { ctxHandler } from "@/lib/contextMenu";
+import { longPressHandlers } from "@/hooks/useLongPress";
 import { useUIStore } from "@/stores/uiStore";
 import {
   Plus,
@@ -123,11 +125,29 @@ export function SessionList({ onDeleteRequest, onRemoveAllRequest }: { onDeleteR
     const isEditing = editingId === s.id;
     const faved = isFavorited(s.id);
 
+    // 右键/长按菜单：只保留四个高频动作
+    const contextItems = () => [
+      { label: "打开", onClick: () => setActive(s.id) },
+      { label: "重命名", onClick: () => startRename(s.id, s.title) },
+      {
+        label: faved ? "取消收藏" : "收藏",
+        checked: faved,
+        onClick: () => {
+          const fav = favorites.find((f) => f.sessionId === s.id);
+          if (fav) unfavorite(fav.id);
+          else favorite(s.id);
+        },
+      },
+      { label: "删除", danger: true, onClick: () => handleDelete(s.id, s.title) },
+    ];
+
     return (
       <div
         key={isFav ? `fav-${s.id}` : s.id}
         onClick={() => !isEditing && setActive(s.id)}
         onDoubleClick={() => !isEditing && startRename(s.id, s.title)}
+        onContextMenu={ctxHandler(contextItems)}
+        {...longPressHandlers(contextItems)}
         className={`group flex items-center gap-2 px-3 py-2 mb-0-5 rd-10 cp tr-all ${
           isActive ? "bg-accent" : "hover-bg-hover"
         }`}

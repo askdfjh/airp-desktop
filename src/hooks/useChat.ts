@@ -12,9 +12,10 @@ import { createNativeReplyCleaner } from "@/lib/nativeReplyCleaner";
 import { bg } from "@/lib/bg";
 import { useProviderStore } from "@/stores/providerStore";
 import { useSessionStore, ensureSessionHydrated } from "@/stores/sessionStore";
-import { loadMessages, insertMessage, updateMessageContent, updateMessageThinking, updateMessageSceneAnalysis, updateMessageTokenUsage, deleteMessage as deleteMessageDb, loadCharacterStates } from "@/lib/db";
+import { loadMessages, insertMessage, updateMessageContent, updateMessageThinking, updateMessageSceneAnalysis, updateMessageTokenUsage, deleteMessage as deleteMessageDb, loadCharacterStates, loadStageState } from "@/lib/db";
 import type { CharacterState } from "@/lib/randomness/characterState";
-import { refreshStatesForTurn } from "@/lib/randomness/stateWiring";
+import { buildStageEventLine, type StageState } from "@/lib/randomness/stageState";
+import { refreshStatesForTurn, refreshStageForTurn } from "@/lib/randomness/stateWiring";
 import { shouldRewrite } from "@/lib/randomness/repetition";
 import { getBuiltinTools, executeBuiltinTool } from "@/tools/builtinTools";
 import { useMcpStore } from "@/stores/mcpStore";
@@ -207,6 +208,9 @@ export function useChat() {
   const activeWorldBook = useWorldStore((s) => s.activeBook);
   const [sessionCards, setSessionCards] = useState<LoadedExtractedCard[]>([]);
   const [sessionStates, setSessionStates] = useState<CharacterState[]>([]);
+  // 舞台局势（只有随机开局有）：每轮作为【局势】锚点注入正文
+  const [sessionStage, setSessionStage] = useState<StageState | null>(null);
+  const stageStateRef = useRef<StageState | null>(null);
   const antiRepeatRef = useRef(false);
   // 后台生成主要角色完成后，重新加载角色卡与状态（否则本轮会话看不到新卡）
   useEffect(() => {
@@ -310,6 +314,14 @@ export function useChat() {
         if (!cancelled && isCurrentSession(sid)) setSessionStates(rows);
       })
       .catch((e) => console.error("[db] loadCharacterStates failed:", e));
+    // 舞台局势锚点：随机开局的会话才有
+    loadStageState(sid)
+      .then((state) => {
+        if (cancelled || !isCurrentSession(sid)) return;
+        stageStateRef.current = state;
+        setSessionStage(state);
+      })
+      .catch((e) => console.error("[db] loadStageState failed:", e));
     // 预加载父卷消息（续集触发式注入用）
     const pid = activeSession?.parentId ?? null;
     parentMessagesRef.current = [];
@@ -322,7 +334,7 @@ export function useChat() {
       );
     }
     return () => { cancelled = true; };
-  }, [activeSession?.id, isCurrentSession, releaseClaim]);
+  }, [activeSession?.id, activeSession?.parentId, isCurrentSession, releaseClaim]);
 
   const buildApiMessages = useCallback(
     (sessionId: string, history: Message[], lastUserContent: string, images?: string[], toolHint?: boolean, forceCharacterCards?: boolean): ApiMessage[] => {
@@ -345,12 +357,13 @@ export function useChat() {
         activeInjections,
         sessionCards,
         sessionStates,
+        stageState: sessionStage,
         parentMessages: parentMessagesRef.current,
         randomEventLine,
         antiRepeat,
       });
     },
-    [activeSession, activeWorldBook, activeGenPreset, activeInjections, sessionCards, sessionStates],
+    [activeSession, activeWorldBook, activeGenPreset, activeInjections, sessionCards, sessionStates, sessionStage],
   );
 
   // 格式分析（独立请求）：按设置解析执行模型 → analyzeScene → 更新消息内存 + 入库。
@@ -663,6 +676,19 @@ export function useChat() {
                   });
                 })
                 .catch((e) => console.error("[state] refresh failed:", e));
+              // 同一节奏刷新舞台局势（资源/压力/筹码）：没有局势的会话直接返回 null
+              void refreshStageForTurn({
+                sessionId,
+                recentText: finalContent,
+                model: activeModel,
+                provider: { baseUrl: activeProvider.baseUrl, apiKey: activeProvider.apiKey },
+              })
+                .then((res) => {
+                  if (!res.changed || !res.state || !isCurrentSession(sessionId)) return;
+                  stageStateRef.current = res.state;
+                  setSessionStage(res.state);
+                })
+                .catch((e) => console.error("[stage] refresh failed:", e));
             }
             // token 消耗估算（估算制：↑输入=apiMessages 文本，↓输出=正文+思考）
             const inputTokens = apiMessages.reduce(
@@ -943,19 +969,25 @@ export function useChat() {
       // 每轮只抽一次（存 ref），buildApiMessages 消费注入；重试复用同一条
       pendingRandomEventRef.current = null;
       const uiState = useUIStore.getState();
-      if (uiState.randomWorldEventOn && !sessionIsBlank && activeWorldBook && activeWorldBook.entries.length > 0) {
+      if (uiState.randomWorldEventOn && !sessionIsBlank && (stageStateRef.current || (activeWorldBook && activeWorldBook.entries.length > 0))) {
         // user 消息计数（含本次正要发送的一条）：4 条 user 消息为一个节奏周期
         const userCount = messagesRef.current.filter((m) => m.role === "user").length + 1;
         const state = randomEventStateRef.current.get(sessionId) || { lastTurn: 0, pickedIds: [] };
         if (userCount - state.lastTurn >= 4) {
           const recentText = [...messagesRef.current.slice(-2).map((m) => m.content), content].join("\n");
-          const matchedIds = findMatchingEntries(activeWorldBook.entries, recentText).map((e) => e.id);
-          const entry = pickRandomEventEntry(activeWorldBook.entries, matchedIds, state.pickedIds);
           const next = { lastTurn: userCount, pickedIds: state.pickedIds };
-          if (entry) {
-            const line = `【世界事件·${entry.title}】${entry.content}（可将此设定自然引入本段剧情，作为新进展、转折或悬念；不必强行出现）`;
-            pendingRandomEventRef.current = { sessionId, line };
-            next.pickedIds = [...state.pickedIds, entry.id].slice(-32);
+          // 有舞台局势时优先用代码渲染的异动：事件必须从核心资源/压力/筹码里长出来
+          const stageLine = stageStateRef.current ? buildStageEventLine(stageStateRef.current) : "";
+          if (stageLine) {
+            pendingRandomEventRef.current = { sessionId, line: stageLine };
+          } else if (activeWorldBook && activeWorldBook.entries.length > 0) {
+            const matchedIds = findMatchingEntries(activeWorldBook.entries, recentText).map((e) => e.id);
+            const entry = pickRandomEventEntry(activeWorldBook.entries, matchedIds, state.pickedIds);
+            if (entry) {
+              const line = `【世界事件·${entry.title}】${entry.content}（可将此设定自然引入本段剧情，作为新进展、转折或悬念；不必强行出现）`;
+              pendingRandomEventRef.current = { sessionId, line };
+              next.pickedIds = [...state.pickedIds, entry.id].slice(-32);
+            }
           }
           randomEventStateRef.current.set(sessionId, next);
         }
@@ -1034,6 +1066,8 @@ export function useChat() {
     }
     useUIStore.getState().setPendingOpeningMessage(null);
     void sendMessage(pendingOpeningMessage, undefined, undefined, { opening: true });
+    // 只用会话 id 作为触发键：依赖整个 activeSession 会在消息/标题变化时重跑，重复发送开局
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pendingOpeningMessage, activeSession?.id, loadingMessages, sendMessage, connectSucceededAt]);
 
   const stopStreaming = useCallback(() => {

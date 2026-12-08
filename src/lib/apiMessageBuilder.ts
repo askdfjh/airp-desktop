@@ -12,6 +12,7 @@ import { applyAbsolutePromptInjections, buildRelativePromptMessages, presetInjec
 import { useSessionStore } from "@/stores/sessionStore";
 import { useUIStore } from "@/stores/uiStore";
 import { buildAnchorBlock } from "@/lib/randomness/characterState";
+import { buildStageAnchor, type StageState } from "@/lib/randomness/stageState";
 import { buildWorldContext } from "@/lib/worldBookEngine";
 import { useGenerationStore } from "@/stores/generationStore";
 import { resolveGenerationPreset } from "@/lib/generationPreset";
@@ -54,6 +55,8 @@ export interface ApiMessageInput {
   activeInjections: string[];
   sessionCards: LoadedExtractedCard[];
   sessionStates: CharacterState[];
+  /** 当前会话的舞台局势（只有随机开局有）；每轮注入一段薄锚点 */
+  stageState?: StageState | null;
   /** 上一卷（locked 原卷）的消息，用于生成「故事脉络摘要」 */
   parentMessages: Message[];
   /** 本轮已抽中的随机世界事件，注入一次后由调用方清空 */
@@ -288,6 +291,11 @@ export function buildApiMessageList(input: ApiMessageInput): ApiMessage[] {
     if (charCtx) {
       pushSystem("提取角色卡", charCtx);
     }
+  }
+  // 舞台局势锚点：资源存量 / 压力档位 / 场上筹码（代码抽取 + 辅助模型刷新的产物）
+  if (!sessionIsBlank && input.stageState) {
+    const stageAnchor = buildStageAnchor(input.stageState);
+    if (stageAnchor) pushSystem("局势状态", stageAnchor);
   }
   // 角色状态锚点：只注入最近在场的最多两人，避免六人齐上
   if (!sessionIsBlank && input.sessionStates.length > 0) {

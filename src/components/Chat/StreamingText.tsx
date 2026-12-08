@@ -60,7 +60,7 @@ export function StreamingText({ content, active, live, style, className }: Strea
       mounted = false;
       if (rafRef.current) cancelAnimationFrame(rafRef.current);
     };
-  }, [active, content.length]);
+  }, [active, content.length, live]);
 
   const shown = content.slice(0, count);
   const head = shown.slice(0, -1);

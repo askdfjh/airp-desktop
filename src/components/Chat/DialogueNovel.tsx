@@ -21,6 +21,8 @@ import { registerBackHandler } from "@/lib/androidBack";
 import { fitTextarea } from "@/lib/autoGrow";
 import { AttachmentPicker, type Attachment } from "./AttachmentPicker";
 import { SimpleChat } from "./SimpleChat";
+import { ctxHandler } from "@/lib/contextMenu";
+import { longPressHandlers } from "@/hooks/useLongPress";
 
 function ClassicDialogue() {
   const { messages, sendMessage, streaming, busy, stopStreaming, regenerate, editAndSend, editMessage, deleteMessage, analysingScene } = useChat();
@@ -640,7 +642,22 @@ function ClassicDialogue() {
                   );
                 }
                 return (
-                  <div key={msg.id} data-msg-id={msg.id} className={"seed-msg-wrapper" + (highlightId === msg.id ? " seed-msg-highlight" : "")} style={{ animationDelay: `${Math.min(idx * 0.05, 0.5)}s` }}>
+                  <div
+                    key={msg.id}
+                    data-msg-id={msg.id}
+                    className={"seed-msg-wrapper" + (highlightId === msg.id ? " seed-msg-highlight" : "")}
+                    style={{ animationDelay: `${Math.min(idx * 0.05, 0.5)}s` }}
+                    onContextMenu={ctxHandler(() => [
+                      { label: "复制", onClick: () => handleCopy(msg) },
+                      { label: "编辑", disabled: streaming, onClick: () => handleStartEdit(msg) },
+                      { label: "创建分支", disabled: streaming, onClick: () => setBranchTarget(msg) },
+                    ])}
+                    {...longPressHandlers(() => [
+                      { label: "复制", onClick: () => handleCopy(msg) },
+                      { label: "编辑", onClick: () => handleStartEdit(msg) },
+                      { label: "创建分支", onClick: () => setBranchTarget(msg) },
+                    ])}
+                  >
                     {/* 显示用户上传的图片 */}
                     {msg.images && msg.images.length > 0 && (
                       <div className="seed-msg-images">
@@ -746,7 +763,22 @@ function ClassicDialogue() {
                 );
               }
               return (
-                <div key={msg.id} data-msg-id={msg.id} className={"seed-msg-wrapper" + (highlightId === msg.id ? " seed-msg-highlight" : "")} style={{ animationDelay: `${Math.min(idx * 0.05, 0.5)}s` }}>
+                <div
+                  key={msg.id}
+                  data-msg-id={msg.id}
+                  className={"seed-msg-wrapper" + (highlightId === msg.id ? " seed-msg-highlight" : "")}
+                  style={{ animationDelay: `${Math.min(idx * 0.05, 0.5)}s` }}
+                  onContextMenu={ctxHandler(() => [
+                    { label: "复制", onClick: () => handleCopy(msg) },
+                    { label: "重新回答", disabled: streaming || isStreaming, onClick: () => handleRegenerate(msg.id) },
+                    { label: "创建分支", disabled: streaming, onClick: () => setBranchTarget(msg) },
+                  ])}
+                  {...longPressHandlers(() => [
+                    { label: "复制", onClick: () => handleCopy(msg) },
+                    { label: "重新回答", onClick: () => handleRegenerate(msg.id) },
+                    { label: "创建分支", onClick: () => setBranchTarget(msg) },
+                  ])}
+                >
                   <div
                     className={
                       (hasFormat

@@ -27,6 +27,8 @@ import { QuickStart } from "@/components/Home/QuickStart";
 import { Library as LibraryView } from "@/components/Library/Library";
 import { SimpleSettings } from "@/components/Settings/SimpleSettings";
 import { ModeIntroSheet } from "@/components/Settings/ModeIntroSheet";
+import { ContextMenuHost } from "@/components/Layout/ContextMenu";
+import { installContextMenuGuard } from "@/lib/contextMenu";
 
 /** 底部导航的四个去处（原型：书架 / 新故事 / 素材 / 我的） */
 type NavKey = "home" | "quickstart" | "library" | "settings";
@@ -77,6 +79,15 @@ export function AppShell() {
   const loadWorldTrash = useWorldStore((s) => s.loadTrashFromDb);
   const clearWorldTrash = useWorldStore((s) => s.clearExpiredTrash);
   const providerCount = useProviderStore((s) => s.providers.length);
+
+  // 全局禁用 WebView 原生右键菜单；输入框弹出精简编辑菜单
+  useEffect(
+    () =>
+      installContextMenuGuard({
+        notify: (msg) => useUIStore.getState().notify(msg),
+      }),
+    [],
+  );
 
   const [eff, setEff] = useState<"dark" | "light">(() => {
     try {
@@ -130,7 +141,10 @@ export function AppShell() {
   useEffect(() => {
     (async () => {
       try {
-        await initDb();
+        await initDb({
+          // db.ts 是纯工具层，不直接依赖 store；迁移失败的提示在这里注入
+          onMigrationError: (msg) => useUIStore.getState().notify(msg, "settings"),
+        });
         const tasks: Array<[string, () => Promise<unknown>]> = [
           ["sessions", () => loadFromDb()],
           ["templates", () => loadTemplates()],
@@ -199,7 +213,7 @@ export function AppShell() {
         setDbReady(false);
       }
     })();
-  }, [loadFromDb, loadTemplates, loadCharacters, loadMcps, loadWorldRules, loadTrashFromDb, clearExpiredTrash, loadCardTrash, clearCardTrash, loadWorldTrash, clearWorldTrash]);
+  }, [loadFromDb, loadTemplates, loadCharacters, loadMcps, loadWorldRules, loadTrashFromDb, clearExpiredTrash, loadCardTrash, clearCardTrash, loadWorldTrash, clearWorldTrash, setMcpActive, setWebSearchOn]);
 
   useEffect(() => {
     const currentTheme = effectiveTheme();
@@ -585,6 +599,8 @@ export function AppShell() {
         />
       )}
       {createAnim.mounted && <CreateModeView phase={createAnim.phase} />}
+      {/* 全应用右键菜单：桌面跟随鼠标，触屏长按走底部弹层 */}
+      <ContextMenuHost />
     </div>
   );
 }

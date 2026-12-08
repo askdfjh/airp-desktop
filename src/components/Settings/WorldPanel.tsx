@@ -71,8 +71,8 @@ export function WorldPanel({ simple = false }: { simple?: boolean }) {
     setCreateMode("world");
   };
 
-  useEffect(() => { if (!loaded) loadFromDb(); }, []);
-  useEffect(() => { loadTrashFromDb(); }, []);
+  useEffect(() => { if (!loaded) loadFromDb(); }, [loaded, loadFromDb]);
+  useEffect(() => { loadTrashFromDb(); }, [loadTrashFromDb]);
 
   const handleUpdateBook = async () => {
     if (!editingBook) return;

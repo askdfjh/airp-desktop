@@ -61,9 +61,9 @@
 ### 桌面端（Windows）
 
 ```bash
-npm install
-npx tauri dev          # 开发模式
-npx tauri build        # 打包（.msi/.exe）
+pnpm install
+pnpm tauri:dev         # 开发模式
+pnpm tauri:build       # 打包（.msi/.exe）
 ```
 
 ### 移动端
@@ -71,7 +71,7 @@ npx tauri build        # 打包（.msi/.exe）
 需要 Android SDK / NDK 与 Rust 的 `aarch64-linux-android` 目标（详见开发日志）。
 
 ```bash
-npx vite build
+pnpm build
 cargo build --release --target aarch64-linux-android   # 在 src-tauri 目录，设置 NDK 工具链环境变量
 # 复制 libairp_desktop_lib.so 到 gen/android/app/src/main/jniLibs/arm64-v8a/
 cd src-tauri/gen/android && ./gradlew assembleRelease
@@ -88,17 +88,17 @@ Tauri 2 · React 19 · TypeScript · Vite · Zustand · SQLite（tauri-plugin-sq
 **官方发布渠道仅以下三处**，其他渠道获取的安装包与本项目无关：
 
 - **GitHub Releases（主渠道）**：https://github.com/askdfjh/airp-desktop/releases
-- **夸克网盘（镜像）**：https://pan.quark.cn/s/e61c6ce610ad 提取码：`5rjv`
-- **蓝奏云（镜像）**：https://wwbmc.lanzoup.com/b01eup1uib 密码：`b8ia`
+- **夸克网盘（镜像）**：https://pan.quark.cn/s/b80fc187b0eb
+- **蓝奏云（旧版存档）**：https://wwbmc.lanzoup.com/b01eup1uib 密码：`b8ia`（仅存档 0.2.2 及更早版本，新版本请走前两个渠道）
 
 > [!WARNING]
-> 请仅从上述渠道获取安装包，警惕第三方转发、修改打包的山寨版本。下载后建议核对以下 SHA-256 校验值（与文件实际哈希一致即为官方原包）：
+> 请仅从上述渠道获取安装包，警惕第三方转发、修改打包的山寨版本。下载后建议核对以下 SHA-256 校验值（与文件实际哈希一致即为官方原包）。下表对应 0.3.2 发布包，新版本发布后同步更新：
 
 | 文件 | SHA-256 |
 |---|---|
-| Narra_0.2.2_x64-setup.exe | `9B6CB3A1B2153AE14AC8BDDA77645A2DA7637B0685AB834587C01443BB1B8C0B` |
-| Narra_0.2.2_x64_zh-CN.msi | `6692F45211A4D474224B78F11354E1185591951F7F8BBF6D6A126759609DBF96` |
-| Narra_0.2.2_arm64.apk | `EAE3E58E92A9B5B62D2D32902FA51FB0F5E31773FD1E3692D4957C3ED8066BEA` |
+| Narra_0.3.2_x64-setup.exe | `D0AF417DB351E8A9794ECDBCB562931974BB961B9F923239BECF7D224FB0F1CA` |
+| Narra_0.3.2_x64_zh-CN.msi | `AAFB3901CF9600EA4BF7212D70CFD96A74EED873F12DD11ADDDF073EFCE6D1515` |
+| Narra_0.3.2_android-arm64-release.apk | `81800E5D806B7764A86522FA4C349A4E9B7B40C49EBC71E2D016B8F86F1D385A` |
 
 Windows 校验命令：`certutil -hashfile "文件路径" SHA256`
 

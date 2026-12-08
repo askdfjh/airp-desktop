@@ -3,13 +3,18 @@ import Database from "@tauri-apps/plugin-sql";
 import type { Session, Message, PromptTemplate, CharacterCard, Character, CharacterArc, SessionCharacter, McpServer, WorldRule, WorldBook, WorldBookEntry, SessionEntry } from "@/types";
 import { PRESET_WORLD_BOOKS } from "./preset_worldbooks";
 import { logError } from "./appLog";
-import { useUIStore } from "@/stores/uiStore";
 import { normalizePromptInjection } from "./promptInjectionConfig.ts";
+
+/** initDb 的可选挂载点：工具层不依赖 UI，通知由调用方注入 */
+export interface InitDbOptions {
+  /** 迁移失败时回调（数据库仍保持可用，调用方决定如何提示用户） */
+  onMigrationError?: (message: string) => void;
+}
 
 let db: Database | null = null;
 
 /** 初始化数据库连接并建表。应用启动时调用一次。 */
-export async function initDb(): Promise<void> {
+export async function initDb(options: InitDbOptions = {}): Promise<void> {
   if (db) {
     console.log("[db] already initialized");
     return;
@@ -220,7 +225,7 @@ export async function initDb(): Promise<void> {
     );
   `);
   // 迁移（版本化）
-  await runMigrations(db);
+  await runMigrations(db, options);
   await db.execute(`
     CREATE TABLE IF NOT EXISTS session_character_cards (
       id TEXT PRIMARY KEY,
@@ -232,7 +237,7 @@ export async function initDb(): Promise<void> {
     );
   `);
   // 启动时清理历史遗留的孤儿关联数据（部分表没有指向 sessions 的外键）
-  for (const t of ["session_characters", "session_character_cards", "character_arcs", "character_states", "messages", "favorites"]) {
+  for (const t of ["session_characters", "session_character_cards", "character_arcs", "character_states", "session_stage_state", "messages", "favorites"]) {
     await db.execute(`DELETE FROM ${t} WHERE sessionId NOT IN (SELECT id FROM sessions);`).catch((e) => {
       logError("[db] orphan cleanup failed: " + t, String(e));
     });
@@ -371,10 +376,29 @@ const MIGRATIONS: Migration[] = [
       );
     },
   },
+  {
+    version: 8,
+    description: "舞台状态：核心资源存量 / 生存压力 / 场上筹码",
+    up: async (d) => {
+      await d.execute(
+        `CREATE TABLE IF NOT EXISTS session_stage_state (
+          sessionId TEXT PRIMARY KEY,
+          stageId TEXT NOT NULL,
+          stageLabel TEXT NOT NULL,
+          currency TEXT NOT NULL,
+          resource INTEGER NOT NULL DEFAULT 50,
+          pressure INTEGER NOT NULL DEFAULT 50,
+          pressureNotes TEXT NOT NULL DEFAULT '[]',
+          chips TEXT NOT NULL DEFAULT '[]',
+          updatedAt INTEGER NOT NULL
+        );`
+      );
+    },
+  },
 ];
 
-/** 只执行比当前 user_version 新的迁移；失败记录日志并提示用户（数据库保持可用）。 */
-async function runMigrations(d: Database): Promise<void> {
+/** 只执行比当前 user_version 新的迁移；失败记录日志并通过回调提示用户（数据库保持可用）。 */
+async function runMigrations(d: Database, options: InitDbOptions = {}): Promise<void> {
   let current = 0;
   try {
     const rows = await d.select<{ user_version: number }[]>("PRAGMA user_version;");
@@ -391,7 +415,7 @@ async function runMigrations(d: Database): Promise<void> {
       console.log(`[db] migration ${m.version} applied (${m.description})`);
     } catch (e) {
       logError(`[db] migration ${m.version} failed (${m.description})`, String(e));
-      useUIStore.getState().notify(`数据库升级到 v${m.version} 失败，部分功能可能异常，请查看运行日志`, "settings");
+      options.onMigrationError?.(`数据库升级到 v${m.version} 失败，部分功能可能异常，请查看运行日志`);
       break;
     }
   }
@@ -623,7 +647,7 @@ export async function restoreSession(id: string): Promise<void> {
  */
 async function deleteSessionCascade(id: string): Promise<void> {
   // character_states 也要清：压缩回滚与日常删除都会留下孤儿状态行
-  const tables = ["messages", "favorites", "session_character_cards", "session_characters", "character_arcs", "character_states"];
+  const tables = ["messages", "favorites", "session_character_cards", "session_characters", "character_arcs", "character_states", "session_stage_state"];
   // 先记录墓碑，再删除；否则同步时其他设备会把删掉的行重新插回
   await recordSessionTombstones(id);
   for (const t of tables) {
@@ -1431,6 +1455,74 @@ export async function copyCharacterStates(
   if (migrated.length === 0) return 0;
   await saveCharacterStates(toSessionId, migrated);
   return migrated.length;
+}
+
+/* ---------- 舞台状态（局势）：核心资源 / 生存压力 / 场上筹码 ---------- */
+
+export interface StageStateRecord {
+  stageId: string;
+  stageLabel: string;
+  currency: string;
+  resource: number;
+  pressure: number;
+  pressureNotes: string[];
+  chips: string[];
+  updatedAt: number;
+}
+
+export async function loadStageState(sessionId: string): Promise<StageStateRecord | null> {
+  const rows = await getDb().select<
+    {
+      stageId: string;
+      stageLabel: string;
+      currency: string;
+      resource: number;
+      pressure: number;
+      pressureNotes: string;
+      chips: string;
+      updatedAt: number;
+    }[]
+  >(
+    "SELECT stageId, stageLabel, currency, resource, pressure, pressureNotes, chips, updatedAt FROM session_stage_state WHERE sessionId = $1;",
+    [sessionId],
+  );
+  const row = rows[0];
+  if (!row) return null;
+  return {
+    stageId: row.stageId,
+    stageLabel: row.stageLabel,
+    currency: row.currency,
+    resource: Number(row.resource) || 0,
+    pressure: Number(row.pressure) || 0,
+    pressureNotes: safeStringArray(row.pressureNotes),
+    chips: safeStringArray(row.chips),
+    updatedAt: row.updatedAt,
+  };
+}
+
+export async function saveStageState(sessionId: string, state: StageStateRecord): Promise<void> {
+  await getDb().execute(
+    "INSERT INTO session_stage_state (sessionId, stageId, stageLabel, currency, resource, pressure, pressureNotes, chips, updatedAt) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT(sessionId) DO UPDATE SET stageId = $2, stageLabel = $3, currency = $4, resource = $5, pressure = $6, pressureNotes = $7, chips = $8, updatedAt = $9;",
+    [
+      sessionId,
+      state.stageId,
+      state.stageLabel,
+      state.currency,
+      state.resource,
+      state.pressure,
+      JSON.stringify(state.pressureNotes),
+      JSON.stringify(state.chips),
+      state.updatedAt,
+    ],
+  );
+}
+
+/** 续集/分卷复制：局势跟着故事走，否则新卷的资源与压力会归零 */
+export async function copyStageState(fromSessionId: string, toSessionId: string): Promise<boolean> {
+  const state = await loadStageState(fromSessionId);
+  if (!state) return false;
+  await saveStageState(toSessionId, { ...state, updatedAt: Date.now() });
+  return true;
 }
 
 /** 复制提取卡到目标会话（续集基线：C2 复制 C1 的卡，新 id 独立），返回新卡 id。 */export async function duplicateCharacterCard(cardId: string, sessionId: string, worldBookId?: string | null): Promise<string | null> {
