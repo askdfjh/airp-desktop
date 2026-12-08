@@ -392,11 +392,17 @@
 
 /* ---------- 减少动态（唯一一处；是否生效由 lib/motion/motionPref.ts 写到根节点） ---------- */
 /* 1) 普通的小过渡和循环动画：压到不可见，但保留 animationend / transitionend 事件。
-       “正在加载 / 正在生成”的指示用 [data-motion-essential] 标出来，整条规则排除它们，
-       这样它们自己的动画时长和无限循环保持原样（不用 revert，revert 会退到 0s） */
-:root[data-motion="reduced"] *:not([data-motion-essential]),
-:root[data-motion="reduced"] *:not([data-motion-essential])::before,
-:root[data-motion="reduced"] *:not([data-motion-essential])::after {
+       “正在加载 / 正在生成”的指示排除在外：一类是按类名（下面这份清单，第 2 条要用同一份），
+       一类是靠元素上的 [data-motion-essential]（不属于这些类名的一次性加载图标） */
+:root[data-motion="reduced"] *:not([data-motion-essential], .seed-spin, .nx-spin, .seed-typing span,
+    .seed-tool-spinner, .seed-opening-spinner, .nx-opening-spinner, .seed-scene-live, .seed-suggest-live,
+    .typing-dot, .nx-chat-progress-dot, .nx-dots i),
+:root[data-motion="reduced"] *:not([data-motion-essential], .seed-spin, .nx-spin, .seed-typing span,
+    .seed-tool-spinner, .seed-opening-spinner, .nx-opening-spinner, .seed-scene-live, .seed-suggest-live,
+    .typing-dot, .nx-chat-progress-dot, .nx-dots i)::before,
+:root[data-motion="reduced"] *:not([data-motion-essential], .seed-spin, .nx-spin, .seed-typing span,
+    .seed-tool-spinner, .seed-opening-spinner, .nx-opening-spinner, .seed-scene-live, .seed-suggest-live,
+    .typing-dot, .nx-chat-progress-dot, .nx-dots i)::after {
   animation-duration: 0.01ms !important;
   animation-delay: 0ms !important;
   animation-iteration-count: 1 !important;
@@ -404,8 +410,11 @@
   transition-delay: 0ms !important;
   scroll-behavior: auto !important;
 }
-/* 2) “正在加载 / 正在生成”的指示必须一直动，否则看起来像卡死 */
-:root[data-motion="reduced"] [data-motion-essential] {
+/* 2) “正在加载 / 正在生成”的指示必须一直动，否则看起来像卡死。
+      这份清单必须和上面 :not(...) 里的一模一样（tests/motionLint 会查） */
+:root[data-motion="reduced"] :is([data-motion-essential], .seed-spin, .nx-spin, .seed-typing span,
+    .seed-tool-spinner, .seed-opening-spinner, .nx-opening-spinner, .seed-scene-live, .seed-suggest-live,
+    .typing-dot, .nx-chat-progress-dot, .nx-dots i) {
   animation-iteration-count: infinite !important;
   animation-delay: 0ms !important;
 }
@@ -466,22 +475,22 @@
   overflow: clip;
   border-radius: 0;
 }
-:root[data-vt="hero-forward"] ::view-transition-image-pair(nr-hero-surface) {
+:root[data-vt="hero-forward"]::view-transition-image-pair(nr-hero-surface) {
   animation: mo-hero-radius-in var(--dur-hero) var(--ease-enter) both;
 }
-:root[data-vt="hero-back"] ::view-transition-image-pair(nr-hero-surface) {
+:root[data-vt="hero-back"]::view-transition-image-pair(nr-hero-surface) {
   animation: mo-hero-radius-out var(--dur-hero-back) var(--ease-sheet) both;
 }
-:root[data-vt="hero-forward"] ::view-transition-old(nr-hero-surface) {
+:root[data-vt="hero-forward"]::view-transition-old(nr-hero-surface) {
   animation: mo-hero-old-out var(--dur-hero) linear both;
 }
-:root[data-vt="hero-forward"] ::view-transition-new(nr-hero-surface) {
+:root[data-vt="hero-forward"]::view-transition-new(nr-hero-surface) {
   animation: mo-hero-new-in var(--dur-hero) linear both;
 }
-:root[data-vt="hero-back"] ::view-transition-old(nr-hero-surface) {
+:root[data-vt="hero-back"]::view-transition-old(nr-hero-surface) {
   animation: mo-hero-new-out var(--dur-hero-back) linear both;
 }
-:root[data-vt="hero-back"] ::view-transition-new(nr-hero-surface) {
+:root[data-vt="hero-back"]::view-transition-new(nr-hero-surface) {
   animation: mo-hero-old-in var(--dur-hero-back) linear both;
 }
 
@@ -490,7 +499,7 @@
   animation-duration: var(--dur-hero);
   animation-timing-function: var(--ease-enter);
 }
-:root[data-vt="hero-back"] ::view-transition-group(nr-hero-title) {
+:root[data-vt="hero-back"]::view-transition-group(nr-hero-title) {
   animation-duration: var(--dur-hero-back);
   animation-timing-function: var(--ease-sheet);
 }
@@ -500,7 +509,7 @@
   animation-duration: var(--dur-hero);
   animation-timing-function: var(--ease-sheet);
 }
-:root[data-vt="hero-back"] ::view-transition-group(nr-tabbar) {
+:root[data-vt="hero-back"]::view-transition-group(nr-tabbar) {
   animation-duration: var(--dur-hero-back);
 }
 
@@ -511,9 +520,9 @@
 }
 
 /* 减少动态：整段直接切，不留过渡（兜底；减少时 heroDecision 已经不会走展开过渡） */
-:root[data-motion="reduced"] ::view-transition-group(*),
-:root[data-motion="reduced"] ::view-transition-old(*),
-:root[data-motion="reduced"] ::view-transition-new(*),
-:root[data-motion="reduced"] ::view-transition-image-pair(*) {
+:root[data-motion="reduced"]::view-transition-group(*),
+:root[data-motion="reduced"]::view-transition-old(*),
+:root[data-motion="reduced"]::view-transition-new(*),
+:root[data-motion="reduced"]::view-transition-image-pair(*) {
   animation: none !important;
 }

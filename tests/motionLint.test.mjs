@@ -273,3 +273,55 @@ test("motion.css 的减少动态只能用 :root[data-motion=\"reduced\"]，不�
   });
   assert.equal(hits.length, 0, hits.join("\n"));
 });
+
+// ---------------- M5 返工追加 ----------------
+
+test("::view-transition 伪元素前面不能有空格（有空格就变成“后代”，一条都匹配不上）", () => {
+  const hits = [];
+  for (const f of files.filter((p) => p.endsWith(".css"))) {
+    const lines = readFileSync(f, "utf8").split("\n");
+    lines.forEach((line, i) => {
+      if (/\s::view-transition/.test(line)) hits.push(`${rel(f)}:${i + 1}: ${line.trim()}`);
+    });
+  }
+  assert.equal(hits.length, 0, `::view-transition-* 挂在根节点自身，前缀后面不能留空格\n${hits.join("\n")}`);
+});
+
+test("TSX 行内 animation 里的动画名必须有对应的 @keyframes", () => {
+  const keyframes = new Set();
+  for (const f of files.filter((p) => p.endsWith(".css"))) {
+    const src = readFileSync(f, "utf8");
+    const re = /@keyframes\s+([A-Za-z0-9_-]+)/g;
+    let m;
+    while ((m = re.exec(src))) keyframes.add(m[1]);
+  }
+  const hits = [];
+  for (const f of files.filter((p) => p.endsWith(".ts") || p.endsWith(".tsx"))) {
+    const lines = readFileSync(f, "utf8").split("\n");
+    lines.forEach((line, i) => {
+      const m = /animation:\s*["'`]([^"'`]+)["'`]/.exec(line);
+      if (!m) return;
+      const name = m[1].trim().split(/\s+/)[0];
+      if (!name || name === "none" || name.startsWith("var(")) return;
+      if (!keyframes.has(name)) hits.push(`${rel(f)}:${i + 1}: 动画名 ${name} 没有 @keyframes`);
+    });
+  }
+  assert.equal(hits.length, 0, `行内动画名必须真实存在（M0 删过一批旧名字）\n${hits.join("\n")}`);
+});
+
+test("“必须一直动”的两份类名清单必须一致", () => {
+  const src = readFileSync(join(root, MOTION_CSS), "utf8");
+  const notBlock = /:not\(([^)]*\[data-motion-essential\][^)]*)\)/s.exec(src);
+  const isBlock = /:is\(([^)]*\[data-motion-essential\][^)]*)\)/s.exec(src);
+  assert.ok(notBlock, ":not(...) 里没找到排除清单");
+  assert.ok(isBlock, ":is(...) 里没找到保留清单");
+  const norm = (text) =>
+    text
+      .replace(/\s+/g, " ")
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .sort()
+      .join(",");
+  assert.equal(norm(notBlock[1]), norm(isBlock[1]), "两份“正在加载”清单不一致，改一处必须同步另一处");
+});
