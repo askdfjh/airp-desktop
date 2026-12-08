@@ -11,6 +11,7 @@ import { expectChat, isChatBusy, waitChatReady, currentChatKey } from "./chatRea
 import { setNextRouteInstant } from "./instantRoute";
 import { isAndroid } from "@/lib/androidBack";
 import { logInfo, logWarn } from "@/lib/appLog";
+import { isReducedMotion } from "./motionPref";
 import type { SimpleRoute } from "@/stores/uiStore";
 
 export const HERO_SURFACE = "nr-hero-surface";
@@ -332,9 +333,9 @@ export function createRouteGate() {
 
 const gate = createRouteGate();
 
+/** M5-3：统一由 motionPref 判断（系统设置 + 应用内「动画」开关只走一条路） */
 function reducedMotionNow(): boolean {
-  if (typeof window === "undefined" || !window.matchMedia) return false;
-  return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  return isReducedMotion();
 }
 
 function keyboardOpenNow(): boolean {

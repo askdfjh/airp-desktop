@@ -3,6 +3,7 @@ import { persist } from "zustand/middleware";
 import type { HotTropeId } from "@/lib/popularTropes";
 import type { ProviderType } from "@/types";
 import { routeWithHero } from "@/lib/motion/heroTransition";
+import type { MotionPref } from "@/lib/motion/motionPref";
 
 export type ThemeMode = "dark" | "light" | "system";
 export type MessageFontSize = "xs" | "sm" | "md" | "lg" | "xl";
@@ -187,6 +188,9 @@ interface UIState {
   /** M2b：打开故事时是否播“卡片展开成对话页”的共享元素过渡 */
   motionHero: boolean;
   setMotionHero: (v: boolean) => void;
+  /** M5-3：动画强度（跟随系统 / 减少 / 完整），持久化 */
+  motionPref: MotionPref;
+  setMotionPref: (v: MotionPref) => void;
   /** UI6-7：Ctrl+K 打开书架搜索的请求序号（不持久化；递增触发书架聚焦搜索框） */
   shelfSearchRequest: number;
   requestShelfSearch: () => void;
@@ -366,6 +370,8 @@ export const useUIStore = create<UIState>()(
       // 书架 → 对话页走共享元素过渡；不支持的设备自动退回普通转场
       motionHero: true,
       setMotionHero: (v) => set({ motionHero: v }),
+      motionPref: "system",
+      setMotionPref: (v) => set({ motionPref: v }),
       setSimpleRoute: (r) =>
         // 只改两个入口（书架卡片 / 侧栏最近）的“展开”和对话页返回的“收回”，
         // 其余路由照旧走 M2a；路线本身仍由 set 同步决定，这里只是可能多一层动画
@@ -421,6 +427,7 @@ export const useUIStore = create<UIState>()(
         // 第 2 批（规范 UI2-1）：界面模式与连接引导字段
         uiMode: s.uiMode,
         motionHero: s.motionHero,
+        motionPref: s.motionPref,
         showModeIntro: s.showModeIntro,
         connectSkipped: s.connectSkipped,
         chatTipsSeen: s.chatTipsSeen,

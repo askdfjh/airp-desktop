@@ -32,6 +32,7 @@ import { ContextMenuHost } from "@/components/Layout/ContextMenu";
 import { installContextMenuGuard } from "@/lib/contextMenu";
 import { flushSync } from "react-dom";
 import { configureHero, logHeroCapability, markHeroSource } from "@/lib/motion/heroTransition";
+import { startMotionPrefSync } from "@/lib/motion/motionPref";
 
 // M2b：共享元素过渡要 React 同步刷新 DOM 才能截到新画面
 configureHero({ flush: (fn) => flushSync(fn) });
@@ -446,6 +447,14 @@ export function AppShell() {
     logHeroCapability();
   }, []);
 
+  // M5-3：把「动画」偏好 + 系统设置写到根节点 data-motion，CSS 与 JS 共用同一个判断
+  useEffect(() => {
+    return startMotionPrefSync(
+      () => useUIStore.getState().motionPref,
+      (fn) => useUIStore.subscribe(fn),
+    );
+  }, []);
+
   const chatRoute = simpleRoute === "chat";  // 页面转场：当前应显示的页面 + 底栏是否滑下去（对话页不显示底栏）
   const screenKey = screenKeyOf({ simpleRoute, settingsOpen });
   const tabbarHidden = chatRoute && !settingsOpen;
@@ -503,7 +512,7 @@ export function AppShell() {
         <TitleBar />
         <OverlayHost />
         <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 16 }}>
-          <div style={{
+          <div data-motion-essential style={{
             width: 30, height: 30, borderRadius: "50%",
             border: "2px solid var(--seed-accent)",
             borderTopColor: "transparent",

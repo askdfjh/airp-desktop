@@ -18,6 +18,7 @@ import { runSync } from "@/lib/webdavClient";
 import { applyProviderSmartDefaults } from "@/lib/smartDefaults";
 import { isNonChatModel } from "@/lib/smartDefaults";
 import { registerBackHandler } from "@/lib/androidBack";
+import { effectiveReduced, isSystemReduced, subscribeSystemMotion, type MotionPref } from "@/lib/motion/motionPref";
 import {
   STYLE_OPTIONS, FONT_OPTIONS, REPLY_OPTIONS, STORY_ASSIST_HINT,
   READER_FONT_OPTIONS,
@@ -54,6 +55,9 @@ function agoText(ts: number): string {
 }
 
 export function SimpleSettings() {
+  const reducedNow = useReducedNow();
+  const motionPref = useUIStore((s) => s.motionPref);
+  const setMotionPref = useUIStore((s) => s.setMotionPref);
   const settingsView = useUIStore((s) => s.settingsView);
   const setSettingsView = useUIStore((s) => s.setSettingsView);
   const theme = useUIStore((s) => s.theme);
@@ -454,12 +458,27 @@ export function SimpleSettings() {
                   ))}
                 </div>
               </div>
+              <div className="nx-set-row nx-set-row--wrap">
+                <span className="nx-set-row-b">
+                  <span className="nx-set-t">动画</span>
+                  <span className="nx-set-d">减少：页面和弹窗只做淡入淡出，不做位移和缩放。</span>
+                </span>
+                <div className="nx-set-seg">
+                  {MOTION_OPTIONS.map((o) => (
+                    <button key={o.v} className={motionPref === o.v ? "on" : ""} onClick={() => setMotionPref(o.v)}>{o.t}</button>
+                  ))}
+                </div>
+              </div>
               <div className="nx-set-row">
                 <span className="nx-set-row-b">
                   <span className="nx-set-t">打开故事时的展开动画</span>
-                  <span className="nx-set-d">从书架上点开的书，会从卡片展开成对话页；关闭后改用普通的页面切换</span>
+                  <span className="nx-set-d">
+                    {reducedNow
+                      ? "已开启减少动态，不会使用展开动画"
+                      : "从书架上点开的书，会从卡片展开成对话页；关闭后改用普通的页面切换"}
+                  </span>
                 </span>
-                <HeroMotionToggle />
+                <HeroMotionToggle disabled={reducedNow} />
               </div>
             </div>
           </div>
@@ -821,16 +840,36 @@ function PushAssistToggle() {  const state = useUIStore((s) => storyAssistStateO
   );
 }
 
+/** M5-3：当前实际是否减少动态（偏好 + 系统设置，两边变化都要跟上） */
+function useReducedNow(): boolean {
+  const pref = useUIStore((s) => s.motionPref);
+  const [sys, setSys] = useState(isSystemReduced);
+  useEffect(() => subscribeSystemMotion(() => setSys(isSystemReduced())), []);
+  return effectiveReduced(pref, sys);
+}
+
+const MOTION_OPTIONS: { v: MotionPref; t: string }[] = [
+  { v: "system", t: "跟随系统" },
+  { v: "reduced", t: "减少" },
+  { v: "full", t: "完整" },
+];
+
 /** M2b：打开故事时的卡片展开动画 */
-function HeroMotionToggle() {
+function HeroMotionToggle({ disabled }: { disabled?: boolean }) {
   const on = useUIStore((s) => s.motionHero);
   const setMotionHero = useUIStore((s) => s.setMotionHero);
   return (
     <button
       className={"nx-switch" + (on ? " on" : "")}
       aria-pressed={on}
+      aria-disabled={disabled || undefined}
       aria-label="打开故事时的展开动画"
-      onClick={() => setMotionHero(!on)}
+      disabled={disabled}
+      style={disabled ? { opacity: 0.45, cursor: "not-allowed" } : undefined}
+      onClick={() => {
+        if (disabled) return;
+        setMotionHero(!on);
+      }}
     >
       <span className="nx-switch-dot" />
     </button>
