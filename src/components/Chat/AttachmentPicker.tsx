@@ -5,6 +5,8 @@ import { readFile, stat } from "@tauri-apps/plugin-fs";
 import { useProviderStore } from "@/stores/providerStore";
 import { useUIStore } from "@/stores/uiStore";
 import { modelSupportsImages } from "@/lib/vision";
+import { hasTransparency } from "@/lib/imageFormat";
+import { extractDocumentText } from "@/lib/documentText";
 import { IMAGE_SIZE_LIMIT, FILE_SIZE_LIMIT, MAX_IMAGES, MAX_FILES } from "@/providers/openai";
 
 export interface Attachment {
@@ -25,8 +27,10 @@ interface AttachmentPickerProps {
 
 // 支持的图片类型
 const IMAGE_TYPES = ["png", "jpg", "jpeg", "gif", "webp", "bmp"];
-// 支持的文件类型（文本类）
-const FILE_TYPES = ["txt", "md", "json", "csv", "xml", "yaml", "yml", "html", "css", "js", "ts", "tsx", "jsx", "py", "java", "c", "cpp", "h", "hpp", "rs", "go", "sh", "bat", "ps1"];
+// 支持的文件类型（文本类 + PDF/DOCX 文档）
+const FILE_TYPES = ["txt", "md", "json", "csv", "xml", "yaml", "yml", "html", "css", "js", "ts", "tsx", "jsx", "py", "java", "c", "cpp", "h", "hpp", "rs", "go", "sh", "bat", "ps1", "pdf", "docx"];
+// PDF / DOCX 单独的大小上限（解析库要整份读进内存）
+const DOC_SIZE_LIMIT = 20 * 1024 * 1024;
 // 文本附件拼进 prompt 的字符上限（超出截断，避免撑爆上下文）
 const MAX_TEXT_CHARS = 200000;
 // 图片长边上限，超出等比缩放（降低 base64 体积）
@@ -45,7 +49,7 @@ function decodeText(bytes: Uint8Array): string {
   }
 }
 
-/** 图片压缩：GIF 原样保留动画；PNG/WebP 优先输出 WebP（不支持时白底 JPEG）；未超尺寸不重编码。 */
+/** 图片压缩：GIF 保留动画；需要重编码时按透明度输出 PNG 或白底 JPEG（不再输出 WebP）。 */
 async function compressImage(bytes: Uint8Array, mime: string): Promise<string> {
   const asOriginal = () => `data:${mime};base64,${arrayBufferToBase64(bytes)}`;
   // GIF 转码会丢动画：原样保留
@@ -60,8 +64,10 @@ async function compressImage(bytes: Uint8Array, mime: string): Promise<string> {
       el.src = objectUrl;
     });
     const scale = Math.min(1, MAX_IMAGE_EDGE / Math.max(img.naturalWidth, img.naturalHeight));
-    // 未超过长边上限：PNG/WebP/JPEG 原样保留（避免丢透明背景、避免无谓重编码）；BMP 仍需转码
-    if (scale === 1 && mime !== "image/bmp") return asOriginal();
+    // 未超过长边上限的 PNG/JPEG 原样保留；WebP 一律重编码（很多中转站不接受），BMP 也重编码
+    const needsReencode = scale < 1 || mime === "image/bmp" || mime === "image/webp";
+    if (!needsReencode) return asOriginal();
+
     const w = Math.max(1, Math.round(img.naturalWidth * scale));
     const h = Math.max(1, Math.round(img.naturalHeight * scale));
     const canvas = document.createElement("canvas");
@@ -69,13 +75,18 @@ async function compressImage(bytes: Uint8Array, mime: string): Promise<string> {
     canvas.height = h;
     const ctx = canvas.getContext("2d");
     if (!ctx) throw new Error("canvas 不可用");
-    // PNG/WebP 带透明：优先输出 WebP（保留透明），环境不支持 WebP 时再白底转 JPEG
-    if (mime === "image/png" || mime === "image/webp") {
-      ctx.drawImage(img, 0, 0, w, h);
-      const webp = canvas.toDataURL("image/webp", 0.85);
-      if (webp.startsWith("data:image/webp")) return webp;
-      ctx.clearRect(0, 0, w, h);
+    // 先透明底画一遍，检测是否有透明像素（有透明 → PNG，否则白底 JPEG）
+    ctx.clearRect(0, 0, w, h);
+    ctx.drawImage(img, 0, 0, w, h);
+    let transparent = false;
+    try {
+      const data = ctx.getImageData(0, 0, w, h).data;
+      transparent = hasTransparency(data, 16);
+    } catch {
+      // 取像素失败（极端尺寸）时按不透明处理
+      transparent = false;
     }
+    if (transparent) return canvas.toDataURL("image/png");
     // 透明背景铺白，避免转 JPEG 后变黑
     ctx.fillStyle = "#fff";
     ctx.fillRect(0, 0, w, h);
@@ -206,7 +217,7 @@ export function AttachmentPicker({ attachments, onChange, disabled, compact }: A
 
       const selected = await open({
         multiple: true,
-        filters: [{ name: "文本文件", extensions: FILE_TYPES }],
+        filters: [{ name: "文本 / 文档", extensions: FILE_TYPES }],
       });
 
       if (!selected) {
@@ -238,11 +249,12 @@ export function AttachmentPicker({ attachments, onChange, disabled, compact }: A
           continue;
         }
 
-        // 先看大小再读文件，避免超大文件导致内存暴涨
+        // 先看大小再读文件，避免超大文件导致内存暴涨（PDF/DOCX 单独 20MB）
+        const sizeLimit = ext === "pdf" || ext === "docx" ? DOC_SIZE_LIMIT : FILE_SIZE_LIMIT;
         try {
           const info = await stat(filePath);
-          if (info.size > FILE_SIZE_LIMIT) {
-            setError(`文件 ${fileName} 超过 ${Math.round(FILE_SIZE_LIMIT / 1024 / 1024)}MB 限制`);
+          if (info.size > sizeLimit) {
+            setError(`文件 ${fileName} 超过 ${Math.round(sizeLimit / 1024 / 1024)}MB 限制`);
             continue;
           }
         } catch {
@@ -250,13 +262,23 @@ export function AttachmentPicker({ attachments, onChange, disabled, compact }: A
         }
 
         const fileData = await readFile(filePath);
-        if (fileData.length > FILE_SIZE_LIMIT) {
-          setError(`文件 ${fileName} 超过 ${Math.round(FILE_SIZE_LIMIT / 1024 / 1024)}MB 限制`);
+        if (fileData.length > sizeLimit) {
+          setError(`文件 ${fileName} 超过 ${Math.round(sizeLimit / 1024 / 1024)}MB 限制`);
           continue;
         }
 
-        // 文本解码（UTF-8 → GB18030 回退），超过约 200KB 截断，避免 prompt 过大
-        let textContent = decodeText(fileData);
+        // PDF/DOCX 走文本提取（动态 import 解析库）；其他按 UTF-8 → GB18030 解码
+        let textContent: string;
+        if (ext === "pdf" || ext === "docx") {
+          try {
+            textContent = await extractDocumentText(fileData, ext === "pdf" ? "pdf" : "docx");
+          } catch (e) {
+            setError(e instanceof Error ? e.message : `无法读取 ${fileName}`);
+            continue;
+          }
+        } else {
+          textContent = decodeText(fileData);
+        }
         if (textContent.length > MAX_TEXT_CHARS) {
           textContent = textContent.slice(0, MAX_TEXT_CHARS) + "\n…（内容过长，已截断）";
           setError(`文件 ${fileName} 内容过长，已截断到约 ${Math.round(MAX_TEXT_CHARS / 1000)}K 字符`);

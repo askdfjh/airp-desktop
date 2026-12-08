@@ -26,6 +26,8 @@
         "@tauri-apps/plugin-sql": "^2.4.0",
         "highlight.js": "^11.11.1",
         "lucide-react": "^0.500",
+        "mammoth": "^1.13.1",
+        "pdfjs-dist": "^6.5.438",
         "react": "^19",
         "react-dom": "^19",
         "react-markdown": "^9",
