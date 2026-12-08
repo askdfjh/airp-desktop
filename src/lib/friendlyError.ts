@@ -62,6 +62,9 @@ const RE_CONTEXT = /context (length|window)|maximum context|too many tokens|toke
 const RE_NETWORK =
   /error sending request|connection refused|connection reset|failed to connect|no route to host|dns error|unreachable|timeout|timed out|fetch failed|network|econn|socket|connect|连接|超时|offline/i;
 
+const RE_GEMINI_BLOCK =
+  /gemini 拦截|prohibited_content|blocklist|recitation|spii|promptfeedback.*blockreason|finishreason.*safety/i;
+
 /**
  * 分类一次对话请求失败。
  * @param raw 原始错误文本（可能是 JSON 字符串 {code,status,message}）
@@ -106,6 +109,17 @@ export function classifyChatError(
       title: "请求太快了",
       detail: "稍等几秒会自动重试。",
       actions: ["retry"],
+    };
+  }
+
+  // Gemini 安全策略拦截 → 换模型或改写内容（放在 rate 之后，避免 SAFETY 被当成限流）
+  if (RE_GEMINI_BLOCK.test(lower)) {
+    return {
+      ...base,
+      kind: "unknown",
+      title: "内容被 Gemini 安全策略拦截",
+      detail: "这段内容触发了 Gemini 的安全过滤。改写这一段后重试，或者换一个模型（例如改用 OpenAI 兼容协议的服务）继续写。",
+      actions: ["switchModel", "retry"],
     };
   }
 

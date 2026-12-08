@@ -826,6 +826,14 @@ function ProviderDetail({
           <div style={{ fontSize: 'var(--fs-10)', color: 'var(--seed-muted)', marginTop: 6 }}>
             中转站一般选 OpenAI 兼容；选错协议会连不上。
           </div>
+          {p.type === 'google' && (p.protocol ?? 'openai') === 'openai' && (
+            <div style={{
+              fontSize: 'var(--fs-10)', color: 'var(--seed-accent)', marginTop: 6,
+              background: 'var(--seed-accent-bg)', padding: '6px 8px', borderRadius: 8,
+            }}>
+              切换到 Gemini 原生可以关闭安全过滤并支持思考签名。
+            </div>
+          )}
         </div>
 
         {(p.protocol ?? 'openai') === 'anthropic' && (
