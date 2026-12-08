@@ -225,6 +225,7 @@ function ModelsSection() {
       apiKey: "", baseUrl: p.baseUrl, models: [...p.models],
       visionModels: [...p.visionModels],
       thinkingModels: [...p.thinkingModels],
+      protocol: p.protocol,
     });
     setSelectedId(newId);
     setActiveProvider(newId);
@@ -563,6 +564,7 @@ interface ProviderDetailProps {
     id: string; name: string; type: ProviderType; apiKey: string; baseUrl: string;
     models: string[]; visionModels: string[]; supportsImages: boolean; thinkingModels: string[];
     thinkingParam: "auto" | "send" | "omit"; toolsUnsupportedModels: string[];
+    protocol: "openai" | "anthropic" | "gemini"; promptCaching: boolean;
     contextWindow: number; fastModel: string;
   }>) => void;
   removeProvider: (id: string) => void;
@@ -632,7 +634,15 @@ function ProviderDetail({
     return fetched.filter((m) => m.toLowerCase().includes(q));
   }, [fetched, modalSearch]);
 
-  const previewUrl = p.baseUrl ? `${p.baseUrl.replace(/\/+$/, '')}/chat/completions` : '';
+  const previewUrl = p.baseUrl
+    ? `${p.baseUrl.replace(/\/+$/, '')}${
+        (p.protocol ?? 'openai') === 'anthropic'
+          ? '/messages'
+          : (p.protocol ?? 'openai') === 'gemini'
+            ? `/models/${activeModel || '{model}'}:generateContent`
+            : '/chat/completions'
+      }`
+    : '';
 
   useEffect(() => {
     if (!editingName) return;
@@ -798,6 +808,58 @@ function ProviderDetail({
             </div>
           )}
         </div>
+
+        {/* 接口协议 */}
+        <div>
+          <label style={{ fontSize: 'var(--fs-12)', fontWeight: 600, color: 'var(--seed-fg)', display: 'block', marginBottom: 8 }}>
+            接口协议
+          </label>
+          <CustomSelect
+            value={p.protocol ?? 'openai'}
+            onChange={(v) => updateProvider(p.id, { protocol: v as 'openai' | 'anthropic' | 'gemini' })}
+            options={[
+              { value: 'openai', label: 'OpenAI 兼容（默认）' },
+              { value: 'anthropic', label: 'Anthropic 原生（Claude）' },
+              { value: 'gemini', label: 'Gemini 原生' },
+            ]}
+          />
+          <div style={{ fontSize: 'var(--fs-10)', color: 'var(--seed-muted)', marginTop: 6 }}>
+            中转站一般选 OpenAI 兼容；选错协议会连不上。
+          </div>
+        </div>
+
+        {(p.protocol ?? 'openai') === 'anthropic' && (
+          <div>
+            <label style={{ fontSize: 'var(--fs-12)', fontWeight: 600, color: 'var(--seed-fg)', display: 'block', marginBottom: 8 }}>
+              提示词缓存
+            </label>
+            <button
+              onClick={() => updateProvider(p.id, { promptCaching: !p.promptCaching })}
+              style={{
+                display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', width: '100%',
+                borderRadius: 12, cursor: 'pointer',
+                border: '1px solid var(--seed-border)',
+                background: p.promptCaching ? 'var(--seed-accent-bg)' : 'var(--seed-input-bg)',
+                color: p.promptCaching ? 'var(--seed-accent)' : 'var(--seed-muted)',
+                fontSize: 'var(--fs-12)',
+              }}
+            >
+              <span style={{
+                width: 34, height: 18, borderRadius: 9, position: 'relative', flexShrink: 0,
+                background: p.promptCaching ? 'var(--seed-accent)' : 'var(--seed-border)',
+              }}>
+                <span style={{
+                  position: 'absolute', top: 2, left: p.promptCaching ? 18 : 2,
+                  width: 14, height: 14, borderRadius: 7, background: '#fff', transition: 'left .18s',
+                }} />
+              </span>
+              {p.promptCaching ? '已开启：system 与历史加 cache_control' : '已关闭'}
+            </button>
+            <div style={{ fontSize: 'var(--fs-10)', color: 'var(--seed-muted)', marginTop: 6 }}>
+              只对 Anthropic 原生协议生效；长对话可省输入费用，也有服务商不支持。
+            </div>
+          </div>
+        )}
 
         {/* Thinking 参数策略 */}
         <div>

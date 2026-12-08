@@ -28,6 +28,8 @@ export interface ProviderPreset extends ProviderPresetMeta {
   visionModels: string[];
   thinkingModels: string[];
   color: string;
+  /** 接口协议，缺省按 OpenAI 兼容 */
+  protocol?: "openai" | "anthropic" | "gemini";
 }
 
 export const PRESETS: Record<string, ProviderPreset> = {
@@ -80,6 +82,7 @@ export const PRESETS: Record<string, ProviderPreset> = {
     visionModels: ["claude-3-5-sonnet-latest", "claude-3-5-haiku-latest", "claude-3-opus-latest"],
     thinkingModels: [],
     color: "#e879f9",
+    protocol: "anthropic",
     note: "长文连贯性好，价格较高",
     recommended: false,
     keyUrl: "https://console.anthropic.com/settings/keys",

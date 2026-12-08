@@ -38,7 +38,7 @@ export interface ChatErrorInfo {
 
 /** 结构化解析拿不到 status 时的兜底：从文本里找 4xx/5xx */
 function guessStatus(text: string): number | undefined {
-  const m = text.match(/\b(400|401|402|403|404|408|413|415|429|500|502|503|504)\b/);
+  const m = text.match(/\b(400|401|402|403|404|408|413|415|429|500|502|503|504|529)\b/);
   return m ? Number(m[1]) : undefined;
 }
 
@@ -52,9 +52,9 @@ function resolveStatus(raw: string): number | undefined {
   return guessStatus(raw);
 }
 
-const RE_KEY = /invalid api key|invalid_api_key|incorrect api key|unauthorized|api key.*(invalid|expired)|permission denied|apikey/i;
+const RE_KEY = /invalid api key|invalid_api_key|incorrect api key|unauthorized|api key.*(invalid|expired)|permission denied|apikey|authentication_error|authentication failed|x-api-key|invalid bearer token|invalid token/i;
 const RE_BALANCE = /insufficient (balance|quota|funds)|balance|余额|quota.*(exceed|exceeded)|credit|欠费|额度不足/i;
-const RE_RATE = /rate limit|too many requests|请求过于频繁|tpm limit|rpm limit|throttl/i;
+const RE_RATE = /rate limit|too many requests|请求过于频繁|tpm limit|rpm limit|throttl|overloaded|overloaded_error|529/i;
 const RE_MODEL = /model.*(not found|does not exist|is not available|has been deprecated)|unknown model|no such model|模型不存在|模型已下线|invalid model/i;
 const RE_IMAGE_REJECT = /unsupported|not support|invalid|format|too (large|big)|exceed|413|415|400|file/i;
 const RE_IMAGE = /image|vision|multimodal|base64|data:|pixel|attachment|图片/i;
@@ -98,8 +98,8 @@ export function classifyChatError(
     };
   }
 
-  // 429 → rate
-  if (status === 429 || RE_RATE.test(lower)) {
+  // 429 / 529 / 过载 / 限流 → rate
+  if (status === 429 || status === 529 || RE_RATE.test(lower)) {
     return {
       ...base,
       kind: "rate",

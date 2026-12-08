@@ -1,6 +1,7 @@
 import type { ChatStreamChunk, ProviderConfig, ThinkingLevel, ToolDefinition } from "@/types";
 import { normalizeThinkingLevel } from "@/lib/thinkingParams";
 import { chatStream, fetchAvailableModels, type ApiMessage, type ChatStreamOptions } from "./openai";
+import { chatStreamAnthropic, fetchAnthropicModels } from "./anthropic";
 
 export type { ApiMessage, ChatStreamOptions } from "./openai";
 
@@ -65,6 +66,21 @@ export async function* streamChat(req: StreamChatRequest): AsyncGenerator<ChatSt
     return;
   }
 
+  if (protocol === "anthropic") {
+    yield* chatStreamAnthropic({
+      messages: req.messages,
+      model: req.model,
+      baseUrl: req.provider.baseUrl,
+      apiKey: req.provider.apiKey,
+      thinking: level,
+      tools: req.tools,
+      signal: req.signal,
+      params: req.params,
+      options: { ...req.options, promptCaching: req.provider.promptCaching },
+    });
+    return;
+  }
+
   throw new Error("该协议尚未实现");
 }
 
@@ -72,7 +88,11 @@ export async function fetchModelsFor(
   provider: Pick<ProviderConfig, "baseUrl" | "apiKey"> & { protocol?: ProviderConfig["protocol"] },
   signal?: AbortSignal,
 ): Promise<string[]> {
-  if (resolveProtocol(provider) === "openai") {
+  const protocol = resolveProtocol(provider);
+  if (protocol === "anthropic") {
+    return fetchAnthropicModels(provider.baseUrl, provider.apiKey, signal);
+  }
+  if (protocol === "openai") {
     return fetchAvailableModels(provider.baseUrl, provider.apiKey, signal);
   }
   throw new Error("该协议尚未实现");

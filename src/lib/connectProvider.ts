@@ -77,6 +77,7 @@ function cancelled(): ChatErrorInfo {
 async function checkKeyAndFetchModels(
   baseUrl: string,
   apiKey: string,
+  protocol: ProviderConfig["protocol"],
   signal?: AbortSignal,
 ): Promise<{ ok: true; models: string[]; baseUrl: string } | { ok: false; error: ChatErrorInfo }> {
   const urls = candidateUrls(baseUrl);
@@ -99,7 +100,7 @@ async function checkKeyAndFetchModels(
     let models: string[];
     try {
       if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
-      models = await fetchModelsFor({ baseUrl: url, apiKey }, signal);
+      models = await fetchModelsFor({ baseUrl: url, apiKey, protocol }, signal);
       // 拉到了：空列表 = 不支持 /models，用预设模型继续
       return { ok: true, models, baseUrl: url };
     } catch (e) {
@@ -132,6 +133,7 @@ async function testWrite(
   apiKey: string,
   model: string,
   providerType: ProviderType,
+  protocol: ProviderConfig["protocol"],
   signal?: AbortSignal,
 ): Promise<{ ok: true } | { ok: false; error: ChatErrorInfo }> {
   const run = async (url: string): Promise<void> => {
@@ -142,7 +144,7 @@ async function testWrite(
     try {
       let got = false;
       for await (const chunk of streamChat({
-        provider: { type: providerType, baseUrl: url, apiKey },
+        provider: { type: providerType, baseUrl: url, apiKey, protocol },
         model,
         messages: [{ role: "user", content: "请只回复：好" }],
         thinking: false, // 最小请求：不开思考
@@ -198,6 +200,7 @@ export async function connectProvider(
   const apiKey = normalizeApiKey(input.apiKey);
   const preset = getPreset(type);
   const isCustom = type === "custom" || !preset;
+  const protocol = preset?.protocol;
   const rawBaseUrl = normalizeBaseUrl(input.baseUrl ?? preset?.baseUrl ?? "");
 
   if (!apiKey) {
@@ -227,7 +230,7 @@ export async function connectProvider(
 
   // —— 第 1 步：检查密钥 ——
   onStep("key", "running");
-  const keyCheck = await checkKeyAndFetchModels(rawBaseUrl, apiKey, signal);
+  const keyCheck = await checkKeyAndFetchModels(rawBaseUrl, apiKey, protocol, signal);
   if (!keyCheck.ok) return { ok: false, error: keyCheck.error };
   onStep("key", "done");
 
@@ -248,6 +251,7 @@ export async function connectProvider(
     models: modelList,
     visionModels: [],
     thinkingModels: preset ? [...preset.thinkingModels] : [],
+    protocol,
   };
   const defaults = manual ? null : applyProviderSmartDefaults(draft);
   const model = manual ?? defaults?.activeModel ?? "";
@@ -270,7 +274,7 @@ export async function connectProvider(
   // 优先用 flash / mini 这类快速模型探测：中转站有 RPM 限制且正文模型更贵时，
   // 直接拿 deepseek-chat / gemini-pro 试写容易被限流或拒绝，导致密钥有效也进不去。
   const probeModel = manual ? manual : (defaults?.fastModel ?? pickProbeModel(modelList, model));
-  let test = await testWrite(keyCheck.baseUrl, apiKey, probeModel, type, signal);
+  let test = await testWrite(keyCheck.baseUrl, apiKey, probeModel, type, protocol, signal);
   // 快速模型不存在/不可用时，再退回正文模型试一次；限流与密钥错误不再补发，避免雪上加霜
   if (
     !test.ok &&
@@ -278,7 +282,7 @@ export async function connectProvider(
     probeModel !== model &&
     (test.error.kind === "model" || test.error.kind === "unknown")
   ) {
-    test = await testWrite(keyCheck.baseUrl, apiKey, model, type, signal);
+    test = await testWrite(keyCheck.baseUrl, apiKey, model, type, protocol, signal);
   }
   if (!test.ok) return { ok: false, error: test.error };
   onStep("test", "done");
@@ -305,6 +309,7 @@ export async function connectProvider(
       models: modelList,
       visionModels: defaults?.visionModels ?? [],
       thinkingModels: preset ? [...preset.thinkingModels] : [],
+      protocol,
       fastModel: defaults?.fastModel,
       contextWindow: defaults?.contextWindow,
     };
