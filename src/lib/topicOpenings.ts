@@ -1,5 +1,6 @@
 import type { OpeningScenario } from "@/stores/onboardingStore";
-import { getTopicScheme, type TopicAudience, type TopicOpeningSeed } from "@/lib/topicSchemes";
+import { getTopicScheme, type TopicAudience } from "@/lib/topicSchemes";
+import { topicSeedsFor } from "@/lib/topicBases";
 import { worldFoundationLabel } from "@/lib/worldFoundations";
 
 export function getTopicOpeningScenarios(
@@ -11,22 +12,8 @@ export function getTopicOpeningScenarios(
   if (!topic) return [];
   const base = worldBaseId ?? topic.worldBaseId;
   const worldLabel = worldFoundationLabel(base);
-  const matchBase = (seed: TopicOpeningSeed) => (seed.bases as string[] | undefined)?.includes(base) ?? false;
-  // 题材级频道（男频/女频专属题材）直接全量归属该频道；通用题材按种子 audiences 判断
-  const matchAud = (seed: TopicOpeningSeed) => {
-    if (topic.audience !== "all") return topic.audience === audience;
-    return (seed.audiences as string[] | undefined)?.includes(audience ?? "") ?? false;
-  };
-  // 频道 tab（男频/女频）：严格只展示该频道的开局（男女频完全分离）；
-  // 底座匹配的种子优先展示，另加"无底座限制的通用种子"（任何底座下都成立）作为兜底，
-  // 其余底座的种子严格排除——选了古代底座就不能出现修仙开局
-  const seeds =
-    audience && audience !== "all"
-      ? [
-          ...topic.openingSeeds.filter((s) => matchBase(s) && matchAud(s)),
-          ...topic.openingSeeds.filter((s) => !s.bases?.length && matchAud(s)),
-        ]
-      : topic.openingSeeds.filter((s) => matchBase(s) || !s.bases?.length);
+  // 种子过滤规则只留一份（topicBases.topicSeedsFor），这里只负责拼成场景对象
+  const seeds = topicSeedsFor(topic, base, audience);
 
   return seeds.map((seed) => ({
     id: `topic:${topic.id}:${seed.id}`,
