@@ -58,3 +58,68 @@ export function pickTopicBase(
   const idx = Math.min(pool.length - 1, Math.max(0, Math.floor(rng() * pool.length)));
   return pool[idx];
 }
+
+// ============ 细分标签（内部逻辑，界面上不出现） ============
+
+export interface SubOption {
+  id: string;
+  label: string;
+  hint: string;
+}
+
+/** 只给三个大背景定义细分，名称取自平台二级分类原名 */
+export const BASE_SUBS: Partial<Record<string, readonly SubOption[]>> = {
+  cultivation: [
+    { id: "sect", label: "宗门", hint: "主角身在宗门体系里，师门、同门与宗规是主要压力。" },
+    { id: "rogue", label: "散修", hint: "主角无门无派，靠坊市、秘境与交易谋生。" },
+    { id: "clan", label: "家族", hint: "主角背后是修仙家族，资源、嫡庶与家族兴衰是主要压力。" },
+    { id: "primal", label: "洪荒", hint: "上古洪荒、神魔并立，天地初开的大背景。" },
+  ],
+  modern: [
+    { id: "city", label: "都市生活", hint: "城市里的日常与工作，租房、通勤、人情往来是主要压力。" },
+    { id: "work", label: "职场商战", hint: "公司、项目与商业竞争为主线，汇报、站队、业绩构成压力。" },
+    { id: "campus", label: "青春校园", hint: "校园与同学关系为主，考试、社团、家里期待是主要压力。" },
+    { id: "rich", label: "豪门世家", hint: "主角出身豪门或走进豪门，继承、联姻与家族内斗是主要压力。" },
+    { id: "village", label: "乡村生活", hint: "乡村与小城生活为主，土地、乡亲与宗族人情构成压力。" },
+    { id: "awaken", label: "灵气复苏", hint: "现代社会出现超凡力量，官方、民间与各门派都在抢解释权。" },
+  ],
+  ancient: [
+    { id: "court", label: "宫闱宅斗", hint: "后宅与宫廷为主，位分、礼制、争宠与算计是主要压力。" },
+    { id: "farm", label: "种田经商", hint: "以田庄、铺面与手艺经营为主，本钱和收成决定地位。" },
+    { id: "power", label: "权谋天下", hint: "朝堂与军政博弈为主，站队、兵权与情报构成压力。" },
+    { id: "jianghu", label: "武侠江湖", hint: "江湖门派与恩怨为主，规矩、名号与仇怨决定行动。" },
+    { id: "mystery", label: "古代悬疑", hint: "古代背景下的案件与谜团，验尸、口供与官场阻力为主线。" },
+  ],
+};
+
+/** 某背景可用的细分；没有定义就返回空数组 */
+export function subsForBase(base: string): readonly SubOption[] {
+  return BASE_SUBS[base] ?? [];
+}
+
+/** 题材与细分冲突时收窄：宅斗 / 宫廷只走宫闱，娱乐圈本就是一个细分、不注入 */
+export function subsForTopic(topicId: string, base: string): readonly SubOption[] {
+  if (topicId === "female-palace") {
+    return subsForBase(base).filter((sub) => sub.id === "court");
+  }
+  if (topicId === "female-entertainment") return [];
+  return subsForBase(base);
+}
+
+/**
+ * 按细分均衡抽：先均匀抽一个出现过的细分（没打标的归 `_` 组），再在该组里均匀抽一个。
+ * 这样「随机一个」不会因为某个细分条目多就总是抽到它。
+ */
+export function pickBalancedBySub<T extends { sub?: string }>(items: T[], rng: () => number = Math.random): T | undefined {
+  if (items.length === 0) return undefined;
+  const groups = new Map<string, T[]>();
+  for (const item of items) {
+    const key = item.sub ?? "_";
+    const list = groups.get(key);
+    if (list) list.push(item);
+    else groups.set(key, [item]);
+  }
+  const buckets = [...groups.values()];
+  const bucket = buckets[Math.min(buckets.length - 1, Math.max(0, Math.floor(rng() * buckets.length)))];
+  return bucket[Math.min(bucket.length - 1, Math.max(0, Math.floor(rng() * bucket.length)))];
+}

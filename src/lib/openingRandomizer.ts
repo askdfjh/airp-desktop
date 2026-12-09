@@ -64,6 +64,8 @@ export interface OpeningBrief {
   incident: string;
   /** 这次异动牵涉的关系 */
   relation: string;
+  /** 细分方向（内部注入，避免每次都写成同一种套路） */
+  sub?: { id: string; label: string; hint: string };
 }
 
 export interface BriefPool {
@@ -216,9 +218,12 @@ export function buildOpeningBrief(params: {
   worldBaseId?: string | null;
   audience?: OpeningAudience | null;
   rng?: Rng;
+  /** 细分方向：给了就写进简报，让第一幕落在这一细分上 */
+  sub?: { id: string; label: string; hint: string };
 }): OpeningBrief {
   const rng = params.rng ?? secureRng;
   const pool = WORLD_BRIEF_POOLS[params.worldBaseId ?? "custom"] ?? WORLD_BRIEF_POOLS.custom;
+  const withSub = (brief: OpeningBrief): OpeningBrief => (params.sub ? { ...brief, sub: params.sub } : brief);
   for (let attempt = 0; attempt < 10; attempt++) {
     const brief: OpeningBrief = {
       seed: randomSeed(6, rng),
@@ -227,15 +232,15 @@ export function buildOpeningBrief(params: {
       incident: pickRandom(COMMON_INCIDENTS, rng) ?? COMMON_INCIDENTS[0],
       relation: pickRandom(pool.relation, rng) ?? "一个陌生人",
     };
-    if (!recentSignatures.includes(openingSignature(brief))) return brief;
+    if (!recentSignatures.includes(openingSignature(brief))) return withSub(brief);
   }
-  return {
+  return withSub({
     seed: randomSeed(6, rng),
     scene: pickRandom(pool.scene, rng) ?? "一处陌生地方",
     situation: pickRandom(pool.situation, rng) ?? "刚抵达这里",
     incident: pickRandom(COMMON_INCIDENTS, rng) ?? COMMON_INCIDENTS[0],
     relation: pickRandom(pool.relation, rng) ?? "一个陌生人",
-  };
+  });
 }
 
 /** 写进系统提示的开局约束；不展示 seed，避免玩家看到技术字段 */
@@ -246,6 +251,7 @@ export function formatOpeningBrief(brief: OpeningBrief) {
     `- 主角此刻：${brief.situation}\n` +
     `- 第一处异动：${brief.incident}\n` +
     `- 牵涉关系：${brief.relation}\n` +
+    (brief.sub ? `- 细分方向：${brief.sub.label}（${brief.sub.hint}）\n` : "") +
     "要求：第一幕必须从这个具体场景、处境和异动开篇，让事件自然发生；" +
     "不得改写成常见的“醒来/穿越/系统提示/被退婚”等模板开局，也不得把这份简报当成选项列表。" +
     "如果题材或世界规则与简报细节冲突，以世界规则为准微调场景，但保留本次异动和关系。"

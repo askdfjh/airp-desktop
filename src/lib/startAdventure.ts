@@ -10,6 +10,7 @@ import { PRESET_WORLDS, WORLD_BOOK_MAP } from "@/components/Onboarding/WorldSele
 import { getWorldOpeningScenario, getCustomBookOpeningScenario, getCustomBookOpeningScenarios } from "@/lib/worldOpeningScenarios";
 import { buildHotTropeHint, buildTropeOpeningDirective, buildTropeSystemPrompt, pickRandomCompatibleTrope } from "@/lib/popularTropes";
 import { getTopicOpeningScenario, getTopicOpeningScenarios } from "@/lib/topicOpenings";
+import { pickBalancedBySub, subsForTopic } from "@/lib/topicBases";
 import { getTopicScheme, getTopicSchemesByAudience } from "@/lib/topicSchemes";
 import { getWorldFoundation } from "@/lib/worldFoundations";
 import { inferWorldBase } from "@/lib/worldBaseMatch";
@@ -141,7 +142,8 @@ export async function startAdventure(opts: StartAdventureOptions): Promise<strin
   const scenarioAudience = selectedAudience ?? audienceFilter;
   const scenarioPool = resolvedScenarioPool(topicSchemeId, worldId, scenarioAudience, selectedBook);
   if (scenarioId === "random") {
-    const picked = pickRandom(scenarioPool);
+    // 按细分均衡抽：某个细分的条目再多，也不会把「随机一个」全占掉
+    const picked = pickBalancedBySub(scenarioPool);
     scenarioId = picked?.id ?? "ai-random";
   } else if (scenarioId === "ai") {
     scenarioId = "ai-random";
@@ -191,10 +193,14 @@ export async function startAdventure(opts: StartAdventureOptions): Promise<strin
       ? pickRandomCompatibleTrope({ worldviewId, audience: selectedAudience })?.id ?? null
       : null);
   // 每次 AI 开局附加一份全新的具体简报，避免同一提示词反复生成相似的“醒来/穿越”第一幕
+  // AI 即兴时再随机给一个细分方向（题材路径与「随便来一个」生效；「我的世界」不注入）
+  const subOptions = topic ? subsForTopic(topic.id, foundation.id) : [];
+  const openingSub = subOptions.length > 0 ? subOptions[Math.floor(Math.random() * subOptions.length)] : undefined;
   const openingBrief = isAIOpening
     ? buildOpeningBrief({
         worldBaseId: foundation.id,
         audience: selectedAudience ?? randomAudience(),
+        sub: openingSub,
       })
     : null;
   const openingBriefPrompt = openingBrief ? formatOpeningBrief(openingBrief) : "";
