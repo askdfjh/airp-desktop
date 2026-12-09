@@ -180,6 +180,14 @@ test("R6：DeepSeek 官方接口不靠模型名判断，deepseek-flash 也能拿
   // 任意模型名（官方现有模型都支持开关），但 omit 仍为空
   assert.deepEqual(map("https://api.deepseek.com", "随便写的名字", "auto"), { thinking: { type: "enabled" } });
   assert.deepEqual(map("https://api.deepseek.com", "随便写的名字", "auto", "omit"), {});
+  // deepseek-chat 是非思考模型：自动 / 关闭不发；手动选档或「总是发送」才发
+  assert.deepEqual(map("https://api.deepseek.com", "deepseek-chat", "auto", "auto"), {});
+  assert.deepEqual(map("https://api.deepseek.com", "deepseek-chat", "off", "auto"), {});
+  assert.deepEqual(map("https://api.deepseek.com", "deepseek-chat", "high"), {
+    thinking: { type: "enabled" },
+    reasoning_effort: "high",
+  });
+  assert.deepEqual(map("https://api.deepseek.com", "deepseek-chat", "auto", "send"), { thinking: { type: "enabled" } });
   // 中转站上的同名模型：靠新增的 deepseek-(flash|pro) 模式走 DeepSeek 分支
   assert.deepEqual(map("https://relay.example.com/v1", "deepseek-pro", "auto"), { thinking: { type: "enabled" } });
 });
