@@ -105,7 +105,7 @@ export const STAGES: readonly Stage[] = [
   {
     id: "retro",
     label: "年代生活",
-    base: "modern",
+    base: "era",
     currency: "票证与指标",
     pressures: ["一个名额几十个人盯", "档案里的一句话决定十年", "政策一变全盘重来"],
     chips: ["一个招工指标", "一张紧俏票证", "一封能改档案的信"],

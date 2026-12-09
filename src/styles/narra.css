@@ -793,6 +793,8 @@ body {
   background: transparent;
 }
 .nx-quick .nx-page-scroll { padding-bottom: 8px; }
+/* 新故事页去掉副标题后，第一个区块（题材）直接贴着标题，不再叠一层上边距 */
+.nx-quick .nx-wrap > .nr-field:first-child { margin-top: 0; }
 .nx-quick-h {
   margin: 8px 0 20px;
   font-family: var(--nr-serif);

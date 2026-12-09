@@ -13,7 +13,7 @@ import { STAGE_AUDIENCE, stageAudience, audienceFits, resolveProtagonistGender }
 test("舞台数据完整：id 唯一、字段齐全、底座合法", () => {
   const ids = STAGES.map((s) => s.id);
   assert.equal(new Set(ids).size, ids.length, "舞台 id 重复");
-  const bases = ["modern", "ancient", "cultivation", "future", "otherworld", "infinite", "apocalypse", "mythos", "custom"];
+  const bases = ["modern", "era", "ancient", "cultivation", "future", "otherworld", "infinite", "apocalypse", "mythos", "custom"];
   for (const s of STAGES) {
     assert.ok(bases.includes(s.base), `${s.id} 底座非法：${s.base}`);
     assert.ok(s.currency.length > 0, `${s.id} 缺核心资源`);

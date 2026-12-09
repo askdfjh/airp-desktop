@@ -1,5 +1,6 @@
 export type WorldBaseId =
   | "modern"
+  | "era"
   | "ancient"
   | "cultivation"
   | "future"
@@ -24,6 +25,13 @@ export const WORLD_FOUNDATIONS: WorldFoundation[] = [
     description: "现实社会、都市生活、行业与家庭关系的通用底座。",
     builtinBookId: "wb-builtin-modern",
     aliases: ["现代", "现实", "都市", "城市"],
+  },
+  {
+    id: "era",
+    label: "年代",
+    description: "七八十年代：票证、供销社、知青、招工与个体户。",
+    builtinBookId: "wb-builtin-retro",
+    aliases: ["年代", "七十年代", "八十年代", "知青", "供销社"],
   },
   {
     id: "ancient",
