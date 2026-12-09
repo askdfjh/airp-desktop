@@ -1,4 +1,5 @@
 import { Fragment, type ReactNode } from "react";
+import { parseStatusPanel, StatusPanel } from "./StatusPanel";
 
 /**
  * 小说正文的轻度排版：把纯文本正文拆成段落，并处理三类常见的“原始标记”——
@@ -41,6 +42,7 @@ function renderInline(text: string, keyPrefix: string): ReactNode[] {
 /**
  * 把正文渲染成段落节点。
  * 空行分段；段内连续的系统播报行合并成一个旁白块，其余行按换行拼接。
+ * 代码围栏（```…```）单独处理：像状态面板就渲染成卡片，其余按代码块显示。
  */
 export function renderNovelText(content: string): ReactNode {
   const normalized = (content ?? "")
@@ -49,17 +51,49 @@ export function renderNovelText(content: string): ReactNode {
     .trim();
   if (!normalized) return null;
 
-  const blocks = normalized.split(/\n{2,}/);
+  return splitFences(normalized);
+}
+
+/** 把正文按代码围栏切开，围栏内再判断是不是状态面板 */
+function splitFences(content: string): ReactNode[] {
+  const chunks: ReactNode[] = [];
+  const fence = /```[^\n`]*\n([\s\S]*?)```/g;
+  let last = 0;
+  let m: RegExpExecArray | null;
+  while ((m = fence.exec(content))) {
+    if (m.index > last) chunks.push(...renderProse(content.slice(last, m.index), `t${last}`));
+    const rows = parseStatusPanel(m[1]);
+    if (rows) {
+      chunks.push(<StatusPanel rows={rows} raw={m[1].trim()} key={`rp-${m.index}`} />);
+    } else {
+      chunks.push(
+        <pre className="nx-novel-code" key={`code-${m.index}`}>
+          {m[1].replace(/\s+$/, "")}
+        </pre>,
+      );
+    }
+    last = m.index + m[0].length;
+  }
+  if (last < content.length) chunks.push(...renderProse(content.slice(last), `t${last}`));
+  return chunks;
+}
+
+function renderProse(text: string, keyBase: string): ReactNode[] {
+  const blocks = text.split(/\n{2,}/);
   const out: ReactNode[] = [];
 
   blocks.forEach((block, bi) => {
-    const lines = block.split("\n").map((l) => l.replace(/\s+$/, "")).filter((l) => l.trim().length > 0);
+    const lines = block
+      .split("\n")
+      .map((l) => l.replace(/\s+$/, ""))
+      // 落单的围栏行（流式输出中途还没闭合）不要当正文显示
+      .filter((l) => l.trim().length > 0 && !/^`{3,}/.test(l.trim()));
     if (!lines.length) return;
 
     let pending: string[] = [];
     const flushText = () => {
       if (!pending.length) return;
-      const key = `p-${bi}-${out.length}`;
+      const key = `p-${keyBase}-${bi}-${out.length}`;
       const items = pending;
       out.push(
         <p className="nx-novel-p" key={key}>
@@ -88,7 +122,7 @@ export function renderNovelText(content: string): ReactNode {
         i += 1;
       }
       out.push(
-        <div className="nx-novel-sys" key={`sys-${bi}-${out.length}`}>
+        <div className="nx-novel-sys" key={`sys-${keyBase}-${bi}-${out.length}`}>
           {sysLines.map((line, li) => (
             <span key={li}>{line}</span>
           ))}

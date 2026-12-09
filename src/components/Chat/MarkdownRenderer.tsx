@@ -1,4 +1,4 @@
-﻿import ReactMarkdown from "react-markdown";
+import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import rehypeHighlight from "rehype-highlight";
 import rehypeRaw from "rehype-raw";
@@ -9,6 +9,7 @@ import "highlight.js/styles/github-dark.css";
 import { useCallback, useState, isValidElement } from "react";
 import { Copy, Check } from "lucide-react";
 import { openExternalUrl } from "@/lib/friendlyError";
+import { parseStatusPanel, StatusPanel } from "./StatusPanel";
 
 // 允许的 style 属性值：只放开常见排版属性，禁止 url()/expression 等可执行或可追踪写法
 const STYLE_ALLOWED =
@@ -135,6 +136,10 @@ export default function MarkdownRenderer({ content, highlight }: { content: stri
             (node?.position && node.position.start.line !== node.position.end.line) ||
             String(children).includes("\n");
           if (isBlock) {
+            const lang = (match?.[1] ?? "").toLowerCase();
+            const plainLang = !lang || ["text", "txt", "plain", "plaintext", "md", "markdown", "rp", "panel", "status", "yaml"].includes(lang);
+            const panel = plainLang ? parseStatusPanel(textContent) : null;
+            if (panel) return <StatusPanel rows={panel} raw={textContent} />;
             return (
               <div
                 style={{
@@ -170,7 +175,7 @@ export default function MarkdownRenderer({ content, highlight }: { content: stri
                     background: "transparent",
                   }}
                 >
-                  <code className={className} {...props}>{children}</code>
+                  <code className={className} {...props} style={{ color: "#c9d1d9" }}>{children}</code>
                 </pre>
               </div>
             );

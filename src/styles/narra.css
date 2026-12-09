@@ -2777,3 +2777,81 @@ body {
   background: var(--nr-accent-soft);
   color: var(--nr-accent);
 }
+
+/* ---------- 模型自写的 RP 状态面板（原样写在代码围栏里，不再当代码显示） ---------- */
+.nx-rp-panel {
+  margin: 10px 0;
+  border: 1px solid var(--nr-line-soft);
+  border-radius: 12px;
+  background: var(--nr-surface-2);
+  overflow: hidden;
+}
+.nx-rp-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 10px 5px 12px;
+  border-bottom: 1px solid var(--nr-line-soft);
+  background: color-mix(in srgb, var(--nr-surface) 60%, transparent);
+}
+.nx-rp-title {
+  font-family: var(--nr-ui);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  color: var(--nr-ink-3);
+}
+.nx-rp-rows { display: block; }
+.nx-rp-row {
+  display: grid;
+  grid-template-columns: minmax(88px, max-content) 1fr;
+  gap: 10px;
+  align-items: baseline;
+  padding: 7px 12px;
+}
+.nx-rp-row + .nx-rp-row { border-top: 1px solid var(--nr-line-soft); }
+.nx-rp-key {
+  font-family: var(--nr-ui);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--nr-accent);
+  white-space: nowrap;
+}
+.nx-rp-val {
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--nr-ink);
+  word-break: break-word;
+}
+@media (max-width: 720px) {
+  .nx-rp-row { grid-template-columns: 1fr; gap: 2px; padding: 8px 12px; }
+}
+.nx-rp-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  font-family: var(--nr-ui);
+  font-size: 11px;
+  color: var(--nr-ink-3);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.nx-rp-copy:hover { background: var(--nr-surface); color: var(--nr-ink); border-color: var(--nr-line-soft); }
+/* 正文里真正的代码围栏（不是状态面板）：浅底等宽，避免整段深色代码块 */
+.nx-novel-code {
+  margin: 10px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--nr-line-soft);
+  border-radius: 10px;
+  background: var(--nr-surface-2);
+  color: var(--nr-ink-2, var(--nr-ink));
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 12.5px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-x: auto;
+}
