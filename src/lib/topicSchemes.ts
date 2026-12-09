@@ -533,8 +533,25 @@ export function getTopicScheme(id: string | null | undefined) {
   return (id ? TOPIC_SCHEME_MAP.get(id) : undefined) || undefined;
 }
 
+/**
+ * 冷门题材：各网文平台的分类和标签里都没有对应项（2026-12-09 平台分类调研），不再出现在选题材列表里。
+ * 数据保留：旧会话仍能用 getTopicScheme 解析出题材。
+ */
+export const RETIRED_TOPIC_IDS: readonly string[] = [
+  "male-cautious", // 苟道流
+  "male-behind", // 幕后流
+  "female-change", // 反内耗 / 改命
+  "male-invincible", // 无敌流
+  "female-daily", // 轻松日常
+  "all-folklore", // 民俗悬疑
+];
+
 export function getTopicSchemesByAudience(filter: WorldAudienceFilter) {
-  return TOPIC_SCHEMES.filter((topic) => filter === "all" || topic.audience === "all" || topic.audience === filter);
+  return TOPIC_SCHEMES.filter(
+    (topic) =>
+      !RETIRED_TOPIC_IDS.includes(topic.id) &&
+      (filter === "all" || topic.audience === "all" || topic.audience === filter),
+  );
 }
 
 

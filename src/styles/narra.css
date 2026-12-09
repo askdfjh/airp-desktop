@@ -896,6 +896,10 @@ body {
   line-height: 1.6;
 }
 .nx-draw-tag--mech { background: var(--nr-accent-soft); color: var(--nr-accent); }
+/* 已选题材卡里的背景：可点的标签，当前背景高亮 */
+.nx-draw-pick { border: 1px solid var(--nr-line); font-family: var(--nr-ui); cursor: pointer; }
+.nx-draw-pick:hover { border-color: var(--nr-accent); color: var(--nr-accent); }
+.nx-draw-pick.on { border-color: var(--nr-accent); background: var(--nr-accent-soft); color: var(--nr-accent); }
 .nx-draw-cast { display: flex; flex-direction: column; gap: 4px; margin-top: 10px; }
 .nx-draw-member { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
 .nx-draw-slot { flex: 0 0 auto; font-size: 11.5px; color: var(--nr-ink-2); }
@@ -973,7 +977,7 @@ body {
   line-height: 1.5;
   color: var(--nr-ink-3);
 }
-.nx-quick-foot .nx-btn--primary { flex: 0 0 auto; height: 46px; min-width: 104px; padding: 0 24px; }
+.nx-quick-foot .nx-btn--primary { flex: 1 1 auto; height: 46px; min-width: 104px; padding: 0 24px; }
 
 .nx-book-list { display: flex; flex-direction: column; gap: 8px; max-height: 52vh; overflow-y: auto; margin-top: 10px; }
 .nx-bookitem {
