@@ -42,7 +42,7 @@ export const WORLD_FOUNDATIONS: WorldFoundation[] = [
   },
   {
     id: "cultivation",
-    label: "修仙",
+    label: "仙侠",
     description: "灵气、境界、宗门、法宝与超凡因果的通用底座。",
     builtinBookId: "wb-builtin-xianxia",
     aliases: ["修仙", "仙侠", "玄幻", "修炼"],
@@ -56,14 +56,14 @@ export const WORLD_FOUNDATIONS: WorldFoundation[] = [
   },
   {
     id: "otherworld",
-    label: "异世",
+    label: "玄幻",
     description: "魔法、种族、王国、冒险与异文明的通用底座。",
     builtinBookId: "wb-builtin-fantasy",
     aliases: ["异世界", "奇幻", "魔法", "西幻"],
   },
   {
     id: "infinite",
-    label: "无限",
+    label: "副本",
     description: "副本、任务、轮回、倒计时与通关规则的通用底座。",
     builtinBookId: "wb-builtin-infinite",
     aliases: ["无限", "副本", "轮回", "任务"],
@@ -98,3 +98,4 @@ export function getWorldFoundation(id: string | null | undefined) {
 export function worldFoundationLabel(id: string | null | undefined) {
   return getWorldFoundation(id).label;
 }
+
