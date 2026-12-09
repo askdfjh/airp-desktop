@@ -23,6 +23,7 @@ const {
   isThinkingModel,
   normalizeThinkingLevel,
   parseThinkingLevel,
+  shouldKeepReasoning,
   thinkingEffort,
   thinkingBudget,
 } = mod;
@@ -160,10 +161,38 @@ test("其他主机按模型族：deepseek / qwen3 / 兜底", () => {
 
 test("omit 一律空；auto 模式非思考模型空；send 模式非思考模型也生效", () => {
   assert.deepEqual(map("https://api.deepseek.com", "deepseek-v4", "high", "omit"), {});
-  assert.deepEqual(map("https://api.deepseek.com", "gpt-4o-mini", "high", "auto"), {});
-  assert.deepEqual(map("https://api.deepseek.com", "gpt-4o-mini", "high", "send"), {
-    thinking: { type: "enabled" },
+  assert.deepEqual(map("https://api.deepseek.com", "deepseek-flash", "high", "omit"), {});
+  // 非 DeepSeek 主机仍受"模型名像不像思考模型"门控
+  assert.deepEqual(map("https://relay.example.com/v1", "gpt-4o-mini", "high", "auto"), {});
+  assert.deepEqual(map("https://relay.example.com/v1", "gpt-4o-mini", "high", "send"), {
+    reasoning_effort: "high",
   });
+});
+
+test("R6：DeepSeek 官方接口不靠模型名判断，deepseek-flash 也能拿到思考参数", () => {
+  // 修复前 deepseek-flash 不在模式列表里，auto 直接返回 {} —— 用户选的高档位被静默丢掉
+  assert.deepEqual(map("https://api.deepseek.com", "deepseek-flash", "auto"), { thinking: { type: "enabled" } });
+  assert.deepEqual(map("https://api.deepseek.com", "deepseek-flash", "high"), {
+    thinking: { type: "enabled" },
+    reasoning_effort: "high",
+  });
+  assert.deepEqual(map("https://api.deepseek.com", "deepseek-flash", "off"), { thinking: { type: "disabled" } });
+  // 任意模型名（官方现有模型都支持开关），但 omit 仍为空
+  assert.deepEqual(map("https://api.deepseek.com", "随便写的名字", "auto"), { thinking: { type: "enabled" } });
+  assert.deepEqual(map("https://api.deepseek.com", "随便写的名字", "auto", "omit"), {});
+  // 中转站上的同名模型：靠新增的 deepseek-(flash|pro) 模式走 DeepSeek 分支
+  assert.deepEqual(map("https://relay.example.com/v1", "deepseek-pro", "auto"), { thinking: { type: "enabled" } });
+});
+
+test("R6：shouldKeepReasoning —— DeepSeek 兜底保留，openai.com 与 off 不保留", () => {
+  const fields = { thinking: { type: "enabled" } };
+  assert.equal(shouldKeepReasoning({ host: "api.deepseek.com", fields, level: "auto", omitThinking: false }), true);
+  assert.equal(shouldKeepReasoning({ host: "api.deepseek.com", fields: {}, level: "auto", omitThinking: false }), true);
+  assert.equal(shouldKeepReasoning({ host: "relay.example.com", fields, level: "high", omitThinking: false }), true);
+  assert.equal(shouldKeepReasoning({ host: "relay.example.com", fields: {}, level: "auto", omitThinking: false }), false);
+  assert.equal(shouldKeepReasoning({ host: "api.openai.com", fields, level: "high", omitThinking: false }), false);
+  assert.equal(shouldKeepReasoning({ host: "api.deepseek.com", fields, level: "off", omitThinking: false }), false);
+  assert.equal(shouldKeepReasoning({ host: "api.deepseek.com", fields, level: "auto", omitThinking: true }), false);
 });
 
 test("isThinkingModel 覆盖 claude 4/5", () => {
@@ -172,9 +201,9 @@ test("isThinkingModel 覆盖 claude 4/5", () => {
   assert.equal(isThinkingModel("gpt-4o"), false);
 });
 
-test("R5a 现场配置（自定义中转 + gemini-3.8-flash）走兜底分支", () => {
-  const baseUrl = "https://casino.soliumbra.com/api/relay/v1";
-  assert.equal(hostOf(baseUrl), "casino.soliumbra.com");
+test("自定义中转 + gemini 模型走兜底分支", () => {
+  const baseUrl = "https://relay.example.com/v1";
+  assert.equal(hostOf(baseUrl), "relay.example.com");
   assert.equal(isThinkingModel("gemini-3.8-flash"), true);
   // 自动：opt-in 语义，不显式下发
   assert.deepEqual(map(baseUrl, "gemini-3.8-flash", "auto"), {});

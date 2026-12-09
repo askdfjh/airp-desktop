@@ -1,7 +1,7 @@
 import type { ChatStreamChunk, ThinkingLevel, ToolDefinition, ToolCall } from "@/types";
 import { logError, logWarn } from "@/lib/appLog";
 import { acquireRequestSlot } from "@/lib/requestGate";
-import { buildOpenAICompatThinking, hostOf, normalizeThinkingLevel } from "@/lib/thinkingParams";
+import { buildOpenAICompatThinking, hostOf, normalizeThinkingLevel, shouldKeepReasoning } from "@/lib/thinkingParams";
 import { rustSseStream } from "./transport";
 
 export async function fetchAvailableModels(
@@ -168,14 +168,15 @@ export async function* chatStream(
       fields = buildOpenAICompatThinking({ baseUrl, model, level: effectiveLevel, mode: thinkingMode });
     }
 
-    // 只有真的发了「开启思考」的参数、且主机不是严格校验的 api.openai.com 时，才回传 reasoning_content
-    const sendsThinking = Object.keys(fields).length > 0 && effectiveLevel !== "off";
+    // 是否把 assistant 的 reasoning_content 带回上游（DeepSeek 工具往返必须带，否则 400）：
+    // 规则收在 lib/thinkingParams 的纯函数里，见 R6
     const host = hostOf(baseUrl);
+    const sendsThinking = shouldKeepReasoning({ host, fields, level: effectiveLevel, omitThinking });
     const sentMessages = messages.map((m) => {
       const { _replay, ...rest } = m as ApiMessage & Record<string, unknown>;
       void _replay;
       const out: Record<string, unknown> = { ...rest };
-      if (!(sendsThinking && host !== "api.openai.com")) delete out.reasoning_content;
+      if (!sendsThinking) delete out.reasoning_content;
       return out as ApiMessage;
     });
 

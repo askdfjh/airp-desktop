@@ -541,6 +541,13 @@ export function useChat() {
           if (Object.keys(patch).length > 0) ps.updateProvider(provider.id, patch);
         };
 
+        // R7：降级写回 store 后，同一轮里的「空回复补发」仍拿着本轮开始时的快照，
+        // 会再带一次思考参数、多走一次 400。每次发请求前按 id 取最新配置，取不到才回退快照。
+        const resolveLiveProvider = (): ProviderConfig => {
+          const ps = useProviderStore.getState();
+          return ps.providers.find((p) => p.id === activeProvider.id) ?? activeProvider;
+        };
+
         const placeholderMsg: Message = {
           id: crypto.randomUUID(),
           sessionId,
@@ -621,15 +628,16 @@ export function useChat() {
                 isBlank: sessionIsBlank,
               }),
             );
+            const liveProvider = resolveLiveProvider();
             for await (const chunk of streamChat({
-              provider: activeProvider,
+              provider: liveProvider,
               model: activeModel,
               messages: apiMessages,
               thinking: thinkingLevel,
               tools,
               signal,
               params: genParams,
-              options: { thinkingParam: activeProvider.thinkingParam, onDegraded: handleDegraded },
+              options: { thinkingParam: liveProvider.thinkingParam, onDegraded: handleDegraded },
             })) {
               if (signal.aborted) break;
               if (chunk.toolCalls && chunk.toolCalls.length > 0) {

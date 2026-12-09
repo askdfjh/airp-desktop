@@ -45,6 +45,10 @@ export const THINKING_MODEL_PATTERNS: Array<string | RegExp> = [
   /^o[134]\b/i,
   /claude-(opus|sonnet|haiku)-[4-9]/i,
   "reasoner", "thinking",
+  // DeepSeek 官方现有模型都支持思考开关，不靠模型名判断（见 buildOpenAICompatThinking）；
+  // 这里补 flash/pro 是为了让中转站上的同名模型也能走 deepseekStyle。
+  // 故意不加 deepseek-chat：老 V3 非思考模型，误开思考会改变其行为。
+  /deepseek-(flash|pro)\b/i,
   "deepseek-r1", "deepseek-v3.1", "deepseek-v3.2", "deepseek-v4",
   "claude-3-7", "claude-3.7", "claude-sonnet-4", "claude-opus-4",
   "gemini-2.0-flash-thinking", "gemini-2.5", "gemini-3",
@@ -131,9 +135,11 @@ export function buildOpenAICompatThinking(input: {
 }): Record<string, unknown> {
   const { baseUrl, model, level, mode } = input;
   if (mode === "omit") return {};
-  if (mode === "auto" && !isThinkingModel(model)) return {};
-
   const host = hostOf(baseUrl);
+  // DeepSeek 官方接口下所有现有模型都支持思考开关，跳过"模型名像不像思考模型"这道门，
+  // 否则 deepseek-flash / deepseek-pro 这类名字会让用户选的档位被静默丢掉（R6）。
+  if (mode === "auto" && host !== "api.deepseek.com" && !isThinkingModel(model)) return {};
+
   const m = model;
 
   switch (host) {
@@ -201,4 +207,23 @@ export function buildOpenAICompatThinking(input: {
   if (level === "off") return { reasoning_effort: "none" };
   if (level === "auto") return {};
   return { reasoning_effort: level };
+}
+
+/**
+ * 发给上游的 messages 里是否保留 `reasoning_content`（R6）。
+ * - 已降级剔除思考参数、档位是 off、或主机是严格校验的 `api.openai.com` → 不保留
+ * - 其余情况下只要真的下发了非空思考参数就保留；DeepSeek 官方接口兜底保留
+ *   （DeepSeek 同一轮工具往返必须把 reasoning_content 带回去，否则 400）
+ */
+export function shouldKeepReasoning(input: {
+  host: string;
+  fields: Record<string, unknown>;
+  level: ThinkingLevel;
+  omitThinking: boolean;
+}): boolean {
+  const { host, fields, level, omitThinking } = input;
+  if (omitThinking) return false;
+  if (level === "off") return false;
+  if (host === "api.openai.com") return false;
+  return Object.keys(fields).length > 0 || host === "api.deepseek.com";
 }
