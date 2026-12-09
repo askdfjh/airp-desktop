@@ -11,6 +11,7 @@ import { getWorldOpeningScenario, getCustomBookOpeningScenario, getCustomBookOpe
 import { buildHotTropeHint, buildTropeOpeningDirective, buildTropeSystemPrompt, pickRandomCompatibleTrope } from "@/lib/popularTropes";
 import { getTopicOpeningScenario, getTopicOpeningScenarios } from "@/lib/topicOpenings";
 import { pickBalancedBySub, subsForTopic } from "@/lib/topicBases";
+import { hookFromTropeId, STORY_HOOKS } from "@/lib/storyHooks";
 import { getTopicScheme, getTopicSchemesByAudience } from "@/lib/topicSchemes";
 import { getWorldFoundation } from "@/lib/worldFoundations";
 import { inferWorldBase } from "@/lib/worldBaseMatch";
@@ -47,6 +48,8 @@ export interface StartAdventureOptions {
   scenarioId?: string | "random" | "ai";
   /** 新故事页预览过的抽取结果（"随便来一个"时使用），避免预览与真正生成不一致 */
   draw?: SessionDraw;
+  /** 叠加设定（热梗 id：reincarnation / transmigration / system） */
+  hookTropeIds?: string[];
 }
 
 /**
@@ -196,6 +199,12 @@ export async function startAdventure(opts: StartAdventureOptions): Promise<strin
   // AI 即兴时再随机给一个细分方向（题材路径与「随便来一个」生效；「我的世界」不注入）
   const subOptions = topic ? subsForTopic(topic.id, foundation.id) : [];
   const openingSub = subOptions.length > 0 ? subOptions[Math.floor(Math.random() * subOptions.length)] : undefined;
+  // 叠加设定：选了重生/穿越/系统就把对应项从「禁止模板开局」里放开
+  const activeHookTropeIds = (opts.hookTropeIds ?? []).filter((id) => id && id !== effectiveTropeId);
+  const allowedHooks = [
+    ...activeHookTropeIds.map((id) => hookFromTropeId(id)?.id),
+    hookFromTropeId(topic?.tropeId)?.id,
+  ].filter((id): id is "rebirth" | "transmigration" | "system" => !!id);
   const openingBrief = isAIOpening
     ? buildOpeningBrief({
         worldBaseId: foundation.id,
@@ -203,7 +212,20 @@ export async function startAdventure(opts: StartAdventureOptions): Promise<strin
         sub: openingSub,
       })
     : null;
-  const openingBriefPrompt = openingBrief ? formatOpeningBrief(openingBrief) : "";
+  const openingBriefPrompt = openingBrief ? formatOpeningBrief(openingBrief, allowedHooks) : "";
+  // 叠加设定提示：挂在题材引擎提示词后面，强调第一幕带出、但不喧宾夺主
+  const hookLabelText = activeHookTropeIds
+    .map((id) => STORY_HOOKS.find((hook) => hook.tropeId === id)?.label)
+    .filter((label): label is string => !!label)
+    .join("、");
+  const hookPrompt =
+    activeHookTropeIds.length > 0
+      ? `【叠加设定】本故事在「${topic?.label ?? selectedWorldName ?? "这个故事"}」之外叠加以下设定，第一幕内必须出现，但不得喧宾夺主：\n` +
+        activeHookTropeIds
+          .map((id) => buildTropeSystemPrompt({ tropeId: id, worldviewId }))
+          .filter(Boolean)
+          .join("\n")
+      : "";
   const tropePrompt = effectiveTropeId
     ? buildTropeSystemPrompt({
         tropeId: effectiveTropeId,
@@ -225,13 +247,14 @@ export async function startAdventure(opts: StartAdventureOptions): Promise<strin
     ? `【风格修饰】整体气质参考「${selectedStylePresetName}」，但不得覆盖世界规则、基础规则块和题材引擎。`
     : "";
   const systemPrompt = isAIOpening
-    ? [mainEntryPrompt, modePrompt, protagonistPrompt, tropePrompt, openingBriefPrompt, stylePrompt].filter(Boolean).join("\n\n")
+    ? [mainEntryPrompt, modePrompt, protagonistPrompt, tropePrompt, hookPrompt, openingBriefPrompt, stylePrompt].filter(Boolean).join("\n\n")
     : selectedScenario && mode
       ? selectedScenario.systemPromptTemplate.replace("{characterName}", playerName) +
         (mainEntryPrompt ? "\n\n" + mainEntryPrompt : "") +
         (modePrompt ? "\n\n" + modePrompt : "") +
         "\n\n" + protagonistPrompt +
         (tropePrompt ? "\n\n" + tropePrompt : "") +
+        (hookPrompt ? "\n\n" + hookPrompt : "") +
         (stylePrompt ? "\n\n" + stylePrompt : "")
       : hasFullSetup
         ? useOnboardingStore.getState().buildSystemPrompt(scenarioId as string, playerName, mode as "novel" | "player" | "custom")
@@ -249,15 +272,16 @@ export async function startAdventure(opts: StartAdventureOptions): Promise<strin
     ? `\n\n【风格】以「${selectedStylePresetName}」作为气质修饰。`
     : "";
   const tropeOpeningDirective = buildTropeOpeningDirective({ tropeId: effectiveTropeId, worldviewId });
+  const hookOpeningTail = hookLabelText ? `\n\n本次叠加设定：${hookLabelText}，第一幕内自然带出。` : "";
   const stageOpeningTail = opts.draw ? stageOpeningDirective(opts.draw) : "";
   const openingMessage = isAIOpening
     ? useOnboardingStore.getState().buildAIOpeningMessage(selectedWorldName || "未知世界", playerName, mode || "novel", selectedAudience, effectiveTropeId, worldviewId)
       + (openingBrief ? openingBriefDirective(openingBrief) : "")
-      + mainEntryOpeningDirective + styleOpeningDirective + stageOpeningTail
+      + mainEntryOpeningDirective + styleOpeningDirective + hookOpeningTail + stageOpeningTail
     : selectedScenario
-      ? selectedScenario.openingMessage.replace("{characterName}", playerName) + mainEntryOpeningDirective + tropeOpeningDirective + styleOpeningDirective + stageOpeningTail
+      ? selectedScenario.openingMessage.replace("{characterName}", playerName) + mainEntryOpeningDirective + tropeOpeningDirective + styleOpeningDirective + hookOpeningTail + stageOpeningTail
       : scenarioId
-        ? useOnboardingStore.getState().buildOpeningMessage(scenarioId, playerName) + mainEntryOpeningDirective + tropeOpeningDirective + styleOpeningDirective + stageOpeningTail
+        ? useOnboardingStore.getState().buildOpeningMessage(scenarioId, playerName) + mainEntryOpeningDirective + tropeOpeningDirective + styleOpeningDirective + hookOpeningTail + stageOpeningTail
         : "";
 
   const now = Date.now();

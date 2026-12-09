@@ -244,7 +244,18 @@ export function buildOpeningBrief(params: {
 }
 
 /** 写进系统提示的开局约束；不展示 seed，避免玩家看到技术字段 */
-export function formatOpeningBrief(brief: OpeningBrief) {
+export function formatOpeningBrief(
+  brief: OpeningBrief,
+  allow: readonly ("rebirth" | "transmigration" | "system")[] = [],
+) {
+  // 与叠加设定冲突时放开对应项：选了重生就不能再禁止「醒来」
+  const forbidden = [
+    allow.includes("rebirth") ? null : "醒来",
+    allow.includes("transmigration") ? null : "穿越",
+    allow.includes("system") ? null : "系统提示",
+    "被退婚",
+  ].filter((item): item is string => !!item);
+  const forbidClause = forbidden.length > 0 ? `不得改写成常见的“${forbidden.join("/")}”等模板开局，` : "";
   return (
     "【本次随机开局简报·必须执行】\n" +
     `- 时间与场所：${brief.scene}\n` +
@@ -253,7 +264,8 @@ export function formatOpeningBrief(brief: OpeningBrief) {
     `- 牵涉关系：${brief.relation}\n` +
     (brief.sub ? `- 细分方向：${brief.sub.label}（${brief.sub.hint}）\n` : "") +
     "要求：第一幕必须从这个具体场景、处境和异动开篇，让事件自然发生；" +
-    "不得改写成常见的“醒来/穿越/系统提示/被退婚”等模板开局，也不得把这份简报当成选项列表。" +
+    forbidClause +
+    "也不得把这份简报当成选项列表。" +
     "如果题材或世界规则与简报细节冲突，以世界规则为准微调场景，但保留本次异动和关系。"
   );
 }

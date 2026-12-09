@@ -11,8 +11,10 @@ import { getTopicScheme, getTopicSchemesByAudience } from "@/lib/topicSchemes";
 import { getWorldFoundation, worldFoundationLabel } from "@/lib/worldFoundations";
 import { getTopicOpeningScenarios } from "@/lib/topicOpenings";
 import { pickTopicBase, topicBaseOptions } from "@/lib/topicBases";
+import { availableHooks, hookTropeIds, toggleHook, type StoryHook } from "@/lib/storyHooks";
+import { getTropeById, isTropeCompatibleWithWorldview } from "@/lib/popularTropes";
 import { getCustomBookOpeningScenarios } from "@/lib/worldOpeningScenarios";
-import { pickMainEntries } from "@/components/Onboarding/onboardingHelpers";
+import { pickMainEntries, worldviewIdForBase } from "@/components/Onboarding/onboardingHelpers";
 import { pickRandomName } from "@/lib/randomNames";
 import { inferWorldBookAudience, type WorldAudience } from "@/lib/worldAudience";
 import { registerBackHandler } from "@/lib/androidBack";
@@ -61,6 +63,8 @@ export function QuickStart() {
   const [rolledBase, setRolledBase] = useState<string | null>(null);
   // “随便来一个”的抽取预览：舞台 / 机制 / 主要角色功能位，可换一个
   const [draw, setDraw] = useState<SessionDraw | null>(null);
+  // 叠加设定：重生 / 穿越 / 系统（重生与穿越互斥）
+  const [hooksSel, setHooksSel] = useState<StoryHook["id"][]>([]);
 
   const topics = getTopicSchemesByAudience(cat);
   const customBooks = books.filter((b) => !b.isBuiltin);
@@ -100,6 +104,21 @@ export function QuickStart() {
     const bookId = isDefaultBase ? topic.worldBookId ?? baseBookId : baseBookId;
     return bookId ? books.find((b) => b.id === bookId) ?? null : null;
   }, [book, topic, books, effectiveBase]);
+
+  // 叠加设定：题材本身就有的设定不显示，背景不兼容的也不显示
+  const availableHookList = useMemo(() => {
+    if (!topic || !effectiveBase) return [];
+    const worldviewId = worldviewIdForBase(effectiveBase);
+    return availableHooks(topic.tropeId, (tropeId) => {
+      const trope = getTropeById(tropeId);
+      return !!trope && isTropeCompatibleWithWorldview(trope, worldviewId);
+    });
+  }, [topic, effectiveBase]);
+
+  // 换题材 / 换背景后，把新组合下不可用的设定自动去掉
+  useEffect(() => {
+    setHooksSel((current) => current.filter((id) => availableHookList.some((hook) => hook.id === id)));
+  }, [availableHookList]);
 
   // 开局场景池：题材走题材开局池，自定义规则书走自己的定制开局
   const scenarios = useMemo(() => {
@@ -226,6 +245,7 @@ export function QuickStart() {
           playerNameIsGenerated: nameAuto,
           // AI 即兴 → "ai"；列表里的“随机一个”或找不到的 id → "random"（从预设池随机）
           scenarioId: sceneMode === "ai" ? "ai" : listScene ? listScene.id : "random",
+          hookTropeIds: hookTropeIds(hooksSel),
         });
       }
       setSimpleRoute("chat");
@@ -394,6 +414,22 @@ export function QuickStart() {
                   ))}
                 </div>
               </div>
+              {availableHookList.length > 0 && (
+                <div className="nx-more-row">
+                  <span className="nx-label">设定</span>
+                  <div className="nx-seg">
+                    {availableHookList.map((hook) => (
+                      <button
+                        key={hook.id}
+                        className={hooksSel.includes(hook.id) ? "on" : ""}
+                        onClick={() => setHooksSel((current) => toggleHook(current, hook.id))}
+                      >
+                        {hook.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
               <div className="nx-more-row">
                 <span className="nx-label">开局</span>
                 <div className="nx-seg">
