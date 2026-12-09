@@ -18,7 +18,7 @@ import type { ProviderType } from "@/types";
 const STEP_LABELS: Record<ConnectStep, string> = {
   key: "检查密钥",
   model: "挑选最适合写小说的模型",
-  test: "试着写一句话",
+  test: "确认模型可用",
 };
 const STEP_ORDER: ConnectStep[] = ["key", "model", "test"];
 

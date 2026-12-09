@@ -342,6 +342,27 @@ export function SimpleChat() {
     if (nearBottom || streaming) stickToBottom();
   }, [messages.length, streaming, loadingMessages, onChatRoute, stickToBottom]);
 
+  // 生成开始就把长按残留清掉：生成中被按住的正文会留下一条待弹菜单，
+  // MessageActions 在 streaming 期间不渲染，于是「输出完」那一刻弹层才冒出来（看着像自己弹的）
+  useEffect(() => {
+    if (!streaming) return;
+    if (longPressRef.current) window.clearTimeout(longPressRef.current.timer);
+    longPressRef.current = null;
+    setMenuMsgId(null);
+  }, [streaming]);
+
+  // 生成结束后等布局稳定再贴一次底（正文块最后一帧会补高度，否则会停在半截/被顶上去）
+  useEffect(() => {
+    if (streaming || loadingMessages || !onChatRoute) return;
+    const el = scrollRef.current;
+    if (!el) return;
+    const id = window.setTimeout(() => {
+      const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 200;
+      if (nearBottom) el.scrollTop = el.scrollHeight;
+    }, 120);
+    return () => window.clearTimeout(id);
+  }, [streaming, loadingMessages, onChatRoute]);
+
   // M4-3：键盘弹出/收起时，原本停在底部的仍然贴着底部（不额外跳一次）
   useEffect(() => {
     return subscribeKeyboard(() => {
@@ -479,6 +500,9 @@ export function SimpleChat() {
   };
 
   const startLongPress = (id: string) => {
+    // 生成中不接长按：手指按在正文上读/想停时，450ms 一到就会弹出消息菜单，
+    // 看起来像"回复成功后自己弹出来的"（正文在流式刷新，按压也容易被判成长按）
+    if (streaming || busy) return;
     longPressRef.current = {
       id,
       timer: window.setTimeout(() => setMenuMsgId(id), 450),

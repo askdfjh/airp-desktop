@@ -6,8 +6,9 @@ import {
   Plus, Trash2, Eye, EyeOff, Sparkles, Download, Check, ChevronDown,
   Server, Brain, Globe, Search, Bot, Settings2, Zap, Wrench, Shield, Cpu,
   Wifi, Loader2, Code2, Filter, Image, Cog, ChevronRight, Pencil, X,
-  Info, Layers, ArrowLeft,
+  Info, Layers, ArrowLeft, Copy,
 } from "lucide-react";
+import { writeClipboard } from "@/lib/clipboard";
 import { NarraModel, NarraCharacter, NarraWorld, NarraAppearance, NarraTools, NarraMcp, NarraData } from "@/components/icons/NarraIcon";
 import type { ProviderType, ProviderConfig } from "@/types";
 import { visionModelsOf } from "@/lib/vision";
@@ -391,7 +392,9 @@ function ModelsSection() {
         width: isNarrow ? '100%' : 240, flexShrink: 0, display: 'flex', flexDirection: 'column',
         background: 'var(--seed-surface)', borderRadius: 16, border: '1px solid var(--seed-border)',
         overflow: 'hidden',
-        maxHeight: isNarrow ? 220 : 'none',
+        // 窄屏：顶部服务卡片别挤成两行（220 只够 2 条预设，其余全靠内部滚动）；
+        // 给到 4~5 行的高度，下面的详情卡仍可滚动，不抢空间
+        maxHeight: isNarrow ? 'min(46vh, 360px)' : 'none',
       }}>
         {/* Search */}
         <div style={{ padding: '10px', borderBottom: '1px solid var(--seed-border)' }}>
@@ -746,18 +749,52 @@ function ProviderDetail({
           </div>
           <div style={{ position: 'relative' }}>
             <input
-              type={showKey[p.id] ? 'text' : 'password'}
+              // 用 text + CSS 遮罩代替 type=password：安卓里 password 输入框不允许长按选中/复制
+              type='text'
               value={p.apiKey}
               onChange={(e) => updateProvider(p.id, { apiKey: e.target.value })}
+              onFocus={(e) => e.currentTarget.select()}
+              // 填完密钥离开输入框时，模型列表还是空的就顺手拉一次（不弹窗、不试写）
+              onBlur={() => {
+                const key = p.apiKey.trim();
+                if (!key || !p.baseUrl || p.models.length > 0 || fetched.length > 0 || fetchingNow) return;
+                void handleFetchModels(p.id);
+              }}
               placeholder='输入 API Key，多个密钥使用逗号分隔'
+              spellCheck={false}
+              autoComplete='off'
+              autoCapitalize='off'
               style={{
                 width: '100%', color: 'var(--seed-fg)', background: 'var(--seed-input-bg)',
-                fontSize: 'var(--fs-12)', padding: '10px 38px 10px 12px', borderRadius: 11,
+                fontSize: 'var(--fs-12)', padding: '10px 74px 10px 12px', borderRadius: 11,
                 border: '1px solid var(--seed-border)', outline: 'none',
+                ...({ WebkitTextSecurity: showKey[p.id] ? 'none' : 'disc' } as React.CSSProperties),
               }}
             />
             <button
+              onClick={async () => {
+                const key = p.apiKey.trim();
+                if (!key) {
+                  useUIStore.getState().notify('还没有填写密钥');
+                  return;
+                }
+                const ok = await writeClipboard(key);
+                useUIStore.getState().notify(ok ? '已复制密钥' : '复制失败，可长按输入框手动选中');
+              }}
+              title='复制密钥'
+              aria-label='复制密钥'
+              style={{
+                position: 'absolute', right: 36, top: 0, height: '100%', width: 34,
+                display: 'flex', alignItems: 'center', justifyContent: 'center',
+                background: 'none', border: 'none', color: 'var(--seed-muted)', cursor: 'pointer',
+              }}
+            >
+              <Copy size={13} />
+            </button>
+            <button
               onClick={() => setShowKey((s) => ({ ...s, [p.id]: !s[p.id] }))}
+              title={showKey[p.id] ? '隐藏密钥' : '显示密钥'}
+              aria-label={showKey[p.id] ? '隐藏密钥' : '显示密钥'}
               style={{
                 position: 'absolute', right: 0, top: 0, height: '100%', width: 36,
                 display: 'flex', alignItems: 'center', justifyContent: 'center',

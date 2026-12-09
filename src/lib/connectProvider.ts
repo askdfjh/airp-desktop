@@ -269,22 +269,27 @@ export async function connectProvider(
   }
   onStep("model", "done");
 
-  // —— 第 3 步：试写一句 ——
+  // —— 第 3 步：确认可用 ——
+  // 拉到了模型列表就说明密钥与地址都已通过校验，不再自动跑一次「试写」（用户要求：配完别自动测试，
+  // 也别白花一次生成额度）。只有 /models 不可用、只能靠预设或手填模型时，才用一次最小试写兜底。
   onStep("test", "running");
-  // 优先用 flash / mini 这类快速模型探测：中转站有 RPM 限制且正文模型更贵时，
-  // 直接拿 deepseek-chat / gemini-pro 试写容易被限流或拒绝，导致密钥有效也进不去。
-  const probeModel = manual ? manual : (defaults?.fastModel ?? pickProbeModel(modelList, model));
-  let test = await testWrite(keyCheck.baseUrl, apiKey, probeModel, type, protocol, signal);
-  // 快速模型不存在/不可用时，再退回正文模型试一次；限流与密钥错误不再补发，避免雪上加霜
-  if (
-    !test.ok &&
-    !manual &&
-    probeModel !== model &&
-    (test.error.kind === "model" || test.error.kind === "unknown")
-  ) {
-    test = await testWrite(keyCheck.baseUrl, apiKey, model, type, protocol, signal);
+  const skipProbe = !manual && keyCheck.models.length > 0;
+  if (!skipProbe) {
+    // 优先用 flash / mini 这类快速模型探测：中转站有 RPM 限制且正文模型更贵时，
+    // 直接拿 deepseek-chat / gemini-pro 试写容易被限流或拒绝，导致密钥有效也进不去。
+    const probeModel = manual ? manual : (defaults?.fastModel ?? pickProbeModel(modelList, model));
+    let test = await testWrite(keyCheck.baseUrl, apiKey, probeModel, type, protocol, signal);
+    // 快速模型不存在/不可用时，再退回正文模型试一次；限流与密钥错误不再补发，避免雪上加霜
+    if (
+      !test.ok &&
+      !manual &&
+      probeModel !== model &&
+      (test.error.kind === "model" || test.error.kind === "unknown")
+    ) {
+      test = await testWrite(keyCheck.baseUrl, apiKey, model, type, protocol, signal);
+    }
+    if (!test.ok) return { ok: false, error: test.error };
   }
-  if (!test.ok) return { ok: false, error: test.error };
   onStep("test", "done");
 
   // —— 第 4 步：保存（只有到这里才写 store，规范 UI2-2） ——
