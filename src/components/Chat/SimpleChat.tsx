@@ -301,6 +301,13 @@ export function SimpleChat() {
   const wasOnChatRouteRef = useRef(false);
   // 用户是否还在贴着底：贴底时为 true，手动上滑就置 false；流式期间据此决定要不要跟着正文往下走
   const followBottomRef = useRef(true);
+  // 用 JSX 的 onScroll 记状态：native addEventListener 在组件挂载顺序不稳时会挂不上，
+  // 表现为「流式里手动上滑还是被拉回底部」。
+  const handleChatScroll = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    followBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+  }, []);
   useLayoutEffect(() => {
     const el = scrollRef.current;
     const wasOnChatRoute = wasOnChatRouteRef.current;
@@ -326,17 +333,6 @@ export function SimpleChat() {
     el.scrollTop = toBottom ? el.scrollHeight : m.top;
     followBottomRef.current = toBottom;
   }, [onChatRoute, streaming]);
-
-  // 记录用户是否贴着底（手动上滑即停止跟随流式内容）
-  useEffect(() => {
-    const el = scrollRef.current;
-    if (!el) return;
-    const onScroll = () => {
-      followBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
-    };
-    el.addEventListener("scroll", onScroll, { passive: true });
-    return () => el.removeEventListener("scroll", onScroll);
-  }, []);
 
   // M3-6：新到的最后几条播一次进场；载入历史、切会话都不播
   useEffect(() => {
@@ -648,7 +644,7 @@ export function SimpleChat() {
         </div>
       )}
 
-      <div className="nx-chat-scroll" ref={scrollRef} data-chat-scroll>
+      <div className="nx-chat-scroll" ref={scrollRef} data-chat-scroll onScroll={handleChatScroll}>
         <div className="nx-chat-body">
           {volumeNo > 1 && <div className="nx-vol-divider">第 {volumeNo} 卷</div>}
 
