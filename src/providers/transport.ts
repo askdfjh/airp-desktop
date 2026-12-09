@@ -54,8 +54,17 @@ export async function* rustSseStream(args: RustSseStreamArgs): AsyncGenerator<st
     wake();
   };
 
-  const onAbort = () => {
+  // 同一次请求只发一次 abort：signal 的 abort 事件与 finally 兜底会走到同一处，
+  // 重复 invoke 只会让 Rust 端对同一令牌取消两次（R3b 实测发现）
+  let abortSent = false;
+  const requestAbort = () => {
+    if (abortSent) return;
+    abortSent = true;
     void invoke("chat_stream_abort", { requestId });
+  };
+
+  const onAbort = () => {
+    requestAbort();
     wake();
   };
   signal?.addEventListener("abort", onAbort);
@@ -115,6 +124,6 @@ export async function* rustSseStream(args: RustSseStreamArgs): AsyncGenerator<st
   } finally {
     signal?.removeEventListener("abort", onAbort);
     // 消费方提前 break 且请求仍在上游时才中止；命令已正常返回（streamDone）或协议层已声明收尾就不用再发 abort
-    if (!completed && !streamDone && !doneFlag?.done) void invoke("chat_stream_abort", { requestId });
+    if (!completed && !streamDone && !doneFlag?.done) requestAbort();
   }
 }
