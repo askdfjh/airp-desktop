@@ -1,5 +1,5 @@
 /* ============================================================
-   灵叙 Narra · 墨与青瓷（2026-12-06 重构）
+   灵叙 Narra · 墨与靛蓝（2026-12-06 重构；2026-12-09 主色由青瓷改为靛蓝）
    这一层取代 index.css 里 nx-* / seed-* 的视觉定义：
    颜色、字体、圆角、间距、动效全部以本文件为准。
    ============================================================ */
@@ -22,14 +22,14 @@
   --seed-surface: #ffffff;
   --seed-fg: #16181a;
   --seed-muted: #8d8e88;
-  --seed-accent: #2f6b5f;
-  --seed-primary: #2f6b5f;
+  --seed-accent: #3d4f86;
+  --seed-primary: #3d4f86;
   --seed-border: rgba(22, 24, 26, 0.1);
   --seed-glass: rgba(246, 245, 241, 0.88);
   --seed-overlay: rgba(18, 22, 20, 0.34);
-  --seed-accent-bg: #e7efea;
-  --seed-accent-border: rgba(47, 107, 95, 0.34);
-  --seed-accent-glow: rgba(47, 107, 95, 0.16);
+  --seed-accent-bg: #e8ebf4;
+  --seed-accent-border: rgba(61, 79, 134, 0.34);
+  --seed-accent-glow: rgba(61, 79, 134, 0.16);
   --seed-hover-bg: rgba(22, 24, 26, 0.045);
   --seed-input-bg: #ffffff;
   --seed-scroll-thumb: rgba(22, 24, 26, 0.14);
@@ -40,9 +40,16 @@
   --nr-ink-3: #8d8e88;
   --nr-line: rgba(22, 24, 26, 0.1);
   --nr-line-soft: rgba(22, 24, 26, 0.06);
-  --nr-accent: #2f6b5f;
-  --nr-accent-soft: #e7efea;
+  --nr-accent: #3d4f86;
+  --nr-accent-soft: #e8ebf4;
   --nr-accent-ink: #ffffff;
+  /* 旧 index.css 的 --accent 系列（消息气泡、会话列表仍在用）统一指向主色 */
+  --accent: #3d4f86;
+  --accent-hover: #33437a;
+  --accent-bg: rgba(61, 79, 134, 0.08);
+  --accent-bg-hover: rgba(61, 79, 134, 0.15);
+  --accent-border: rgba(61, 79, 134, 0.24);
+  --accent-glow: rgba(61, 79, 134, 0.12);
   --nr-danger: #b4472f;
   --nr-surface: #ffffff;
   --nr-surface-2: #efeee8;
@@ -61,14 +68,14 @@
   --seed-surface: #171a1c;
   --seed-fg: #e8e5dd;
   --seed-muted: #757770;
-  --seed-accent: #77b7a5;
-  --seed-primary: #77b7a5;
+  --seed-accent: #9aa8d8;
+  --seed-primary: #9aa8d8;
   --seed-border: rgba(232, 229, 221, 0.11);
   --seed-glass: rgba(16, 18, 20, 0.88);
   --seed-overlay: rgba(0, 0, 0, 0.5);
-  --seed-accent-bg: rgba(119, 183, 165, 0.13);
-  --seed-accent-border: rgba(119, 183, 165, 0.42);
-  --seed-accent-glow: rgba(119, 183, 165, 0.2);
+  --seed-accent-bg: rgba(154, 168, 216, 0.13);
+  --seed-accent-border: rgba(154, 168, 216, 0.42);
+  --seed-accent-glow: rgba(154, 168, 216, 0.2);
   --seed-hover-bg: rgba(232, 229, 221, 0.06);
   --seed-input-bg: #1b1f21;
   --seed-scroll-thumb: rgba(232, 229, 221, 0.16);
@@ -78,9 +85,16 @@
   --nr-ink-3: #757770;
   --nr-line: rgba(232, 229, 221, 0.11);
   --nr-line-soft: rgba(232, 229, 221, 0.06);
-  --nr-accent: #77b7a5;
-  --nr-accent-soft: rgba(119, 183, 165, 0.13);
-  --nr-accent-ink: #0d1211;
+  --nr-accent: #9aa8d8;
+  --nr-accent-soft: rgba(154, 168, 216, 0.13);
+  --nr-accent-ink: #0f1220;
+  /* 旧 index.css 的 --accent 系列统一指向主色 */
+  --accent: #9aa8d8;
+  --accent-hover: #b3bee3;
+  --accent-bg: rgba(154, 168, 216, 0.12);
+  --accent-bg-hover: rgba(154, 168, 216, 0.2);
+  --accent-border: rgba(154, 168, 216, 0.3);
+  --accent-glow: rgba(154, 168, 216, 0.15);
   --nr-danger: #d0664c;
   --nr-surface: #171a1c;
   --nr-surface-2: #1d2123;

@@ -22,6 +22,9 @@ import { loadDrawHistory } from "@/lib/randomness/drawHistoryStore";
 /** 文风预设（自动匹配之外的可选项，与经典模式风格页同一份数据） */
 const STYLE_IDS = ["balanced", "stable", "creative", "longform", "roleplay"];
 
+/** 「从列表选」里的“随机一个”：从当前题材的预设开局池里随机抽 */
+const RANDOM_SCENE = "__random__";
+
 type Pick =
   | { type: "random" }
   | { type: "topic"; id: string }
@@ -30,7 +33,8 @@ type Pick =
 /**
  * 一屏开新故事（规范 UI3-5，照原型“新故事”页）：
  * 题材卡墙 → 主角名 → 更多选项（默认收起）→ 底部固定栏“开始”。
- * 什么都不改直接点“开始”即可开局（默认随便来一个 + 玩家视角 + 随机场景）。
+ * 什么都不改直接点“开始”即可开局（默认随便来一个 + 玩家视角 + AI 即兴开局）。
+ * 开局方式：默认 AI 即兴；「从列表选」里第一项是“随机一个”（从预设开局池随机）。
  */
 export function QuickStart() {
   const setSimpleRoute = useUIStore((s) => s.setSimpleRoute);
@@ -46,8 +50,8 @@ export function QuickStart() {
   const [moreOpen, setMoreOpen] = useState(false);
   const [view, setView] = useState<"player" | "novel">("player");
   const [styleId, setStyleId] = useState<string | null>(null);
-  const [sceneMode, setSceneMode] = useState<"random" | "ai" | "list">("random");
-  const [sceneId, setSceneId] = useState<string | null>(null);
+  const [sceneMode, setSceneMode] = useState<"ai" | "list">("ai");
+  const [sceneId, setSceneId] = useState<string>(RANDOM_SCENE);
   const [characterId, setCharacterId] = useState<string | null>(null);
   const [bookSheet, setBookSheet] = useState(false);
   const [starting, setStarting] = useState(false);
@@ -168,14 +172,15 @@ export function QuickStart() {
       ui.setSelectedMode(view);
       ui.setPlayerName(name.trim());
       ui.setSelectedCharacter(characterId, selectedName);
+      // 列表里选中的具体开局（“随机一个”或已失效的 id 交给 startAdventure 去抽）
+      const listScene =
+        sceneMode === "list" && sceneId !== RANDOM_SCENE
+          ? scenarios.find((s) => s.id === sceneId) ?? null
+          : null;
       const scene =
-        pick.type === "random"
-          ? null
-          : sceneMode === "ai"
-            ? { id: "ai-random", name: "AI 随机开局" }
-            : sceneMode === "list" && sceneId
-              ? scenarios.find((s) => s.id === sceneId) ?? null
-              : null;
+        pick.type === "random" || sceneMode === "ai"
+          ? { id: "ai-random", name: "AI 随机开局" }
+          : listScene;
       ui.setSelectedScenario(scene?.id ?? "ai-random", scene?.name ?? "AI 随机开局");
 
       if (pick.type === "random") {
@@ -198,8 +203,8 @@ export function QuickStart() {
           characterId,
           playerName: name.trim(),
           playerNameIsGenerated: nameAuto,
-          scenarioId:
-            sceneMode === "random" ? "random" : sceneMode === "ai" ? "ai" : sceneId ?? "random",
+          // AI 即兴 → "ai"；列表里的“随机一个”或找不到的 id → "random"（从预设池随机）
+          scenarioId: sceneMode === "ai" ? "ai" : listScene ? listScene.id : "random",
         });
       }
       setSimpleRoute("chat");
@@ -334,13 +339,25 @@ export function QuickStart() {
               <div className="nx-more-row">
                 <span className="nx-label">开局</span>
                 <div className="nx-seg">
-                  <button className={sceneMode === "random" ? "on" : ""} onClick={() => setSceneMode("random")}>随机</button>
                   <button className={sceneMode === "ai" ? "on" : ""} onClick={() => setSceneMode("ai")}>AI 即兴</button>
                   <button className={sceneMode === "list" ? "on" : ""} onClick={() => setSceneMode("list")}>从列表选</button>
                 </div>
+                <p className="nx-more-note">
+                  {sceneMode === "ai" ? "由 AI 按题材即兴写第一幕，每次都不一样。" : "从预设开局里挑一个，或随机抽一个。"}
+                </p>
                 {sceneMode === "list" && (
                   <div className="nx-scene-list">
-                    {scenarios.length === 0 && <span className="nx-muted">这个题材还没有预设开局，可以用「随机」。</span>}
+                    {scenarios.length === 0 && <span className="nx-muted">这个题材还没有预设开局，可以用「AI 即兴」。</span>}
+                    {scenarios.length > 0 && (
+                      <button
+                        className={`nx-scene ${sceneId === RANDOM_SCENE ? "on" : ""}`}
+                        onClick={() => setSceneId(RANDOM_SCENE)}
+                      >
+                        {sceneId === RANDOM_SCENE && <Check size={14} />}
+                        <span className="nx-scene-n"><Dice5 size={14} /> 随机一个</span>
+                        <span className="nx-scene-d">从下面 {scenarios.length} 个预设开局里随机抽一个。</span>
+                      </button>
+                    )}
                     {scenarios.map((s) => (
                       <button
                         key={s.id}
