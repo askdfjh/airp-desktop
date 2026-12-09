@@ -249,11 +249,12 @@ export function formatOpeningBrief(
   allow: readonly ("rebirth" | "transmigration" | "system")[] = [],
 ) {
   // 与叠加设定冲突时放开对应项：选了重生就不能再禁止「醒来」
+  const allHooksOn = allow.includes("rebirth") && allow.includes("transmigration") && allow.includes("system");
   const forbidden = [
     allow.includes("rebirth") ? null : "醒来",
     allow.includes("transmigration") ? null : "穿越",
     allow.includes("system") ? null : "系统提示",
-    "被退婚",
+    allHooksOn ? null : "被退婚",
   ].filter((item): item is string => !!item);
   const forbidClause = forbidden.length > 0 ? `不得改写成常见的“${forbidden.join("/")}”等模板开局，` : "";
   return (

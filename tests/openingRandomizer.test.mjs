@@ -114,3 +114,29 @@ test("随机名字按频道取池，不串男女池", () => {
   assert.ok(MALE_NAME_POOL.includes(male), `男频名字不在男池：${male}`);
   assert.ok(FEMALE_NAME_POOL.includes(female), `女频名字不在女池：${female}`);
 });
+
+test("formatOpeningBrief：allow 放开对应禁止项，全放开时整句消失", () => {
+  resetRecentOpeningsForTests();
+  const brief = buildOpeningBrief({ worldBaseId: "ancient", audience: "female", rng: () => 0 });
+  const plain = formatOpeningBrief(brief);
+  assert.ok(plain.includes("醒来/穿越/系统提示/被退婚"), "默认应禁止四类模板开局");
+  const withSystem = formatOpeningBrief(brief, ["system"]);
+  assert.ok(!withSystem.includes("系统提示"), "选了系统后不该再禁止系统提示");
+  assert.ok(withSystem.includes("穿越"), "没选穿越时仍应保留穿越");
+  const all = formatOpeningBrief(brief, ["rebirth", "transmigration", "system"]);
+  assert.ok(!all.includes("不得改写成常见的"), "三项都放开后这句应整句消失");
+  assert.ok(all.includes("不得把这份简报当成选项列表"));
+});
+
+test("formatOpeningBrief：带细分时多一行「细分方向」", () => {
+  resetRecentOpeningsForTests();
+  const sub = { id: "sect", label: "宗门", hint: "主角身在宗门体系里，师门、同门与宗规是主要压力。" };
+  const brief = buildOpeningBrief({ worldBaseId: "cultivation", audience: "male", rng: () => 0, sub });
+  assert.equal(brief.sub.label, "宗门");
+  const text = formatOpeningBrief(brief);
+  assert.ok(text.includes("- 细分方向：宗门（"), "应写出细分方向行");
+  const noSub = buildOpeningBrief({ worldBaseId: "cultivation", audience: "male", rng: () => 0 });
+  assert.ok(!formatOpeningBrief(noSub).includes("细分方向"), "没给细分时不该出现该行");
+});
+
+

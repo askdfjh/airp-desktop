@@ -24,9 +24,12 @@ export function availableHooks(topicTropeId: string, isCompatible: (tropeId: str
 /** 重生与穿越互斥，系统可以和任意一个叠加；再点一次取消 */
 export function toggleHook(selected: StoryHook["id"][], id: StoryHook["id"]): StoryHook["id"][] {
   if (selected.includes(id)) return selected.filter((item) => item !== id);
-  if (id === "rebirth") return [...selected.filter((item) => item !== "transmigration"), "rebirth"];
-  if (id === "transmigration") return [...selected.filter((item) => item !== "rebirth"), "transmigration"];
-  return [...selected, id];
+  const next = new Set(selected);
+  if (id === "rebirth") next.delete("transmigration");
+  if (id === "transmigration") next.delete("rebirth");
+  next.add(id);
+  // 固定按 STORY_HOOKS 顺序返回，避免顺序漂移
+  return STORY_HOOKS.map((hook) => hook.id).filter((hookId) => next.has(hookId));
 }
 
 /** 把选中的设定映射成热梗 id（提示词用） */
