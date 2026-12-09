@@ -117,17 +117,26 @@ function ClassicDialogue() {
 
   // 对话页隐藏期间 scrollHeight 不可信：显式记位置，回来时在 useLayoutEffect 里恢复
   const chatScrollMemo = useRef({ top: 0, atBottom: true, streaming: false });
+  // 只在离开 / 回到对话页那一刻记录、恢复；停在对话页时开始或结束生成不恢复（否则会跳回旧位置）
+  const wasOnChatRouteRef = useRef(false);
   useLayoutEffect(() => {
     const el = scrollRef.current;
+    const wasOnChatRoute = wasOnChatRouteRef.current;
+    wasOnChatRouteRef.current = onChatRoute;
     if (!el) return;
     if (!onChatRoute) {
-      chatScrollMemo.current = {
-        top: el.scrollTop,
-        atBottom: el.scrollHeight - el.scrollTop - el.clientHeight < 100,
-        streaming,
-      };
+      if (wasOnChatRoute) {
+        chatScrollMemo.current = {
+          top: el.scrollTop,
+          atBottom: el.scrollHeight - el.scrollTop - el.clientHeight < 100,
+          streaming,
+        };
+      } else if (streaming) {
+        chatScrollMemo.current.streaming = true;
+      }
       return;
     }
+    if (wasOnChatRoute) return;
     const m = chatScrollMemo.current;
     if (m.atBottom || m.streaming) {
       el.scrollTop = el.scrollHeight;
@@ -303,7 +312,7 @@ function ClassicDialogue() {
         return;
       }
       ps.setActiveModel(next);
-      if (sid) session.updateSessionModel(sid, provider.id, next, provider.thinkingModels?.includes(next));
+      if (sid) session.updateSessionModel(sid, provider.id, next);
       useUIStore.getState().notify(`已换成 ${next}，正在重试`);
       handleRegenerate(msgId);
     }
