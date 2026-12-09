@@ -8,8 +8,9 @@ import { getSendBlocker } from "@/hooks/useChat";
 import { surfaceAiBlocker } from "@/stores/uiStore";
 import { startAdventure } from "@/lib/startAdventure";
 import { getTopicScheme, getTopicSchemesByAudience } from "@/lib/topicSchemes";
-import { getWorldFoundation } from "@/lib/worldFoundations";
+import { getWorldFoundation, worldFoundationLabel } from "@/lib/worldFoundations";
 import { getTopicOpeningScenarios } from "@/lib/topicOpenings";
+import { pickTopicBase, topicBaseOptions } from "@/lib/topicBases";
 import { getCustomBookOpeningScenarios } from "@/lib/worldOpeningScenarios";
 import { pickMainEntries } from "@/components/Onboarding/onboardingHelpers";
 import { pickRandomName } from "@/lib/randomNames";
@@ -55,6 +56,9 @@ export function QuickStart() {
   const [characterId, setCharacterId] = useState<string | null>(null);
   const [bookSheet, setBookSheet] = useState(false);
   const [starting, setStarting] = useState(false);
+  // 题材背景：默认「随机」，页面先抽好再显示，保证列表和最终开局是同一个背景
+  const [baseChoice, setBaseChoice] = useState<"random" | string>("random");
+  const [rolledBase, setRolledBase] = useState<string | null>(null);
   // “随便来一个”的抽取预览：舞台 / 机制 / 主要角色功能位，可换一个
   const [draw, setDraw] = useState<SessionDraw | null>(null);
 
@@ -76,24 +80,49 @@ export function QuickStart() {
         ? inferWorldBookAudience(book) ?? cat
         : cat;
 
-  // 题材/世界的规则书：与经典模式同一套解析（题材书优先 → 底座书兜底）
+  // 题材可用的全部背景；单背景题材不显示背景行
+  const baseOptions = topic ? topicBaseOptions(topic) : [];
+  const effectiveBase: string | undefined = topic
+    ? baseChoice === "random"
+      ? rolledBase ?? topic.worldBaseId
+      : baseChoice
+    : undefined;
+
+  // 题材/世界的规则书：与经典模式同一套解析（默认背景用题材书优先 → 底座书兜底；扩展背景直接用底座书）
   const resolvedBook = useMemo(() => {
     if (book) return book;
     if (!topic) return null;
-    const foundation = getWorldFoundation(topic.worldBaseId);
-    const bookId =
-      topic.worldBookId ??
-      foundation.builtinBookId ??
-      books.find((b) => b.id === topic.worldBaseId || b.theme === topic.worldBaseId)?.id;
+    const baseId = effectiveBase ?? topic.worldBaseId;
+    const baseBookId =
+      getWorldFoundation(baseId).builtinBookId ??
+      books.find((b) => b.id === baseId || b.theme === baseId)?.id;
+    const isDefaultBase = baseId === topic.worldBaseId;
+    const bookId = isDefaultBase ? topic.worldBookId ?? baseBookId : baseBookId;
     return bookId ? books.find((b) => b.id === bookId) ?? null : null;
-  }, [book, topic, books]);
+  }, [book, topic, books, effectiveBase]);
 
   // 开局场景池：题材走题材开局池，自定义规则书走自己的定制开局
   const scenarios = useMemo(() => {
     if (book) return getCustomBookOpeningScenarios(book);
     if (!topic) return [];
-    return getTopicOpeningScenarios(topic.id, topic.worldBaseId, cat);
-  }, [book, topic, cat]);
+    return getTopicOpeningScenarios(topic.id, effectiveBase, cat);
+  }, [book, topic, cat, effectiveBase]);
+
+  // 换题材 / 换频道：背景回到「随机」，并当场抽一个（页面上先抽好，避免列表和开局对不上）
+  useEffect(() => {
+    if (!topic) {
+      setBaseChoice("random");
+      setRolledBase(null);
+      return;
+    }
+    setBaseChoice("random");
+    setRolledBase(pickTopicBase(topic, cat));
+  }, [topic?.id, cat]);  // eslint-disable-line react-hooks/exhaustive-deps
+
+  // 背景换了，旧的开局 id 可能在新背景下不存在 → 回到「随机一个」
+  useEffect(() => {
+    setSceneId(RANDOM_SCENE);
+  }, [effectiveBase]);
 
   // 切换频道后，原先选中的题材可能不在新列表里 → 回到“随便来一个”
   useEffect(() => {
@@ -142,7 +171,7 @@ export function QuickStart() {
         ? `随便来一个 · ${draw.stage.label}`
         : "随便来一个"
       : pick.type === "topic"
-        ? topic?.label ?? "随便来一个"
+        ? `${topic?.label ?? "随便来一个"} · ${worldFoundationLabel(effectiveBase ?? topic?.worldBaseId ?? "")}`
         : book?.name ?? "我的世界";
   const summaryName = (characterId && selectedName) || name.trim() || "未命名";
 
@@ -159,9 +188,10 @@ export function QuickStart() {
       const ui = useUIStore.getState();
       ui.setOnboardingAudience(cat);
       if (topic) {
+        const baseId = effectiveBase ?? topic.worldBaseId;
         ui.setSelectedTopicScheme(topic.id, topic.label);
         ui.setSelectedTrope(topic.tropeId, topic.label);
-        ui.setSelectedWorld(topic.worldBaseId, getWorldFoundation(topic.worldBaseId).label);
+        ui.setSelectedWorld(baseId, worldFoundationLabel(baseId));
       } else {
         ui.setSelectedTopicScheme(null, null);
         ui.setSelectedTrope(null, null);
@@ -195,7 +225,7 @@ export function QuickStart() {
       } else {
         const mainEntryId = resolvedBook ? pickMainEntries(resolvedBook)[0]?.id ?? null : null;
         await startAdventure({
-          worldId: pick.type === "book" ? (book?.id ?? undefined) : topic?.worldBaseId,
+          worldId: pick.type === "book" ? (book?.id ?? undefined) : (topic ? effectiveBase ?? topic.worldBaseId : undefined),
           topicSchemeId: topic?.id ?? null,
           mainEntryId,
           stylePresetId: style?.id ?? null,
@@ -276,6 +306,39 @@ export function QuickStart() {
                   <span className="nx-draw-tag">{draw.protagonistGender === "female" ? "女主" : "男主"}</span>
                 </div>
                 <p className="nx-draw-note">角色和设定在开局后自动生成，这里只看题材就够了。</p>
+              </div>
+            )}
+
+            {topic && baseOptions.length > 1 && (
+              <div className="nx-base-row">
+                <span className="nx-label">背景</span>
+                <div className="nx-seg nx-base-seg">
+                  <button type="button" className={baseChoice === "random" ? "on" : ""} onClick={() => setBaseChoice("random")}>
+                    随机 · {worldFoundationLabel(effectiveBase ?? topic.worldBaseId)}
+                  </button>
+                  <button
+                    type="button"
+                    className="nx-iconbtn nx-base-reroll"
+                    aria-label="换一个背景"
+                    onClick={() => {
+                      setBaseChoice("random");
+                      setRolledBase(pickTopicBase(topic, cat, Math.random, rolledBase ?? undefined));
+                    }}
+                  >
+                    <RefreshCw size={13} />
+                  </button>
+                  {baseOptions.map((b) => (
+                    <button
+                      key={b}
+                      type="button"
+                      className={baseChoice === b ? "on" : ""}
+                      onClick={() => setBaseChoice(b)}
+                    >
+                      {worldFoundationLabel(b)}
+                    </button>
+                  ))}
+                </div>
+                <p className="nx-draw-note">同一个题材在不同背景下开局完全不同，列表和 AI 即兴都会跟着走。</p>
               </div>
             )}
           </div>
