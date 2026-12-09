@@ -13,6 +13,8 @@ const load = async (entry) => import(`data:text/javascript;base64,${Buffer.from(
 
 const { TOPIC_SCHEMES, getTopicScheme } = await load("src/lib/topicSchemes.ts");
 const { topicBaseOptions, topicSeedsFor } = await load("src/lib/topicBases.ts");
+const { WORLD_BRIEF_POOLS } = await load("src/lib/openingRandomizer.ts");
+const { RETIRED_TOPIC_IDS, getTopicSchemesByAudience } = await load("src/lib/topicSchemes.ts");
 
 /** 已知缺口：当前数据里确实凑不满 3 条的组合，留给 C 批消化（不许为了过测试改数据） */
 const KNOWN_GAPS = [];
@@ -68,5 +70,53 @@ test("每个题材至少有一个默认背景可用的开局池不为空", () =>
   for (const t of TOPIC_SCHEMES) {
     const n = topicSeedsFor(t, t.worldBaseId, t.audience).length;
     assert.ok(n > 0, `${t.id} 默认背景开局池为空`);
+  }
+});
+
+test("年代背景：重生 / 经营各频道 ≥ 3，年代生活 ≥ 6，都市事业 ≥ 3", () => {
+  const t = (id) => getTopicScheme(id);
+  assert.ok(topicSeedsFor(t("all-rebirth"), "era", "male").length >= 3, "重生男频年代");
+  assert.ok(topicSeedsFor(t("all-rebirth"), "era", "female").length >= 3, "重生女频年代");
+  assert.ok(topicSeedsFor(t("all-business"), "era", "male").length >= 3, "经营男频年代");
+  assert.ok(topicSeedsFor(t("all-business"), "era", "female").length >= 3, "经营女频年代");
+  assert.ok(topicSeedsFor(t("female-era"), "era", "female").length >= 6, "年代生活女频");
+  assert.ok(topicSeedsFor(t("male-career"), "era", "male").length >= 3, "都市事业年代");
+  for (const id of ["all-rebirth", "all-business", "male-career", "female-era"]) {
+    assert.ok(topicBaseOptions(t(id)).includes("era"), `${id} 未把 era 列为可用背景`);
+  }
+});
+
+test("废土背景：末世、经营各频道 ≥ 3", () => {
+  const t = (id) => getTopicScheme(id);
+  assert.ok(topicSeedsFor(t("all-apocalypse"), "apocalypse", "male").length >= 3, "末世男频废土");
+  assert.ok(topicSeedsFor(t("all-apocalypse"), "apocalypse", "female").length >= 3, "末世女频废土");
+  assert.ok(topicSeedsFor(t("all-business"), "apocalypse", "male").length >= 3, "经营男频废土");
+  assert.ok(topicSeedsFor(t("all-business"), "apocalypse", "female").length >= 3, "经营女频废土");
+  for (const id of ["all-apocalypse", "all-business"]) {
+    assert.ok(topicBaseOptions(t(id)).includes("apocalypse"), `${id} 未把 apocalypse 列为可用背景`);
+  }
+});
+
+test("年代背景不出现七八十年代规则书的违禁词（开局与 AI 简报池）", () => {
+  const forbidden = ["手机", "电脑", "互联网", "微信", "支付宝", "外卖", "高铁"];
+  const hits = [];
+  for (const t of TOPIC_SCHEMES) {
+    for (const s of t.openingSeeds) {
+      if (!s.bases?.includes("era")) continue;
+      for (const w of forbidden) if (`${s.name}${s.focus}`.includes(w)) hits.push(`${t.id}/${s.id} 含「${w}」`);
+    }
+  }
+  for (const [field, list] of Object.entries(WORLD_BRIEF_POOLS.era)) {
+    for (const item of list) for (const w of forbidden) if (item.includes(w)) hits.push(`era.${field} 含「${w}」`);
+  }
+  assert.deepEqual(hits, []);
+});
+
+test("撤下的题材不出现在选题列表里", () => {
+  for (const filter of ["all", "male", "female"]) {
+    const ids = getTopicSchemesByAudience(filter).map((t) => t.id);
+    for (const retired of RETIRED_TOPIC_IDS) {
+      assert.ok(!ids.includes(retired), `${retired} 仍出现在 ${filter} 列表里`);
+    }
   }
 });

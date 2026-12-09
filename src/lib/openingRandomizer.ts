@@ -66,7 +66,7 @@ export interface OpeningBrief {
   relation: string;
 }
 
-interface BriefPool {
+export interface BriefPool {
   scene: readonly string[];
   situation: readonly string[];
   relation: readonly string[];
@@ -87,7 +87,7 @@ const COMMON_INCIDENTS = [
   "一场原本与你无关的争执突然把你卷了进去，对方笃定你会站在某一边。",
 ] as const;
 
-const WORLD_BRIEF_POOLS: Record<string, BriefPool> = {
+export const WORLD_BRIEF_POOLS: Record<string, BriefPool> = {
   modern: {
     scene: ["早高峰刚过的地铁口", "加班到深夜的写字楼", "城中村巷口的旧便利店", "医院走廊尽头的长椅", "雨刚停的老小区楼下"],
     situation: ["刚接手一份没人愿意接的工作", "被临时叫去顶班，连交接都没做完", "正在等一个已经迟到很久的人", "刚搬进新住处，行李还没拆", "准备结束今天的最后一件事"],
