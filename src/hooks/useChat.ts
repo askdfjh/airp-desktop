@@ -179,9 +179,15 @@ export function useChat() {
     useSessionStore.getState().activeId === sessionId, []);
   const updateMessagesForSession = useCallback((sessionId: string, update: (prev: Message[]) => Message[]) => {
     if (!isCurrentSession(sessionId)) return;
-    const next = update(messagesRef.current);
-    messagesRef.current = next;
-    setMessages(next);
+    // 用函数式 setState：基准必须取 React 里已提交的最新 messages，
+    // 不能用 messagesRef（它会被下面那个 ["messages"] 同步 effect 回填成旧快照）。
+    // 否则流式 flush 会以旧快照为底再追加增量，把中间已 flush 的那段吞掉——
+    // 表现为生成结束后正文缺一大截，刷新页面才恢复。
+    setMessages((prev) => {
+      const next = update(prev);
+      messagesRef.current = next;
+      return next;
+    });
   }, [isCurrentSession]);
   const claimTurn = useCallback((sessionId: string) => {
     if (busyRef.current) return false;
@@ -571,12 +577,15 @@ export function useChat() {
           pendingThinking = "";
           const currentThinking = finalThinking;
           updateMessagesForSession(sessionId, (prev2) => {
-            const last = prev2[prev2.length - 1];
-            if (last?.id !== placeholderMsg.id) return prev2;
+            // 按 id 定位占位消息，而不是认定它一定是最后一条：
+            // 工具占位/推荐消息一旦插在后面，认"最后一条"就会把这段增量丢掉
+            const idx = prev2.findIndex((m) => m.id === placeholderMsg.id);
+            if (idx < 0) return prev2;
             const updated = [...prev2];
-            updated[updated.length - 1] = {
-              ...last,
-              content: last.content + c,
+            const target = updated[idx];
+            updated[idx] = {
+              ...target,
+              content: target.content + c,
               thinking: currentThinking || undefined,
             };
             return updated;
