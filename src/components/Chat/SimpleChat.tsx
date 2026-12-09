@@ -31,6 +31,8 @@ import { setPendingGroupUndo } from "@/lib/groupUndo";
 import { stopCompress, runCompression } from "@/lib/contextCompress";
 import { registerPendingWrite } from "@/lib/pendingWrites";
 import { modelSupportsImages } from "@/lib/vision";
+import { modelCaps } from "@/lib/modelCaps";
+import { normalizeThinkingLevel } from "@/lib/thinkingParams";
 import { registerBackHandler } from "@/lib/androidBack";
 import { FREE_CHAT_EMPTY_TITLE, FREE_CHAT_EMPTY_SUB } from "@/components/Chat/freeChatCopy";
 import type { Message } from "@/types";
@@ -49,6 +51,7 @@ export function SimpleChat() {
   const renameGroup = useSessionStore((s) => s.renameGroup);
   const removeGroup = useSessionStore((s) => s.removeGroup);
   const setSessionWebSearch = useSessionStore((s) => s.setSessionWebSearch);
+  const setThinkingLevel = useSessionStore((s) => s.setThinkingLevel);
   const branchFromMessage = useSessionStore((s) => s.branchFromMessage);
   const targetMessageId = useSessionStore((s) => s.targetMessageId);
   const targetKeyword = useSessionStore((s) => s.targetKeyword);
@@ -240,6 +243,9 @@ export function SimpleChat() {
   const provider = providers.find((p) => p.id === activeProviderId);
   const supportsImages = modelSupportsImages(provider, activeModel);
   const toolsUnsupported = !!provider?.toolsUnsupportedModels?.includes(activeModel);
+  const thinkingSupported = !!provider && !!activeModel && modelCaps(provider, activeModel).thinking;
+  // 思考档位：旧数据按 thinkingEnabled 换算（true → auto，false → off）
+  const thinkingLevel = normalizeThinkingLevel(activeSession?.thinkingLevel ?? activeSession?.thinkingEnabled ?? true);
   const webSearchOn = activeSession
     ? activeSession.webSearchOn === undefined || activeSession.webSearchOn === null
       ? isBlank
@@ -289,21 +295,48 @@ export function SimpleChat() {
   // 对话层离开后在页面上隐藏，隐藏期间 scrollHeight 读不到真实高度，
   // 所以显式记下位置，回来时在 useLayoutEffect 里恢复（不能依赖浏览器）。
   const chatScrollMemo = useRef({ top: 0, atBottom: true, streaming: false });
+  // 上一次 effect 时是否在对话页：只在「离开」「回来」那一刻记录 / 恢复。
+  // 一直停在对话页时，开始或结束生成（streaming 变化）不能再恢复一次，
+  // 否则会把滚动拉回上次离开对话页时的位置（表现为每次回复完都跳回开局那段）。
+  const wasOnChatRouteRef = useRef(false);
+  // 用户是否还在贴着底：贴底时为 true，手动上滑就置 false；流式期间据此决定要不要跟着正文往下走
+  const followBottomRef = useRef(true);
   useLayoutEffect(() => {
     const el = scrollRef.current;
+    const wasOnChatRoute = wasOnChatRouteRef.current;
+    wasOnChatRouteRef.current = onChatRoute;
     if (!el) return;
     if (!onChatRoute) {
-      chatScrollMemo.current = {
-        top: el.scrollTop,
-        atBottom: el.scrollHeight - el.scrollTop - el.clientHeight < 120,
-        streaming,
-      };
+      if (wasOnChatRoute) {
+        chatScrollMemo.current = {
+          top: el.scrollTop,
+          atBottom: el.scrollHeight - el.scrollTop - el.clientHeight < 120,
+          streaming,
+        };
+      } else if (streaming) {
+        // 隐藏期间开始生成：回来时直接到底
+        chatScrollMemo.current.streaming = true;
+      }
       return;
     }
+    if (wasOnChatRoute) return;
     const m = chatScrollMemo.current;
     // 离开时就在底部、或者当时还在流式输出（期间可能来了新内容）→ 直接回到底部
-    el.scrollTop = m.atBottom || m.streaming ? el.scrollHeight : m.top;
+    const toBottom = m.atBottom || m.streaming;
+    el.scrollTop = toBottom ? el.scrollHeight : m.top;
+    followBottomRef.current = toBottom;
   }, [onChatRoute, streaming]);
+
+  // 记录用户是否贴着底（手动上滑即停止跟随流式内容）
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const onScroll = () => {
+      followBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+    };
+    el.addEventListener("scroll", onScroll, { passive: true });
+    return () => el.removeEventListener("scroll", onScroll);
+  }, []);
 
   // M3-6：新到的最后几条播一次进场；载入历史、切会话都不播
   useEffect(() => {
@@ -333,14 +366,20 @@ export function SimpleChat() {
     setChatBusy(streaming || busy);
   }, [streaming, busy]);
 
+  // 正文变化（含流式每帧变长）时跟进到底：只在用户还贴着底时才跟，手动上滑就不抢滚动
   useEffect(() => {
     if (loadingMessages) return;    // 对话页隐藏时滚动没有意义（高度也不对），统一交给上面的恢复逻辑
     if (!onChatRoute) return;
     const el = scrollRef.current;
     if (!el) return;
-    const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
-    if (nearBottom || streaming) stickToBottom();
-  }, [messages.length, streaming, loadingMessages, onChatRoute, stickToBottom]);
+    if (followBottomRef.current) {
+      el.scrollTop = el.scrollHeight;
+      followBottomRef.current = true;
+    } else if (streaming) {
+      // 用户已经上滑走开：保持他看的位置，不再跟随
+      return;
+    }
+  }, [messages, streaming, loadingMessages, onChatRoute]);
 
   // 生成开始就把长按残留清掉：生成中被按住的正文会留下一条待弹菜单，
   // MessageActions 在 streaming 期间不渲染，于是「输出完」那一刻弹层才冒出来（看着像自己弹的）
@@ -429,12 +468,16 @@ export function SimpleChat() {
       }
     }
     setInput("");
+    // 主动发送＝要看新内容，恢复跟随
+    followBottomRef.current = true;
     setAttachments([]);
     void sendMessage(text || "（见附件）", images.length ? images : undefined, files.length ? files : undefined);
   };
 
   const handleSuggest = (text: string) => {
     if (busy || readOnly) return;
+    // 点推荐和主动发送一样：要看新内容，恢复跟随
+    followBottomRef.current = true;
     void sendMessage(text);
   };
 
@@ -911,6 +954,11 @@ export function SimpleChat() {
         onToggleWebSearch={(on) => setSessionWebSearch(activeSession.id, on)}
         supportsImages={supportsImages}
         toolsUnsupported={toolsUnsupported}
+        thinkingSupported={thinkingSupported}
+        thinkingLevel={thinkingLevel}
+        onSetThinkingLevel={(lv) => {
+          if (activeSession) setThinkingLevel(activeSession.id, lv);
+        }}
         readOnly={readOnly}
         readOnlyVolume={volumeNo}
         onGoLatest={() => {

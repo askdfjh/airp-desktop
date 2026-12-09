@@ -1,4 +1,5 @@
 import type { ThinkingLevel } from "@/types";
+import { lookupModel } from "./modelRegistry.ts";
 
 const LEVELS: ThinkingLevel[] = ["off", "auto", "low", "medium", "high", "xhigh", "max"];
 
@@ -61,7 +62,10 @@ export const THINKING_MODEL_PATTERNS: Array<string | RegExp> = [
   "doubao-pro-thinking", "doubao-1.5-pro",
 ];
 
+/** 能不能思考：先按模型能力表（models.dev 快照 + 规则，见 modelRegistry）识别，认不出来再看上面的名字片段 */
 export function isThinkingModel(model: string): boolean {
+  const info = lookupModel(model);
+  if (info.source !== "none") return info.reasoning;
   const m = model.toLowerCase();
   return THINKING_MODEL_PATTERNS.some((p) => (typeof p === "string" ? m.includes(p) : p.test(model)));
 }
@@ -132,13 +136,16 @@ export function buildOpenAICompatThinking(input: {
   model: string;
   level: ThinkingLevel;
   mode: "auto" | "send" | "omit";
+  /** 这个模型能不能思考（含用户手动设置）；不传就按模型名判断 */
+  reasoning?: boolean;
 }): Record<string, unknown> {
   const { baseUrl, model, level, mode } = input;
+  const reasoning = input.reasoning ?? isThinkingModel(model);
   if (mode === "omit") return {};
   const host = hostOf(baseUrl);
   // DeepSeek 官方接口下所有现有模型都支持思考开关，跳过"模型名像不像思考模型"这道门，
   // 否则 deepseek-flash / deepseek-pro 这类名字会让用户选的档位被静默丢掉（R6）。
-  if (mode === "auto" && host !== "api.deepseek.com" && !isThinkingModel(model)) return {};
+  if (mode === "auto" && host !== "api.deepseek.com" && !reasoning) return {};
 
   const m = model;
 

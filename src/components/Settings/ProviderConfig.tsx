@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect, useMemo } from "react";
 import { useProviderStore } from "@/stores/providerStore";
 import { useUIStore } from "@/stores/uiStore";
-import { fetchAvailableModels } from "@/providers/openai";
+import { fetchModelsFor } from "@/providers";
 import {
   Plus, Trash2, Eye, EyeOff, Sparkles, Download, Check, ChevronDown,
   Server, Brain, Globe, Search, Bot, Settings2, Zap, Wrench, Shield, Cpu,
@@ -10,8 +10,9 @@ import {
 } from "lucide-react";
 import { writeClipboard } from "@/lib/clipboard";
 import { NarraModel, NarraCharacter, NarraWorld, NarraAppearance, NarraTools, NarraMcp, NarraData } from "@/components/icons/NarraIcon";
-import type { ProviderType, ProviderConfig } from "@/types";
+import type { ProviderType, ProviderConfig, ModelOverride } from "@/types";
 import { visionModelsOf } from "@/lib/vision";
+import { modelCaps, withModelOverride, isModelOverridden } from "@/lib/modelCaps";
 import { PRESETS, PRESET_ORDER } from "@/lib/providerPresets";
 import { applyProviderSmartDefaults } from "@/lib/smartDefaults";
 import { TabIndicator } from "@/components/motion";
@@ -282,14 +283,12 @@ function ModelsSection() {
     setFetching((s) => ({ ...s, [providerId]: true }));
     setFetchError((s) => ({ ...s, [providerId]: '' }));
     try {
-      const models = await fetchAvailableModels(p.baseUrl, p.apiKey);
+      const models = await fetchModelsFor(p);
       setFetchedModels((s) => ({ ...s, [providerId]: models }));
-      // 智能默认只补空值：fastModel / contextWindow / visionModels；当前模型失效时只切换 activeModel
+      // 智能默认只补空值：fastModel；看图 / 思考 / 上下文窗口按模型实时识别。当前模型失效时只切换 activeModel
       const smart = applyProviderSmartDefaults({ ...p, models }, p.id === activeProviderId ? activeModel : undefined);
       const patch: Partial<ProviderConfig> = {};
       if (smart.fastModel && !p.fastModel) patch.fastModel = smart.fastModel;
-      if (smart.contextWindow && !p.contextWindow) patch.contextWindow = smart.contextWindow;
-      if (smart.visionModels && (!p.visionModels || p.visionModels.length === 0)) patch.visionModels = smart.visionModels;
       if (Object.keys(patch).length > 0) updateProvider(providerId, patch);
       const needPickActive = !!smart.activeModel && (!activeModel || !models.includes(activeModel));
       if (needPickActive) {
@@ -568,7 +567,7 @@ interface ProviderDetailProps {
     models: string[]; visionModels: string[]; supportsImages: boolean; thinkingModels: string[];
     thinkingParam: "auto" | "send" | "omit"; toolsUnsupportedModels: string[];
     protocol: "openai" | "anthropic" | "gemini"; promptCaching: boolean;
-    contextWindow: number; fastModel: string;
+    contextWindow: number; fastModel: string; modelOverrides: Record<string, ModelOverride>;
   }>) => void;
   removeProvider: (id: string) => void;
   toggleModel: (providerId: string, model: string) => void;
@@ -598,6 +597,65 @@ function groupModels(models: string[]): { group: string; items: string[] }[] {
     groups[group].push(m);
   }
   return Object.entries(groups).map(([group, items]) => ({ group, items: items.sort() }));
+}
+
+/** 上下文窗口（按模型）：显示自动识别或手动值；失焦 / 回车才保存，「自动」清掉手动值 */
+function ContextWindowField({
+  provider: p, model, updateProvider,
+}: {
+  provider: ProviderConfig;
+  model: string;
+  updateProvider: ProviderDetailProps['updateProvider'];
+}) {
+  const value = modelCaps(p, model).contextWindow;
+  const overridden = isModelOverridden(p, model, 'contextWindow');
+  const [draft, setDraft] = useState(String(value));
+  useEffect(() => { setDraft(String(value)); }, [value]);
+  const commit = () => {
+    const n = Math.floor(Number(draft));
+    if (!Number.isFinite(n) || n < 1000) { setDraft(String(value)); return; }
+    updateProvider(p.id, { modelOverrides: withModelOverride(p, model, { contextWindow: n }) });
+  };
+  return (
+    <div>
+      <label style={{ fontSize: 'var(--fs-12)', fontWeight: 600, color: 'var(--seed-fg)', display: 'block', marginBottom: 8 }}>
+        上下文窗口（token）
+        <span style={{ fontWeight: 400, color: 'var(--seed-muted)', marginLeft: 6 }}>{model}</span>
+      </label>
+      <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+        <input
+          type="number"
+          min={1000}
+          step={1000}
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          onBlur={commit}
+          onKeyDown={(e) => { if (e.key === 'Enter') (e.currentTarget as HTMLInputElement).blur(); }}
+          style={{
+            flex: 1, minWidth: 0, color: 'var(--seed-fg)', background: 'var(--seed-input-bg)',
+            fontSize: 'var(--fs-12)', padding: '10px 12px', borderRadius: 14,
+            border: '1px solid var(--seed-border)', outline: 'none',
+          }}
+        />
+        {overridden && (
+          <button
+            onClick={() => updateProvider(p.id, { modelOverrides: withModelOverride(p, model, { contextWindow: null }) })}
+            title='恢复自动识别'
+            style={{
+              flexShrink: 0, height: 36, padding: '0 12px', borderRadius: 12, cursor: 'pointer',
+              border: '1px solid var(--seed-border)', background: 'transparent',
+              color: 'var(--seed-muted)', fontSize: 'var(--fs-11)',
+            }}
+          >
+            自动
+          </button>
+        )}
+      </div>
+      <div style={{ fontSize: 'var(--fs-10)', color: 'var(--seed-muted)', marginTop: 6 }}>
+        按模型自动识别，换模型会跟着变。达到窗口约 65% 时提示整理成新卷，约 80% 时本轮结束后自动整理；超过 300000 按 300000 计算。
+      </div>
+    </div>
+  );
 }
 
 /** 共享空数组：避免 `?? []` 每次渲染生成新引用，导致下游 useMemo 白算 */
@@ -925,32 +983,14 @@ function ProviderDetail({
           </div>
         </div>
 
-        {/* 上下文窗口 */}
-        <div>
-          <label style={{ fontSize: 'var(--fs-12)', fontWeight: 600, color: 'var(--seed-fg)', display: 'block', marginBottom: 8 }}>
-            上下文窗口（token）
-          </label>
-          <input
-            type="number"
-            min={1000}
-            step={1000}
-            value={p.contextWindow ?? 128000}
-            onChange={(e) => {
-              const n = Number(e.target.value);
-              updateProvider(p.id, { contextWindow: Number.isFinite(n) && n > 0 ? Math.floor(n) : 128000 });
-            }}
-            placeholder="128000"
-            style={{
-              width: '100%', color: 'var(--seed-fg)', background: 'var(--seed-input-bg)',
-              fontSize: 'var(--fs-12)', padding: '10px 12px', borderRadius: 14,
-              border: '1px solid var(--seed-border)', outline: 'none',
-            }}
-          />
-          <div style={{ fontSize: 'var(--fs-10)', color: 'var(--seed-muted)', marginTop: 6 }}>
-            达到窗口约 65% 时提示整理成新卷（不拦截发送），约 80% 时本轮结束后自动整理
-            （给正文输出与摘要请求留 20% 余量）。默认 128000；超过 300000 一律按 300000 计算。
-          </div>
-        </div>
+        {/* 上下文窗口：按模型识别，这里显示 / 修改的是当前模型 */}
+        {(() => {
+          const ctxModel =
+            activeProviderId === p.id && activeModel && p.models.includes(activeModel) ? activeModel : (p.models[0] ?? '');
+          return ctxModel ? (
+            <ContextWindowField key={p.id + '|' + ctxModel} provider={p} model={ctxModel} updateProvider={updateProvider} />
+          ) : null;
+        })()}
 
         {/* Models Section */}
         <div>
@@ -970,8 +1010,8 @@ function ProviderDetail({
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
               <button
-                onClick={() => updateProvider(p.id, { visionModels: [] })}
-                title='清除全部视觉标记'
+                onClick={() => updateProvider(p.id, { visionModels: [], modelOverrides: {} })}
+                title='清除手动标记，全部按模型自动识别'
                 style={{
                   width: 24, height: 24, borderRadius: 6, border: 'none', cursor: 'pointer',
                   background: 'transparent', color: 'var(--seed-muted)',
@@ -1080,9 +1120,9 @@ function ProviderDetail({
                           <button
                             onClick={(e) => {
                               e.stopPropagation();
-                              const vm = visionModelsOf(p);
-                              const has = vm.includes(m);
-                              updateProvider(p.id, { visionModels: has ? vm.filter((x) => x !== m) : [...vm, m] });
+                              updateProvider(p.id, {
+                                modelOverrides: withModelOverride(p, m, { vision: !modelCaps(p, m).vision }),
+                              });
                             }}
                             title={visionModels.includes(m) ? '该模型支持图片，点击取消' : '点击标记为支持图片'}
                             style={{
@@ -1095,6 +1135,27 @@ function ProviderDetail({
                           >
                             <Image size={10} />
                           </button>
+                          {(() => {
+                            const th = modelCaps(p, m).thinking;
+                            return (
+                              <button
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  updateProvider(p.id, { modelOverrides: withModelOverride(p, m, { thinking: !th }) });
+                                }}
+                                title={th ? '该模型支持思考，点击取消' : '点击标记为支持思考'}
+                                style={{
+                                  width: 20, height: 20, borderRadius: 4, border: 'none', cursor: 'pointer',
+                                  background: 'transparent',
+                                  color: th ? 'var(--seed-accent)' : 'var(--seed-muted)',
+                                  display: 'flex', alignItems: 'center', justifyContent: 'center',
+                                  opacity: th ? 1 : 0.45,
+                                }}
+                              >
+                                <Brain size={10} />
+                              </button>
+                            );
+                          })()}
                           <button
                             onClick={(e) => {
                               e.stopPropagation();

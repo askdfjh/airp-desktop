@@ -312,11 +312,10 @@ export async function connectProvider(
       apiKey,
       baseUrl: keyCheck.baseUrl,
       models: modelList,
-      visionModels: defaults?.visionModels ?? [],
+      visionModels: [],
       thinkingModels: preset ? [...preset.thinkingModels] : [],
       protocol,
       fastModel: defaults?.fastModel,
-      contextWindow: defaults?.contextWindow,
     };
     store.addProvider(newProvider);
   }

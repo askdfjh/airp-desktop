@@ -1,9 +1,20 @@
 import { useEffect, useRef, useState } from "react";
-import { Plus, ArrowUp, Square, Image as ImageIcon, FileText, Globe, Check, X } from "lucide-react";
+import { Plus, ArrowUp, Square, Image as ImageIcon, FileText, Globe, Check, X, Brain } from "lucide-react";
 import { AttachmentPicker, type Attachment } from "./AttachmentPicker";
 import { fitTextarea } from "@/lib/autoGrow";
 import { keyboardInset, subscribeKeyboard } from "@/lib/motion/keyboardInset";
 import { Popover, Sheet } from "@/components/motion";
+import { THINKING_LEVELS, type ThinkingLevel } from "@/types";
+
+const THINKING_LABEL: Record<ThinkingLevel, string> = {
+  off: "关闭",
+  auto: "自动",
+  low: "低",
+  medium: "中",
+  high: "高",
+  xhigh: "很高",
+  max: "最高",
+};
 
 /**
  * 对话页底栏（规范 UI4-3）：常驻只有「+」、输入框、发送/停止。
@@ -23,6 +34,9 @@ export function Composer({
   onToggleWebSearch,
   supportsImages,
   toolsUnsupported,
+  thinkingSupported,
+  thinkingLevel,
+  onSetThinkingLevel,
   readOnly,
   readOnlyVolume,
   onGoLatest,
@@ -40,6 +54,10 @@ export function Composer({
   onToggleWebSearch: (on: boolean) => void;
   supportsImages: boolean;
   toolsUnsupported: boolean;
+  /** 当前模型能不能思考；不能就不显示「思考」这一项 */
+  thinkingSupported: boolean;
+  thinkingLevel: ThinkingLevel;
+  onSetThinkingLevel: (level: ThinkingLevel) => void;
   readOnly: boolean;
   readOnlyVolume: number;
   onGoLatest: () => void;
@@ -51,6 +69,8 @@ export function Composer({
   // UI6-5：Android 上「+」菜单用底部弹层，返回键先关菜单；支持下滑关闭
   const isAndroid = typeof navigator !== "undefined" && /Android/i.test(navigator.userAgent);
   const plusBtnRef = useRef<HTMLButtonElement>(null);
+  // 思考档位：在「+」菜单里展开，不单独占输入框的位置
+  const [levelsOpen, setLevelsOpen] = useState(false);
 
   useEffect(() => {
     let timer = 0;
@@ -84,8 +104,9 @@ export function Composer({
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Escape") {
-      if (menuOpen) {
+      if (menuOpen || levelsOpen) {
         setMenuOpen(false);
+        setLevelsOpen(false);
         e.preventDefault();
         return;
       }
@@ -114,6 +135,23 @@ export function Composer({
     const btn = pickerRef.current?.querySelector<HTMLButtonElement>(`[data-pick="${kind}"]`);
     btn?.click();
   };
+
+  const levelItems = THINKING_LEVELS.map((lv) => (
+    <button
+      key={lv}
+      type="button"
+      role="menuitemradio"
+      aria-checked={lv === thinkingLevel}
+      className={"nx-thinkchip" + (lv === thinkingLevel ? " on" : "")}
+      onClick={() => {
+        onSetThinkingLevel(lv);
+        setLevelsOpen(false);
+        setMenuOpen(false);
+      }}
+    >
+      {THINKING_LABEL[lv]}
+    </button>
+  ));
 
   const plusMenuItems = (
     <>
@@ -158,6 +196,30 @@ export function Composer({
         </span>
         {!toolsUnsupported && webSearchOn && <Check size={14} className="nx-plusitem-check" />}
       </button>
+      {thinkingSupported && (
+        <>
+          <button
+            type="button"
+            className={"nx-plusitem" + (thinkingLevel !== "off" ? " on" : "")}
+            aria-expanded={levelsOpen}
+            onClick={() => setLevelsOpen((v) => !v)}
+          >
+            <Brain size={15} />
+            <span className="nx-plusitem-body">
+              <span className="nx-plusitem-t">思考</span>
+              <span className="nx-plusitem-note">
+                {THINKING_LABEL[thinkingLevel]}
+              </span>
+            </span>
+            {thinkingLevel !== "off" && !levelsOpen && <Check size={14} className="nx-plusitem-check" />}
+          </button>
+          {levelsOpen && (
+            <div className="nx-thinkgrid" role="group" aria-label="思考档位">
+              {levelItems}
+            </div>
+          )}
+        </>
+      )}
     </>
   );
 
@@ -216,14 +278,17 @@ export function Composer({
             aria-label="添加附件或联网"
             aria-expanded={menuOpen}
             disabled={busy}
-            onClick={() => setMenuOpen((v) => !v)}
+            onClick={() => {
+              setLevelsOpen(false);
+              setMenuOpen((v) => !v);
+            }}
           >
             <Plus size={20} />
           </button>
           {isAndroid ? (
             <Sheet
               open={menuOpen}
-              onClose={() => setMenuOpen(false)}
+              onClose={() => { setMenuOpen(false); setLevelsOpen(false); }}
               className="nx-plusmenu nx-plusmenu--sheet"
               maskClassName="nx-plusmask"
               role="menu"
@@ -233,14 +298,14 @@ export function Composer({
           ) : (
             <Popover
               open={menuOpen}
-              onClose={() => setMenuOpen(false)}
+              onClose={() => { setMenuOpen(false); setLevelsOpen(false); }}
               anchor={plusBtnRef.current}
               prefer="up"
               maxWidth={320}
               surface={false}
-              contentStyle={{ padding: 0, background: "transparent", border: "none", boxShadow: "none" }}
+              contentStyle={{ padding: 0, background: "transparent", border: "none", boxShadow: "none", width: 248 }}
             >
-              <div className="nx-plusmenu nr-mo-surface" onMouseDown={(e) => e.stopPropagation()}>
+              <div className="nx-plusmenu nx-plusmenu--pop nr-mo-surface" onMouseDown={(e) => e.stopPropagation()}>
                 {plusMenuItems}
               </div>
             </Popover>

@@ -2,7 +2,6 @@ import { useState } from "react";
 import { useProviderStore } from "@/stores/providerStore";
 import { PRESETS, PRESET_ORDER } from "@/lib/providerPresets";
 import { PresetIcon } from "@/components/Settings/ProviderConfig";
-import { inferVisionModels } from "@/lib/vision";
 import { applyProviderSmartDefaults } from "@/lib/smartDefaults";
 import type { ProviderConfig, ProviderType } from "@/types";
 
@@ -201,18 +200,16 @@ export function WelcomeApiSetup({
       apiKey: key,
       baseUrl: url,
       models,
-      // 按模型名自动推断视觉能力（qwen-vl/gpt-4o/gemini/claude 等），可在设置中手动勾选调整
-      visionModels: inferVisionModels(models),
+      // 看图 / 思考 / 上下文窗口按模型实时识别（lib/modelCaps），这里不再写名单
+      visionModels: [],
       thinkingModels: [],
     };
-    // 智能默认：正文模型 / 快速模型 / 上下文窗口（当前模型为空或已不在列表里时才算失效）
+    // 智能默认：正文模型 / 快速模型（当前模型为空或已不在列表里时才算失效）
     const preferred = autoModel && models.includes(autoModel) ? autoModel : models[0];
     const smart = applyProviderSmartDefaults(draft, preferred);
     addProvider({
       ...draft,
       ...(smart.fastModel ? { fastModel: smart.fastModel } : {}),
-      ...(smart.contextWindow ? { contextWindow: smart.contextWindow } : {}),
-      ...(smart.visionModels && smart.visionModels.length > 0 ? { visionModels: smart.visionModels } : {}),
     });
     setActiveProvider(newId);
     setActiveModel(smart.activeModel || preferred);

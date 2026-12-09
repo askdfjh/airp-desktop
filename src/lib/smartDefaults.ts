@@ -1,5 +1,5 @@
 import type { ProviderConfig, ProviderType } from "@/types";
-import { inferVisionModels } from "./vision.ts";
+import { lookupModel } from "./modelRegistry.ts";
 
 /**
  * 智能默认：把"要用户手动判断"的事交给程序（规划第 6 节）。
@@ -18,17 +18,6 @@ export const STORY_MODEL_PRIORITY: string[] = [
   "qwen-max*",
   "glm-4.6*",
   "kimi-k2*",
-];
-
-/** 上下文窗口对照表（初值，按各服务商官方文档核对；查不到就偏小） */
-export const CONTEXT_WINDOW_TABLE: Array<{ pattern: RegExp; tokens: number }> = [
-  { pattern: /claude/i, tokens: 200_000 },
-  { pattern: /gemini-2\.5|gemini-2\.0/i, tokens: 1_000_000 },
-  { pattern: /gpt-4o/i, tokens: 128_000 },
-  { pattern: /deepseek/i, tokens: 64_000 },
-  { pattern: /qwen-plus/i, tokens: 131_072 },
-  { pattern: /glm-4/i, tokens: 128_000 },
-  { pattern: /kimi-k2/i, tokens: 128_000 },
 ];
 
 /** 查不到时的兜底窗口（主流 128K） */
@@ -102,24 +91,9 @@ export function pickProbeModel(models: string[], storyModel: string): string {
   return candidates[0] ?? storyModel ?? "";
 }
 
-/** 猜上下文窗口：先从模型名解析 8k/32k/128k/1m → 查对照表 → 兜底 128000 */
+/** 猜上下文窗口：按模型能力表识别（models.dev 快照 → 规则 → 名字里的 32k/1m → 模型族），都认不出就 128000 */
 export function guessContextWindow(model: string): number {
-  const name = (model || "").toLowerCase();
-  const kMatch = name.match(/(\d+)\s*k\b/);
-  if (kMatch) {
-    const tokens = Number(kMatch[1]) * 1000;
-    if (tokens > 0) return tokens;
-  }
-  // 1m / 2m …（避免把 "1mb" 之类误判；只认单独的 m）
-  const mMatch = name.match(/(\d+(?:\.\d+)?)\s*m\b/);
-  if (mMatch) {
-    const tokens = Math.round(Number(mMatch[1]) * 1_000_000);
-    if (tokens > 0) return tokens;
-  }
-  for (const { pattern, tokens } of CONTEXT_WINDOW_TABLE) {
-    if (pattern.test(name)) return tokens;
-  }
-  return DEFAULT_CONTEXT_WINDOW;
+  return lookupModel(model).contextWindow ?? DEFAULT_CONTEXT_WINDOW;
 }
 
 /**
@@ -148,15 +122,7 @@ export function applyProviderSmartDefaults(
     if (fast) patch.fastModel = fast;
   }
 
-  // 3. 上下文窗口：为空或非法时按模型名推断
-  if (!(typeof p.contextWindow === "number" && p.contextWindow > 0)) {
-    patch.contextWindow = guessContextWindow(referenceModel);
-  }
-
-  // 4. 视觉能力：为空时按模型名推断
-  if (!Array.isArray(p.visionModels) || p.visionModels.length === 0) {
-    patch.visionModels = inferVisionModels(models);
-  }
+  // 上下文窗口 / 看图 / 思考不再写进服务商：按当前模型实时识别（lib/modelCaps）
 
   return { ...patch, activeModel: nextActiveModel };
 }

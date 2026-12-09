@@ -125,6 +125,8 @@ export interface ChatStreamOptions {
   thinkingParam?: "auto" | "send" | "omit";
   /** 已确认「工具 + 思考」不能同时开启的模型：带工具请求直接发 off 映射 */
   thinkingWithToolsUnsupportedModels?: string[];
+  /** 这个模型能不能思考（含手动设置）；不传按模型名判断 */
+  modelThinking?: boolean;
   /** 降级重试成功后回调：用于把服务商能力写回配置 */
   onDegraded?: (result: {
     toolsOmitted: boolean;
@@ -165,7 +167,13 @@ export async function* chatStream(
     let fields: Record<string, unknown> = {};
     if (!omitThinking) {
       // B2：按服务商/模型族映射；off 也要发关闭参数（sceneAnalyzer 用 send + off 关思考）
-      fields = buildOpenAICompatThinking({ baseUrl, model, level: effectiveLevel, mode: thinkingMode });
+      fields = buildOpenAICompatThinking({
+        baseUrl,
+        model,
+        level: effectiveLevel,
+        mode: thinkingMode,
+        reasoning: options?.modelThinking,
+      });
     }
 
     // 是否把 assistant 的 reasoning_content 带回上游（DeepSeek 工具往返必须带，否则 400）：

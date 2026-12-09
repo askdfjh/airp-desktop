@@ -12,6 +12,7 @@
         "build": "tsc && vite build",
         "lint": "eslint src",
         "test": "node scripts/test.mjs",
+        "update:models": "node scripts/update-model-catalog.mjs",
         "typecheck": "tsc --noEmit",
         "tauri": "tauri",
         "tauri:dev": "tauri dev --config src-tauri/tauri.conf.dev.json",

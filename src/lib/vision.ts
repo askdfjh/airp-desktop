@@ -1,43 +1,28 @@
 import type { ProviderConfig } from "@/types";
+import type { ModelCapsProvider } from "./modelCaps.ts";
+import { modelCaps } from "./modelCaps.ts";
+import { lookupModel } from "./modelRegistry.ts";
 
 /**
- * 视觉（图片）模型能力判断
- *
- * 设计：视觉能力为「模型级」——visionModels 数组精确列出支持图片输入的模型。
- * 兼容旧数据：旧版本只有 provider 级 supportsImages 布尔开关，没有模型列表。
- *   - supportsImages=true（旧）→ 该 provider 全部模型视为支持（保持旧行为，不丢功能）
- *   - supportsImages=false / 未定义（旧）→ 不自动支持，需在设置中手动勾选
+ * 视觉（图片）能力判断：按模型识别（lib/modelRegistry：models.dev 快照 + 规则），
+ * 用户在设置里手动改过的以手动为准（provider.modelOverrides），旧版 visionModels 名单里有的也算。
  */
 
-// 视觉模型名推断（仅用于新建 provider 时预填默认值，最终以手动勾选为准；
-// 保守匹配，只标很有把握支持视觉的模型，避免误标文本模型导致传图后 API 报错）
-const VISION_RE =
-  /(?:^|[\W_])(?:vl|vision)(?:$|[\W_])|\b(?:gemini|gemma-3|llava)\b|internvl\d*|claude-(?:3|4|5|opus|sonnet)|\b4o\b|gpt-5(?!\.\d+-codex)|\bglm-4v\b/i;
+type VisionProvider = ModelCapsProvider & Partial<Pick<ProviderConfig, "models">>;
 
-/** 从模型列表推断哪些模型支持视觉（用于新建 provider 时预填默认值） */
+/** 从模型列表里挑出能看图的（只按模型名，不看手动设置） */
 export function inferVisionModels(models: string[]): string[] {
-  return models.filter((m) => VISION_RE.test(m));
+  return (models ?? []).filter((m) => lookupModel(m).vision);
 }
 
-/**
- * 归一化：返回 provider 的视觉模型列表。
- * 新数据直接用 visionModels；旧数据（无 visionModels，只有 supportsImages）按模型名推断，
- * 不再"全部保留"——避免把 deepseek-v4-flash 这类文本模型误标为视觉。
- */
-export function visionModelsOf(
-  provider: Pick<ProviderConfig, "models" | "visionModels" | "supportsImages"> | undefined,
-): string[] {
+/** 服务商下能看图的模型（含手动设置） */
+export function visionModelsOf(provider: VisionProvider | null | undefined): string[] {
   if (!provider) return [];
-  if (Array.isArray(provider.visionModels)) return provider.visionModels;
-  // 旧数据兼容：按模型名推断（无论旧 supportsImages 是 true 还是 false）
-  return inferVisionModels(provider.models || []);
+  return (provider.models ?? []).filter((m) => modelCaps(provider, m).vision);
 }
 
 /** 当前选中模型是否支持图片上传 */
-export function modelSupportsImages(
-  provider: Pick<ProviderConfig, "models" | "visionModels" | "supportsImages"> | undefined,
-  model: string,
-): boolean {
+export function modelSupportsImages(provider: VisionProvider | null | undefined, model: string): boolean {
   if (!provider || !model) return false;
-  return visionModelsOf(provider).includes(model);
+  return modelCaps(provider, model).vision;
 }

@@ -1,5 +1,6 @@
 import type { ChatStreamChunk, ProviderConfig, ThinkingLevel, ToolDefinition } from "@/types";
 import { normalizeThinkingLevel } from "@/lib/thinkingParams";
+import { modelCaps } from "@/lib/modelCaps";
 import { chatStream, fetchAvailableModels, type ApiMessage, type ChatStreamOptions } from "./openai";
 import { chatStreamAnthropic, fetchAnthropicModels } from "./anthropic";
 import { chatStreamGemini, fetchGeminiModels } from "./gemini";
@@ -18,6 +19,9 @@ export interface StreamProviderRef {
   thinkingParam?: ProviderConfig["thinkingParam"];
   promptCaching?: ProviderConfig["promptCaching"];
   thinkingWithToolsUnsupportedModels?: string[];
+  /** 判断「这个模型能不能思考」用：手动设置 + 旧名单（见 lib/modelCaps） */
+  modelOverrides?: ProviderConfig["modelOverrides"];
+  thinkingModels?: string[];
 }
 
 export interface StreamChatRequest {
@@ -48,6 +52,11 @@ export function resolveProtocol(provider: { protocol?: ProviderProtocol }): Prov
 export async function* streamChat(req: StreamChatRequest): AsyncGenerator<ChatStreamChunk> {
   const protocol = resolveProtocol(req.provider);
   const level = normalizeThinkingLevel(req.thinking);
+  // 模型能不能思考：自动模式（默认）下认不出能思考的模型不发思考参数；
+  // OpenAI 兼容交给 buildOpenAICompatThinking 判断，Claude / Gemini 原生直接按关闭处理
+  const modelThinking = modelCaps(req.provider, req.model).thinking;
+  const thinkingMode = req.options?.thinkingParam ?? req.provider.thinkingParam ?? "auto";
+  const nativeLevel: ThinkingLevel = thinkingMode === "auto" && !modelThinking ? "off" : level;
 
   if (protocol === "openai") {
     yield* chatStream(
@@ -62,6 +71,7 @@ export async function* streamChat(req: StreamChatRequest): AsyncGenerator<ChatSt
       {
         ...req.options,
         thinkingWithToolsUnsupportedModels: req.provider.thinkingWithToolsUnsupportedModels,
+        modelThinking,
       },
     );
     return;
@@ -73,7 +83,7 @@ export async function* streamChat(req: StreamChatRequest): AsyncGenerator<ChatSt
       model: req.model,
       baseUrl: req.provider.baseUrl,
       apiKey: req.provider.apiKey,
-      thinking: level,
+      thinking: nativeLevel,
       tools: req.tools,
       signal: req.signal,
       params: req.params,
@@ -92,7 +102,7 @@ export async function* streamChat(req: StreamChatRequest): AsyncGenerator<ChatSt
       model: req.model,
       baseUrl: req.provider.baseUrl,
       apiKey: req.provider.apiKey,
-      thinking: level,
+      thinking: nativeLevel,
       tools: req.tools,
       signal: req.signal,
       params: req.params,

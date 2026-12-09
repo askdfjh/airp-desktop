@@ -29,7 +29,7 @@ export interface ProviderConfig {
   promptCaching?: boolean;
   /** 已确认「工具 + 思考」不能同时开启的模型（降级成功后写入） */
   thinkingWithToolsUnsupportedModels?: string[];
-  /** 支持视觉/图片输入的模型列表（模型级精确控制）。undefined = 旧数据，需走兼容逻辑 */
+  /** @deprecated 旧版「支持图片」名单，只读兼容：里面有的模型算能看图。新的手动设置写在 modelOverrides */
   visionModels?: string[];
   /** @deprecated 旧版服务商级开关，仅用于旧数据兼容，新数据一律用 visionModels */
   supportsImages?: boolean;
@@ -38,10 +38,19 @@ export interface ProviderConfig {
   thinkingParam?: "auto" | "send" | "omit";
   /** 已确认不支持 tools/function calling 的模型（降级成功后记录，后续不再发送 tools） */
   toolsUnsupportedModels?: string[];
-  /** 模型上下文窗口（token），用于控制压缩阈值；未配置按模型名推断（见 smartDefaults） */
+  /** @deprecated 旧版整个服务商共用的上下文窗口；现在按模型识别（lib/modelCaps），只在模型认不出窗口时兜底 */
   contextWindow?: number;
   /** 后台场景分析用的快速模型（获取模型列表时自动挑选；为空表示跟随正文模型） */
   fastModel?: string;
+  /** 按模型手动改过的能力（看图 / 思考 / 上下文窗口）；没写的项按模型名自动识别，见 lib/modelCaps */
+  modelOverrides?: Record<string, ModelOverride>;
+}
+
+/** 单个模型的手动能力设置；缺的项走自动识别 */
+export interface ModelOverride {
+  vision?: boolean;
+  thinking?: boolean;
+  contextWindow?: number;
 }
 
 export interface AttachedFile {

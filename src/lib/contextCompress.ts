@@ -8,7 +8,7 @@ import { useSessionStore } from "@/stores/sessionStore";
 import { useUIStore, surfaceAiBlocker } from "@/stores/uiStore";
 import { useWorldStore } from "@/stores/worldStore";
 import { bg } from "./bg";
-import { guessContextWindow } from "./smartDefaults";
+import { modelCaps } from "./modelCaps";
 
 import {
   KEEP_RECENT,
@@ -36,13 +36,11 @@ export {
   computeCompressWindow,
 };
 
-/** 读取当前模型配置的上下文窗口；未配置时按模型名推断（smartDefaults 对照表），并封顶 300K */
+/** 当前模型的上下文窗口：手动设置优先，否则按模型识别（lib/modelCaps），并封顶 300K */
 export function getContextWindowTokens(): number {
   const ps = useProviderStore.getState();
   const p = ps.providers.find((x) => x.id === ps.activeProviderId);
-  const v = p?.contextWindow;
-  const raw = typeof v === "number" && v > 0 ? v : guessContextWindow(ps.activeModel);
-  return capContextWindow(raw);
+  return capContextWindow(modelCaps(p, ps.activeModel).contextWindow);
 }
 /** 压缩超时（毫秒） */
 export const COMPRESS_TIMEOUT_MS = 90_000;

@@ -1815,6 +1815,15 @@ body {
   padding: 5px;
   border-radius: 14px;
 }
+/* 桌面浮层（Popover）里定位由外壳负责：菜单自己改成静态流式元素，
+   否则外壳是 0 高的裁剪盒，菜单会被裁掉、点不到（表现为“没底色+点不动”） */
+.nx-plusmenu--pop {
+  position: static;
+  left: auto;
+  bottom: auto;
+  z-index: auto;
+  width: 100%;
+}
 /* 菜单项：图标 + 文案，附加说明放在文案下面一行，左对齐；右侧只留勾选标记 */
 .nx-plusitem {
   display: flex;
@@ -2741,3 +2750,30 @@ body {
 .nx-msg-menu--sheet [tabindex='-1']:focus, .nx-ctx--sheet [tabindex='-1']:focus { outline: none; }
 
 .nx-row-t-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* 「+」菜单里的思考档位：展开成两行小格，不再单独占输入区 */
+.nx-thinkgrid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  padding: 2px 9px 8px;
+}
+.nx-thinkchip {
+  min-width: 0;
+  padding: 6px 6px;
+  border: 1px solid var(--nr-line-soft);
+  border-radius: 9px;
+  background: var(--nr-surface-2);
+  color: var(--nr-ink-2);
+  font-family: var(--nr-ui);
+  font-size: 12px;
+  line-height: 1.3;
+  text-align: center;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.nx-thinkchip.on {
+  border-color: var(--nr-accent);
+  background: var(--nr-accent-soft);
+  color: var(--nr-accent);
+}
