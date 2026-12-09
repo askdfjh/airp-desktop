@@ -70,8 +70,9 @@ export const WORLD_FOUNDATIONS: WorldFoundation[] = [
   },
   {
     id: "apocalypse",
-    label: "末世",
-    description: "灾变之后的资源枯竭、秩序崩塌与生存优先的通用底座。",
+    label: "废土",
+    description: "灾变之后的地表：资源枯竭、秩序崩塌、聚居地与拾荒。",
+    builtinBookId: "wb-builtin-apocalypse",
     aliases: ["末世", "废土", "灾变", "末日", "丧尸"],
   },
   {
