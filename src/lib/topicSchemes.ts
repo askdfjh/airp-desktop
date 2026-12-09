@@ -121,6 +121,9 @@ export const TOPIC_SCHEMES: TopicScheme[] = [
       { id: "bounty", name: "王国悬赏", focus: "系统发布悬赏：活捉边境的独角兽，赏金足够还清原身的债。", tags: ["悬赏", "任务"], bases: ["otherworld"], audiences: ["male"] },
       { id: "blackcard", name: "拍卖行黑卡", focus: "系统送他一张没有余额的黑卡，并警告：用错一次就永久解绑。", tags: ["拍卖", "限制"], bases: ["otherworld"], audiences: ["male"] },
       { id: "jiansign", name: "剑庐签到", focus: "系统让他每天到剑庐签到，第十天时，剑庐里那把无人能拔的古剑裂开了一道缝。", tags: ["签到", "机缘"], bases: ["cultivation"], audiences: ["male"] },
+      { id: "sect", name: "破落宗主", focus: "系统让他接手一个只剩三个弟子的破落宗门，第一个任务：七天内招满十个弟子，否则宗门解散。", tags: ["宗门", "任务"], bases: ["cultivation"], audiences: ["male"] },
+      { id: "villain", name: "反派任务", focus: "系统判定他是这本书的反派，任务要他当众羞辱刚入门的天才，而那人是他唯一的朋友。", tags: ["反派", "抉择"], bases: ["cultivation"], audiences: ["male"] },
+      { id: "baishi", name: "拜师任务", focus: "系统要求他七天内拜入内门长老门下，而那位长老刚下令把他逐出宗门。", tags: ["拜师", "任务"], bases: ["cultivation"], audiences: ["male"] },
       { id: "dorm", name: "面板落在宗门", focus: "系统在宗门女弟子寮房上线，第一任务是三天内找到一件丢了的法器，而师姐们都在试探她。", tags: ["任务", "宗门"], bases: ["cultivation"], audiences: ["female"] },
       { id: "lingshan", name: "灵膳任务", focus: "系统要求她做出让掌门满意的灵膳，第一份食材就被厨房管事掉包。", tags: ["灵膳", "任务"], bases: ["cultivation"], audiences: ["female"] },
       { id: "dantest", name: "炼丹考核", focus: "女弟子炼丹考核，系统提示她丹方里有一味药被换成了毒草。", tags: ["炼丹", "危机"], bases: ["cultivation"], audiences: ["female"] },
@@ -289,6 +292,12 @@ export const TOPIC_SCHEMES: TopicScheme[] = [
       { id: "servant", name: "将军府杂役", focus: "将军府最底层杂役，被当众罚跪时，他看见自己腰间的剑鞘亮了一瞬。", tags: ["杂役", "觉醒"], bases: ["ancient"] },
       { id: "apprentice", name: "镖局学徒", focus: "镖局学徒第一趟镖就遇上山匪，他攥着师父给的半卷刀谱站到了最前面。", tags: ["学徒", "镖局"], bases: ["ancient"] },
       { id: "wuju", name: "科举武试", focus: "武举考试第一轮就遇上主考官的刁难，他必须在一炷香里证明自己。", tags: ["武举", "证明"], bases: ["ancient"] },
+      { id: "lingroot", name: "废灵根除名", focus: "宗门测灵根，他被判废灵根、当众除名，测灵石却在他转身时裂开一道缝。", tags: ["测灵根", "除名"], bases: ["cultivation"] },
+      { id: "dregs", name: "药渣里的药力", focus: "外门杂役每天倒药渣，他发现残渣里的药力只有自己能吸收，管事正要把这份差事换给别人。", tags: ["药渣", "杂役"], bases: ["cultivation"] },
+      { id: "zhujidan", name: "被夺的筑基丹", focus: "师兄当众夺走他拿命换来的筑基丹，三日后就是外门考核，过不了就被逐下山。", tags: ["筑基丹", "考核"], bases: ["cultivation"] },
+      { id: "debt", name: "坊市欠债", focus: "欠了坊市三块灵石的债，债主带人堵在门口，他手里只有一卷看不懂的残缺功法。", tags: ["欠债", "坊市"], bases: ["cultivation"] },
+      { id: "clan", name: "祠堂除名", focus: "家族嫌他资质差要把他从族谱除名，族老的判词念到一半，祠堂里那盏祖灯忽然亮了。", tags: ["祠堂", "族谱"], bases: ["cultivation"] },
+      { id: "bait", name: "秘境诱饵", focus: "几个世家子弟拉他进秘境当探路的诱饵，第一道禁制前，他们把他推了出去。", tags: ["秘境", "诱饵"], bases: ["cultivation"] },
     ],
   },
   {
@@ -310,6 +319,12 @@ export const TOPIC_SCHEMES: TopicScheme[] = [
       { id: "fortune", name: "天桥下算命摊", focus: "天桥下摆摊算命的年轻人，第一单算出客人三日后有血光之灾，客人转头叫来了一队人。", tags: ["算命", "隐藏"], bases: ["modern"] },
       { id: "guard", name: "保安队长", focus: "全公司最没存在感的保安队长，直到大厦停电那夜，监控拍到他在顶楼徒手制服入侵者。", tags: ["隐藏", "碾压"], bases: ["modern"] },
       { id: "bookshop", name: "旧书店老板", focus: "巷口旧书店老板被邻居当普通人使唤，直到一场拍卖会上他随手举牌买下失传的古卷。", tags: ["旧书店", "深藏"], bases: ["modern"] },
+      { id: "sweeper", name: "扫地三百年", focus: "他在宗门扫了三百年地，掌门换了七任没人认得他，今天魔修杀上了山门。", tags: ["扫地", "山门"], bases: ["cultivation"] },
+      { id: "seal", name: "封印最后一层", focus: "他自封修为隐居山村，村口来了一伙抢孩子炼药的修士，封印只剩最后一层。", tags: ["封印", "山村"], bases: ["cultivation"] },
+      { id: "master", name: "要见他师父", focus: "新收的徒弟被别宗欺负，对方长老放话要见他师父，而他只是个守藏经阁的炼气期。", tags: ["师父", "藏经阁"], bases: ["cultivation"] },
+      { id: "qilian", name: "炼气期第一万层", focus: "所有人都笑他卡在炼气期，宗门大比抽签，他的对手是金丹真传。", tags: ["炼气期", "大比"], bases: ["cultivation"] },
+      { id: "stopped", name: "下山第一天", focus: "他压了千年境界不敢渡劫，下山历练第一天就有世家小辈拦路要他磕头。", tags: ["下山", "世家"], bases: ["cultivation"] },
+      { id: "jianshi", name: "当剑侍", focus: "仙帝转世重修，刚入外门就被安排给内门弟子当剑侍，那人的佩剑认出了他。", tags: ["剑侍", "转世"], bases: ["cultivation"] },
     ],
   },
   {
@@ -343,7 +358,7 @@ export const TOPIC_SCHEMES: TopicScheme[] = [
     description: "操盘、布局、代理人和信息差。",
     entryHints: ["操盘", "布局", "代理人", "信息差"],
     openingSeeds: [
-      { id: "proxy", name: "代理人第一次出手", focus: "主角不露面，只让代理人执行第一步布局。", tags: ["代理", "布局"] },
+      { id: "proxy", name: "代理人第一次出手", focus: "主角不露面，只让代理人去执行第一步布局，而对方已经开始试探。", tags: ["代理", "布局"] },
       { id: "rumor", name: "一条消息引爆局势", focus: "主角放出一条看似普通的信息，暗中推动多方反应。", tags: ["信息差", "操盘"] },
       { id: "board", name: "棋盘刚刚摆开", focus: "各方都以为自己在主动，只有主角知道第一枚棋子已经落位。", tags: ["幕后", "棋局"] },
       { id: "teahouse", name: "茶楼听墙", focus: "不起眼的茶楼里，他每天听各路消息贩子闲谈，第一条布局就从一句闲话开始。", tags: ["情报", "布局"], bases: ["ancient"] },
@@ -387,7 +402,7 @@ export const TOPIC_SCHEMES: TopicScheme[] = [
     openingSeeds: [
       { id: "deal", name: "关键合同前夜", focus: "主角面对一份看似优厚的合同，却知道里面藏着未来的陷阱。", tags: ["合同", "判断"] },
       { id: "pitch", name: "融资路演", focus: "主角站上路演台，投资人只给三分钟证明价值。", tags: ["创业", "资源"] },
-      { id: "office", name: "职场背锅现场", focus: "项目事故爆发，所有证据都指向主角。", tags: ["职场", "反击"] },
+      { id: "office", name: "职场背锅现场", focus: "项目事故突然爆发，所有证据都指向主角，明天就要交调查结论。", tags: ["职场", "反击"] },
     ],
   },
   {
@@ -417,7 +432,7 @@ export const TOPIC_SCHEMES: TopicScheme[] = [
     entryHints: ["家族", "婚姻", "礼制", "主母", "位分", "权力"],
     openingSeeds: [
       { id: "tea", name: "请安茶盏", focus: "第一次请安时，茶盏、座次和称呼都暗藏陷阱。", tags: ["礼制", "陷阱"] },
-      { id: "marriage", name: "婚事被议", focus: "长辈当众议定女主婚事，却没有问她一句。", tags: ["婚姻", "家族"] },
+      { id: "marriage", name: "婚事被议", focus: "长辈当众议定女主婚事，从头到尾没有问她一句愿不愿意。", tags: ["婚姻", "家族"] },
       { id: "ledger", name: "账本缺口", focus: "主母让女主查账，第一本账册就有明显缺口。", tags: ["掌家", "账本"] },
     ],
   },
@@ -467,7 +482,7 @@ export const TOPIC_SCHEMES: TopicScheme[] = [
     entryHints: ["职场", "专业能力", "行业翻盘", "身份证明"],
     openingSeeds: [
       { id: "meeting", name: "会议室被抢功", focus: "女主准备的方案被同事抢先汇报，所有人都等她沉默。", tags: ["职场", "能力"], bases: ["modern"] },
-      { id: "deadline", name: "最后期限", focus: "一个几乎不可能完成的项目落到女主手里。", tags: ["项目", "翻盘"], bases: ["modern"] },
+      { id: "deadline", name: "最后期限", focus: "一个几乎不可能完成的项目落到女主手里，期限只剩三周。", tags: ["项目", "翻盘"], bases: ["modern"] },
       { id: "interview", name: "关键面试", focus: "女主走进面试现场，发现主考官正是曾否定过她的人。", tags: ["证明", "机会"], bases: ["modern"] },
       { id: "shopkeeper", name: "女掌柜接印", focus: "父亲病倒，她不得不以女子之身接下绸缎庄，第一笔生意就被同行联手做局。", tags: ["绸缎庄", "做局"], bases: ["ancient"] },
       { id: "clinic", name: "女子坐堂", focus: "女子坐堂行医第一天，病人排成长队却没人敢让她看诊，直到一位老妇掀开帘子。", tags: ["医馆", "证明"], bases: ["ancient"] },
@@ -502,7 +517,7 @@ export const TOPIC_SCHEMES: TopicScheme[] = [
     description: "摆脱错关系、家庭期待、自我选择和人生重启。",
     entryHints: ["错关系", "家庭期待", "自我选择", "人生重启"],
     openingSeeds: [
-      { id: "refuse", name: "第一次拒绝", focus: "女主面对熟悉的要求，第一次没有顺从。", tags: ["拒绝", "自我"] },
+      { id: "refuse", name: "第一次拒绝", focus: "女主面对熟悉的要求，第一次没有顺从，屋里所有人都在等她改口。", tags: ["拒绝", "自我"] },
       { id: "family", name: "家庭期待压来", focus: "家人把原本不属于她的责任推过来，女主必须重新划清边界。", tags: ["家庭", "边界"] },
       { id: "choice", name: "重新选择人生", focus: "一个看似稳定的机会摆在面前，女主决定不再走别人安排好的路。", tags: ["改命", "选择"] },
       { id: "norefuse", name: "拒婚第一日", focus: "母亲再次提起那门让她委屈的亲事，这一次她当众说了不。", tags: ["拒绝", "自我"], bases: ["ancient"] },
@@ -521,4 +536,5 @@ export function getTopicScheme(id: string | null | undefined) {
 export function getTopicSchemesByAudience(filter: WorldAudienceFilter) {
   return TOPIC_SCHEMES.filter((topic) => filter === "all" || topic.audience === "all" || topic.audience === filter);
 }
+
 
