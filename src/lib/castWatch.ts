@@ -92,16 +92,47 @@ const GENERIC_TAILS = [
 /** 带「的」的职业 / 角色描述：「翻手机的男人」「卖花的姑娘」 */
 const GENERIC_DESC = /的(男人|女人|人|大姐|姑娘|小伙|后生|老者|老人|孩子|小孩|家伙|汉子)$/;
 
+/** 百家姓前 150（单姓） */
+const SURNAMES = new Set(
+  ("赵钱孙李周吴郑王冯陈褚卫蒋沈韩杨朱秦尤许何吕施张孔曹严华金魏陶姜戚谢邹喻柏水窦章云苏潘葛奚范彭郎鲁韦昌马苗凤花方俞任袁柳酆鲍史唐费廉岑薛雷贺倪汤滕殷罗毕郝邬安常乐于时傅皮卞齐康伍余元卜顾孟平黄和穆萧尹姚邵湛汪祁毛禹狄米贝明臧计伏成戴谈宋茅庞熊纪舒屈项祝董梁杜阮蓝闵席季麻强贾路娄危江童颜郭梅盛林刁钟徐邱骆高夏蔡田樊胡凌霍虞万支柯昝管卢莫经房裘缪干解应宗丁宣贲邓郁单杭洪包诸左石崔吉钮龚程嵇邢滑裴陆荣翁荀羊於惠甄曲家封芮羿储靳汲邴糜松井段富巫乌焦巴弓牧隗山谷车侯宓蓬全郗班仰秋仲伊宫宁仇栾暴甘钭厉戎祖武符刘景詹束龙叶幸司韶郜黎蓟薄印宿白怀蒲邰从鄂索咸籍赖卓蔺屠蒙池乔阴胥能苍双闻莘党翟谭贡劳逄姬申扶堵冉宰郦雍却璩桑桂濮牛寿通边扈燕冀郏浦尚农温别庄晏柴瞿阎充慕连茹习宦艾鱼容向古易慎戈廖庾终暨居衡步都耿满弘匡国文寇广禄阙东欧殳沃利蔚越夔隆师巩厍聂晁勾敖融冷訾辛阚那简饶空曾毋沙乜养鞠须丰巢关蒯相查后荆红游竺权逯盖益桓公").split(""),
+);
+
+/** 复姓（计划第 0 节） */
+const COMPOUND_SURNAMES = new Set([
+  "欧阳", "司马", "上官", "诸葛", "慕容", "东方", "南宫", "皇甫", "令狐", "独孤",
+  "公孙", "长孙", "宇文", "端木", "司徒",
+]);
+
+/** 「姓 + 称呼」：孙婆子 / 王掌柜 / 李大夫 / 刘姑姑 / 欧阳掌柜 */
+function isSurnamePrefix(prefix: string): boolean {
+  if (!prefix) return false;
+  if (COMPOUND_SURNAMES.has(prefix)) return true;
+  // 老 / 小 + 姓：老王、小李（后面还带称呼尾的也认）
+  if (prefix.length === 2 && (prefix[0] === "老" || prefix[0] === "小")) {
+    return SURNAMES.has(prefix[1]);
+  }
+  return prefix.length === 1 && SURNAMES.has(prefix);
+}
+
 /**
  * 是不是泛称（路人描述）。
  * 白名单优先：已经在人物表 / 角色卡里的名字，哪怕名字以「大师」结尾也不动。
+ * R13：「姓 + 称呼」（孙婆子 / 王掌柜 / 李大夫）是固定称呼，算人名；只有纯称呼
+ * （掌柜 / 宫女）、「的」字描述（掌事的姑姑）、非姓氏修饰（掌事姑姑 / 提灯宫女）才算路人。
  */
 export function isGenericName(name: string, whitelist: readonly string[] = []): boolean {
   const n = cleanPersonName(name);
   if (!n) return false;
   if (whitelist.some((w) => cleanPersonName(w) === n)) return false;
   if (GENERIC_DESC.test(n)) return true;
-  return GENERIC_TAILS.some((tail) => n.endsWith(tail));
+  // 最长结尾命中：孙婆子 → 婆子，留下「孙」；掌事姑姑 → 姑姑，留下「掌事」
+  const tail = GENERIC_TAILS.filter((t) => n.endsWith(t)).sort((a, b) => b.length - a.length)[0];
+  if (!tail) return false;
+  const prefix = n.slice(0, n.length - tail.length);
+  if (!prefix) return true;
+  if (prefix.includes("的")) return true;
+  if (isSurnamePrefix(prefix)) return false;
+  return true;
 }
 
 export interface SplitCastResult {

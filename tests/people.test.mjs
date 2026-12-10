@@ -51,15 +51,28 @@ test("第 0 节：泛称规则 + 白名单不误伤", () => {
   assert.equal(isGenericName("窗口工作人员"), true);
   assert.equal(isGenericName("赵师兄"), false);
   assert.equal(isGenericName("沈嬷嬷"), false);
+  // R13：「姓 + 称呼」是固定称呼，算人名
+  assert.equal(isGenericName("孙婆子"), false);
+  assert.equal(isGenericName("王掌柜"), false);
+  assert.equal(isGenericName("李大夫"), false);
+  assert.equal(isGenericName("刘姑姑"), false);
+  assert.equal(isGenericName("欧阳先生"), false);
+  assert.equal(isGenericName("欧阳掌柜"), false);
+  assert.equal(isGenericName("老王头"), false);
+  // 纯称呼 / 「的」字描述 / 非姓氏修饰 → 路人
+  assert.equal(isGenericName("掌柜"), true);
+  assert.equal(isGenericName("掌事姑姑"), true);
+  assert.equal(isGenericName("提灯宫女"), true);
+  assert.equal(isGenericName("引路的宫女"), true);
+  assert.equal(isGenericName("拎保温杯的大姐"), true);
   // 已经在人物表里的人名带泛称尾巴也不过滤
   assert.equal(isGenericName("守寡多年的人"), true);
   assert.equal(isGenericName("守寡多年的人", ["守寡多年的人"]), false);
   assert.equal(isGenericName("路人甲", ["路人甲"]), false);
-  const split = splitCastPersons(["沈砚舟", "工作人员"], ["举灯的姑娘", "工作人员"], {
-    whitelist: ["沈砚舟"],
-  });
-  assert.deepEqual(split.names, ["沈砚舟"]);
-  assert.deepEqual(split.extras, ["工作人员", "举灯的姑娘"]);
+  // 孙婆子进 cast 后不会被移进 extras
+  const split = splitCastPersons(["孙婆子", "王掌柜", "掌事姑姑"], [], { whitelist: [] });
+  assert.deepEqual(split.names, ["孙婆子", "王掌柜"]);
+  assert.deepEqual(split.extras, ["掌事姑姑"]);
   // extras 最多 4 个
   assert.equal(splitCastPersons([], ["甲的人", "乙的人", "丙的人", "丁的人", "戊的人"]).extras.length, 4);
 });
