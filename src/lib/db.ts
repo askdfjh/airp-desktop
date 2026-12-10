@@ -335,7 +335,6 @@ const MIGRATIONS: Migration[] = [
     up: async (d) => {
       await tryAlter(d, `ALTER TABLE sessions ADD COLUMN webSearchOn INTEGER;`);
       await tryAlter(d, `ALTER TABLE sessions ADD COLUMN stylePresetId TEXT;`);
-      await tryAlter(d, `ALTER TABLE sessions ADD COLUMN worldBookId TEXT;`);
     },
   },
   {
@@ -402,6 +401,13 @@ const MIGRATIONS: Migration[] = [
     description: "思考档位：sessions.thinkingLevel（旧 thinkingEnabled 继续写，兼容旧版本/备份）",
     up: async (d) => {
       await tryAlter(d, `ALTER TABLE sessions ADD COLUMN thinkingLevel TEXT;`);
+    },
+  },
+  {
+    version: 10,
+    description: "0.3.5 会话合一：sessions.worldBookId（每个会话自己的底座）",
+    up: async (d) => {
+      await tryAlter(d, `ALTER TABLE sessions ADD COLUMN worldBookId TEXT;`);
     },
   },
 ];
