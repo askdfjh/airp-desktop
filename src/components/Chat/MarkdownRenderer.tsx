@@ -5,11 +5,14 @@ import rehypeRaw from "rehype-raw";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
 import { visit, SKIP } from "unist-util-visit";
 import type { Root, Element, Text } from "hast";
-import "highlight.js/styles/github-dark.css";
-import { useCallback, useState, isValidElement } from "react";
-import { Copy, Check } from "lucide-react";
+import { isValidElement } from "react";
 import { openExternalUrl } from "@/lib/friendlyError";
 import { parseStatusPanel, StatusPanel } from "./StatusPanel";
+import { CodePanel } from "./CodePanel";
+import { remarkNovelSystemLines, remarkSoftBreaks } from "@/lib/markdown/novelPlugins";
+
+/** 正文模式：novel = 故事排版（衬线、段落间距大），chat = 自由聊天（紧凑） */
+export type MarkdownMode = "novel" | "chat";
 
 // 允许的 style 属性值：只放开常见排版属性，禁止 url()/expression 等可执行或可追踪写法
 const STYLE_ALLOWED =
@@ -69,41 +72,6 @@ const muted = "var(--seed-muted)";
 const accent = "var(--seed-accent)";
 const border = "var(--seed-border)";
 const inputBg = "var(--seed-input-bg)";
-const hoverBg = "var(--seed-hover-bg)";
-
-function CopyButton({ text }: { text: string }) {
-  const [copied, setCopied] = useState(false);
-  const copy = useCallback(() => {
-    navigator.clipboard.writeText(text).then(() => {
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
-    });
-  }, [text]);
-  return (
-    <button
-      onClick={copy}
-      style={{
-        display: "inline-flex",
-        alignItems: "center",
-        gap: 4,
-        padding: "3px 10px",
-        fontSize: 11,
-        fontFamily: "inherit",
-        color: muted,
-        background: "transparent",
-        border: "1px solid transparent",
-        borderRadius: 6,
-        cursor: "pointer",
-        transition: "color 0.15s, background 0.15s",
-      }}
-      onMouseEnter={(e) => { e.currentTarget.style.background = hoverBg; e.currentTarget.style.color = fg; }}
-      onMouseLeave={(e) => { e.currentTarget.style.background = "transparent"; e.currentTarget.style.color = muted; }}
-    >
-      {copied ? <Check size={12} /> : <Copy size={12} />}
-      {copied ? "已复制" : "复制"}
-    </button>
-  );
-}
 
 /** 从 highlight 后的 React children 中递归提取纯文本（用于复制按钮） */
 function extractText(node: React.ReactNode): string {
@@ -116,10 +84,19 @@ function extractText(node: React.ReactNode): string {
   return "";
 }
 
-export default function MarkdownRenderer({ content, highlight }: { content: string; highlight?: string }) {
+export default function MarkdownRenderer({
+  content,
+  mode = "chat",
+  highlight,
+}: {
+  content: string;
+  mode?: MarkdownMode;
+  highlight?: string;
+}) {
+  const novel = mode === "novel";
   return (
     <ReactMarkdown
-      remarkPlugins={[remarkGfm]}
+      remarkPlugins={[remarkGfm, remarkNovelSystemLines, remarkSoftBreaks]}
       rehypePlugins={[
         rehypeRaw,
         [rehypeSanitize, sanitizeSchema],
@@ -141,43 +118,9 @@ export default function MarkdownRenderer({ content, highlight }: { content: stri
             const panel = plainLang ? parseStatusPanel(textContent) : null;
             if (panel) return <StatusPanel rows={panel} raw={textContent} />;
             return (
-              <div
-                style={{
-                  margin: "10px 0",
-                  borderRadius: 10,
-                  overflow: "hidden",
-                  border: `1px solid ${border}`,
-                  background: "#0d1117",
-                }}
-              >
-                <div
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    padding: "4px 8px 4px 14px",
-                    fontSize: 11,
-                    color: muted,
-                    background: "rgba(255,255,255,0.04)",
-                    borderBottom: `1px solid ${border}`,
-                  }}
-                >
-                  <span style={{ fontFamily: "var(--font-mono)" }}>{match ? match[1] : "代码"}</span>
-                  <CopyButton text={textContent} />
-                </div>
-                <pre
-                  style={{
-                    margin: 0,
-                    padding: "12px 14px",
-                    overflowX: "auto",
-                    fontSize: 13,
-                    lineHeight: 1.6,
-                    background: "transparent",
-                  }}
-                >
-                  <code className={className} {...props} style={{ color: "#c9d1d9" }}>{children}</code>
-                </pre>
-              </div>
+              <CodePanel lang={lang} code={textContent}>
+                {children}
+              </CodePanel>
             );
           }
           return (
@@ -214,6 +157,9 @@ export default function MarkdownRenderer({ content, highlight }: { content: stri
           );
         },
         p({ children }) {
+          // 故事排版：段落交给 CSS（.nx-msg-text--serif .nx-novel-p，段距 0.9em、行高 1.95），
+          // 不再被这里的 inline style 盖掉
+          if (novel) return <p className="nx-novel-p">{children}</p>;
           return (
             <p style={{ margin: "4px 0", lineHeight: 1.75, color: fg }}>
               {children}

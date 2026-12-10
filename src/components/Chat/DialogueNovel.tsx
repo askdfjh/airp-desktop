@@ -13,7 +13,7 @@ import { visionModelsOf } from "@/lib/vision";
 import { StreamingText } from "./StreamingText";
 import { FunctionBar } from "./FunctionBar";
 import { ConfirmDialog } from "@/components/Layout/ConfirmDialog";
-import { MarkdownRender } from "./MarkdownRender";
+import { MessageBody } from "./MessageBody";
 import { parseSceneAnalysis, type SceneAnalysis } from "@/lib/sceneAnalyzer";
 import { deriveChapterInfo } from "@/lib/chapterInfo";
 import type { SceneInfo } from "@/lib/sceneTemplate";
@@ -714,9 +714,9 @@ function ClassicDialogue() {
                         ))}
                       </div>
                     )}
-                    <p className="seed-user-input" style={{ fontSize: msgFontSize - 1 }}>
-                      {hl ? <HighlightText text={msg.content} keyword={hl} /> : msg.content}
-                    </p>
+                    <div className="seed-user-input" style={{ fontSize: msgFontSize - 1 }}>
+                      <MessageBody content={msg.content} mode="chat" highlight={hl || undefined} typography={false} />
+                    </div>
                     <div className="seed-msg-actions">
                       <button className="seed-msg-action-btn" data-tooltip="复制" onClick={() => handleCopy(msg)}>
                         <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
@@ -840,11 +840,26 @@ function ClassicDialogue() {
                     }}
                   >
                     {isStreaming ? (
-                      <StreamingText content={msg.content} active={isStreaming} />
-                    ) : hasFormat ? (
-                      hl ? <HighlightText text={msg.content} keyword={hl} /> : msg.content
+                      <StreamingText
+                        content={msg.content}
+                        active={isStreaming}
+                        render={(text) => (
+                          <MessageBody
+                            content={text}
+                            mode={hasFormat ? "novel" : "chat"}
+                            streaming
+                            highlight={hl || undefined}
+                            typography={false}
+                          />
+                        )}
+                      />
                     ) : (
-                      <MarkdownRender content={msg.content} highlight={hl || undefined} />
+                      <MessageBody
+                        content={msg.content}
+                        mode={hasFormat ? "novel" : "chat"}
+                        highlight={hl || undefined}
+                        typography={false}
+                      />
                     )}
                   </div>
                   {/* AI 生成合规标识 + token 消耗（低调展示；↑上传/输入 ↓下载/输出） */}
@@ -1089,24 +1104,6 @@ function fmtTokens(n: number): string {
   if (n >= 10000) return `${Math.round(n / 1000)}k`;
   if (n >= 1000) return `${(n / 1000).toFixed(1).replace(/\.0$/, "")}k`;
   return String(n);
-}
-
-// === 文本关键词高亮（搜索结果跳转后，正文内匹配词以紫色标记） ===
-function HighlightText({ text, keyword }: { text: string; keyword: string }) {  if (!keyword) return <>{text}</>;
-  const escaped = keyword.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const lower = keyword.toLowerCase();
-  const parts = text.split(new RegExp(`(${escaped})`, "ig"));
-  return (
-    <>
-      {parts.map((part, i) =>
-        part.toLowerCase() === lower ? (
-          <span key={i} className="seed-hl">{part}</span>
-        ) : (
-          part
-        ),
-      )}
-    </>
-  );
 }
 
 // === 场景信息条：顶部横条，地点 · 时间 · 出场角色 · 起因 ===

@@ -5,7 +5,7 @@ interface StreamingTextProps {
   active: boolean;
   /** 实时追赶模式（思考过程等场景）：积压超过阈值时直接跳到最新内容，避免显示长期滞后 */
   live?: boolean;
-  /** 打字机输出后的渲染方式（正文传 renderNovelText，保持段落/旁白样式；不传则按纯文本） */
+  /** 打字机输出后的渲染方式（正文传 MessageBody，保持段落/旁白/代码样式；不传则按纯文本） */
   render?: (text: string) => ReactNode;
   style?: React.CSSProperties;
   className?: string;

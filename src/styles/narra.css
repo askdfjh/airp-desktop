@@ -2855,3 +2855,107 @@ body {
   word-break: break-word;
   overflow-x: auto;
 }
+
+/* ---------- 统一代码面板（CodePanel）：和状态面板同一套外壳 ---------- */
+.nx-code-panel {
+  margin: 10px 0;
+  border: 1px solid var(--nr-line-soft);
+  border-radius: 12px;
+  background: var(--nr-surface-2);
+  overflow: hidden;
+}
+.nx-code-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 10px 5px 12px;
+  border-bottom: 1px solid var(--nr-line-soft);
+  background: color-mix(in srgb, var(--nr-surface) 60%, transparent);
+}
+.nx-code-lang {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  color: var(--nr-ink-3);
+  text-transform: lowercase;
+}
+.nx-code-lang:empty { display: none; }
+.nx-code-body {
+  margin: 0;
+  padding: 10px 12px;
+  overflow-x: auto;
+  background: transparent;
+  color: var(--nr-ink);
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 12.5px;
+  line-height: 1.6;
+  white-space: pre;
+  tab-size: 2;
+}
+.nx-code-body code {
+  font-family: inherit;
+  font-size: inherit;
+  color: inherit;
+  white-space: inherit;
+}
+
+/* 代码高亮配色（替代 highlight.js 的 github-dark 全局样式，浅/深各一套） */
+.theme-light,
+:root {
+  --hl-key: #8250df;
+  --hl-str: #0a7b53;
+  --hl-com: #8d8e88;
+  --hl-num: #b4472f;
+  --hl-title: #3d4f86;
+}
+.theme-dark {
+  --hl-key: #c792ea;
+  --hl-str: #7ec699;
+  --hl-com: #6f7378;
+  --hl-num: #f0916c;
+  --hl-title: #9aa8d8;
+}
+.hljs-comment,
+.hljs-quote { color: var(--hl-com, var(--nr-ink-3)); font-style: italic; }
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-literal,
+.hljs-doctag,
+.hljs-meta { color: var(--hl-key, var(--nr-ink)); }
+.hljs-string,
+.hljs-regexp,
+.hljs-addition,
+.hljs-symbol,
+.hljs-template-tag { color: var(--hl-str, var(--nr-ink)); }
+.hljs-number,
+.hljs-bullet,
+.hljs-link,
+.hljs-attr,
+.hljs-attribute,
+.hljs-variable,
+.hljs-template-variable { color: var(--hl-num, var(--nr-ink)); }
+.hljs-title,
+.hljs-title.function_,
+.hljs-section,
+.hljs-name,
+.hljs-selector-id,
+.hljs-selector-class,
+.hljs-built_in,
+.hljs-type { color: var(--hl-title, var(--nr-ink)); font-weight: 600; }
+.hljs-emphasis { font-style: italic; }
+.hljs-strong { font-weight: 700; }
+.hljs-deletion { color: var(--nr-danger); }
+
+/* 流式中还没闭合的代码围栏：先按纯文本显示，避免半截代码块闪一下 */
+.nx-stream-plain {
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--seed-fg);
+}
+
+/* 经典界面正文改用 Markdown 渲染后：换行交给插件（<br>），段落间距收敛 */
+.seed-narration { white-space: normal; }
+.seed-narration p { margin: 0 0 0.9em; }
+.seed-narration p:last-child { margin-bottom: 0; }
+

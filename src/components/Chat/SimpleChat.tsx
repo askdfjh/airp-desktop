@@ -9,10 +9,9 @@ import { diffNewIds } from "@/lib/motion/newMessages";
 import { subscribeKeyboard } from "@/lib/motion/keyboardInset";
 import { openExternalUrl, topupUrlOf } from "@/lib/friendlyError";
 import { StreamingText } from "./StreamingText";
-import { renderNovelText } from "./NovelText";
+import { MessageBody } from "./MessageBody";
 import { sessionProfile } from "@/lib/sessionProfile";
 import { ReadingSheet } from "./ReadingSheet";
-import { MarkdownRender } from "./MarkdownRender";
 import { MessageActions, previewSnippet } from "./MessageActions";
 import { ctxHandler } from "@/lib/contextMenu";
 import { ChatHeader } from "./ChatHeader";
@@ -127,11 +126,13 @@ export function SimpleChat() {
     };
   }, [commitDeleteMessages, activeSession?.id]);
 
-  // 会话设置统一走 profile（U1）：聊天用普通排版，故事（文风非空白）用小说排版
+  // 会话设置统一走 profile（U1/U3）：isBlank 只影响文案与建议，排版由 format 决定
   const profile = sessionProfile(activeSession, null);
   const isBlank = profile.styleBlank;
-  const hasFormat = !profile.styleBlank;
-  const fontSize = (FONT_SIZE_MAP[messageFontSize] || 15) - (isBlank ? 2 : 0);
+  const hasFormat = profile.format;
+  // 正文基础字号：novel 原样、chat 由 MessageBody 自己 −2
+  const baseFontSize = FONT_SIZE_MAP[messageFontSize] || 15;
+  const fontSize = baseFontSize - 2;
   const volumeNo = activeSession?.chainIndex && activeSession.chainIndex > 0 ? activeSession.chainIndex : 1;
   const readOnly = !!activeSession?.locked;
 
@@ -803,19 +804,28 @@ export function SimpleChat() {
                       )}
 
                       {m.content ? (
-                        isBlank ? (
-                          // 自由聊天：正文全程按 Markdown 渲染（生成中也渲染，避免先看到一堆 ### / ** 再跳变）
-                          <div className="nx-msg-text nx-msg-text--sans" style={{ fontSize }}>
-                            <MarkdownRender content={m.content} highlight={highlight} />
-                          </div>
+                        hasFormat ? (
+                          // 故事：衬线正文；流式走打字机，已写出的部分按段落 Markdown 渲染
+                          streaming && isLastAssistant ? (
+                            <StreamingText
+                              content={m.content}
+                              active
+                              render={(text) => (
+                                <MessageBody
+                                  content={text}
+                                  mode="novel"
+                                  streaming
+                                  highlight={highlight}
+                                  fontSize={baseFontSize}
+                                />
+                              )}
+                            />
+                          ) : (
+                            <MessageBody content={m.content} mode="novel" highlight={highlight} fontSize={baseFontSize} />
+                          )
                         ) : (
-                          <div className="nx-msg-text nx-msg-text--serif" style={{ fontSize }}>
-                            {streaming && isLastAssistant ? (
-                              <StreamingText content={m.content} active render={renderNovelText} />
-                            ) : (
-                              renderNovelText(m.content)
-                            )}
-                          </div>
+                          // 自由聊天：正文全程按 Markdown 渲染（生成中也渲染，避免先看到一堆 ### / ** 再跳变）
+                          <MessageBody content={m.content} mode="chat" highlight={highlight} fontSize={baseFontSize} />
                         )
                       ) : (
                         <div className="nx-typing">AI 正在构思<span className="nx-dots"><i data-motion-essential /><i data-motion-essential /><i data-motion-essential /></span></div>
@@ -863,14 +873,8 @@ export function SimpleChat() {
                             {m.images.map((img, i) => <img key={i} src={img} alt={`附件 ${i + 1}`} />)}
                           </div>
                         )}
-                        {highlight ? (
-                          <span>{m.content}</span>
-                        ) : isBlank ? (
-                          // 自由聊天里用户常贴 Markdown 文档，同样按 Markdown 渲染
-                          <MarkdownRender content={m.content} />
-                        ) : (
-                          <span style={{ whiteSpace: "pre-wrap" }}>{m.content}</span>
-                        )}
+                        {/* 用户消息一律按 chat 排版渲染（故事里也认 Markdown） */}
+                        <MessageBody content={m.content} mode="chat" highlight={highlight} typography={false} />
                       </div>
                       {!streaming && (
                         <MessageActions items={menuItemsFor(m)} open={menuMsgId === m.id} onOpenChange={(v) => setMenuMsgId(v ? m.id : null)} preview={previewSnippet(m.content)} />
