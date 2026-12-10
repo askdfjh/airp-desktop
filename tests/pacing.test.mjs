@@ -69,9 +69,15 @@ test("后续卷：熟悉阶段 4 轮且 p≥0.05 就能进上行", () => {
   assert.equal(nextPhase(fresh, { p: 0.05, turn: 4 }), "rise");
 });
 
-test("玩家主动卷进冲突：连续两轮 ≥4 可以提前结束熟悉阶段", () => {
-  const s = { ...defaultPacing(1), tensions: [4, 5] };
+test("玩家主动卷进冲突：第 3 轮起连续两轮 ≥5 才提前结束熟悉阶段", () => {
+  const s = { ...defaultPacing(1), tensions: [5, 6] };
   assert.equal(nextPhase(s, { p: 0.01, turn: 3 }), "rise");
+  // 4 分不算冲突（模型对日常探索常给 4）
+  const four = { ...defaultPacing(1), tensions: [4, 4] };
+  assert.equal(nextPhase(four, { p: 0.01, turn: 5 }), "familiar");
+  // 第 2 轮就「提前」等于没有熟悉段
+  const early = { ...defaultPacing(1), tensions: [5, 5] };
+  assert.equal(nextPhase(early, { p: 0.01, turn: 2 }), "familiar");
   const one = { ...defaultPacing(1), tensions: [5] };
   assert.equal(nextPhase(one, { p: 0.01, turn: 3 }), "familiar");
 });

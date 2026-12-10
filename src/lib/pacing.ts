@@ -174,7 +174,13 @@ export function nextPhase(
     const needP = state.volume <= 1 ? 0.10 : 0.05;
     // 最终兜底：轮数够了就结束熟悉阶段，不能因为 p 走不满（300k 预算下十几轮只到 0.02）一直熟悉
     const maxTurns = state.volume <= 1 ? 15 : 8;
-    const rushing = state.tensions.length >= 2 && state.tensions.slice(-2).every((t) => t >= 4);
+    // 玩家主动卷进冲突：门槛与熟悉阶段「太激烈」一致（≥5），4 分是模型对日常的常见打分，不算冲突；
+    // 还要至少过 3 轮（后续卷 2 轮），第 2 轮就「提前」等于没有熟悉段。
+    const rushMinTurns = state.volume <= 1 ? 3 : 2;
+    const rushing =
+      turn >= rushMinTurns &&
+      state.tensions.length >= 2 &&
+      state.tensions.slice(-2).every((t) => t >= 5);
     if ((turn >= minTurns && (p >= needP || turn >= maxTurns)) || rushing) return "rise";
     return "familiar";
   }
