@@ -86,7 +86,11 @@ export function beginTurn(prev: PacingState, input: BeginTurnInput): BeginTurnRe
   let card: string | undefined;
   let reason: DirectorReason = "合适";
 
-  if (actual >= target + 2) {
+  // 熟悉阶段的「太激烈」只在明确冲突（≥5）时出：日常探索被模型打到 2～4 是常态，
+  // 按「目标 +2」压会把熟悉阶段锁死，还挡住「连续两轮 ≥4 提前进上行」的出口。
+  const hot = state.phase === "familiar" ? actual >= 5 : actual >= target + 2;
+
+  if (hot) {
     reason = "太激烈";
     card = "这一段把眼前的事收个尾，给人物喘口气。";
     state.flatRounds = 0;

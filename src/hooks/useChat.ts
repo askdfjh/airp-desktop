@@ -33,12 +33,12 @@ import type { LoadedExtractedCard } from "@/lib/characterExtract";
 
 // 场景分析失败提示节流（模型服务不可用时避免每次回复都弹 toast）
 let lastSceneFailNotifyAt = 0;
-import { maybePromptCompress, isPostCompress, runCompression, consumePendingAutoCompress, estimateOccupancyTokens } from "@/lib/contextCompress";
+import { maybePromptCompress, isPostCompress, runCompression, consumePendingAutoCompress, estimateHistoryTokens } from "@/lib/contextCompress";
 import { classifyChatError } from "@/lib/friendlyError";
 import { generationParamsOf } from "@/lib/simpleSettingsMap";
 import { buildApiMessageList, toolsOnForSession } from "@/lib/apiMessageBuilder";
 import { modelCaps } from "@/lib/modelCaps";
-import { normalizePacing, volumeBudget } from "@/lib/pacing";
+import { normalizePacing, volumeBudget, volumeProgress } from "@/lib/pacing";
 import { beginTurn, finishTurn } from "@/lib/director";
 import { splitCastNames } from "@/lib/castWatch";
 
@@ -407,8 +407,9 @@ export function useChat() {
       if (!profile.format || ui.formatModel.mode === "off") return;
       if (!activeProvider || !activeModel) return;
       const budget = volumeBudget(modelCaps(activeProvider, activeModel).contextWindow);
-      const used = estimateOccupancyTokens(session, messagesRef.current);
-      const p = budget > 0 ? used / budget : 0;
+      // 本卷进度只算正文：注入（规则书 / 档案 / 摘要）随卷数增长，算进来会让新卷一开局 p 就虚高
+      const used = estimateHistoryTokens(messagesRef.current);
+      const p = volumeProgress(used, budget);
       const state = normalizePacing(session.pacing, { volume: session.chainIndex ?? 1 });
       // 轮次以节奏状态自己记的为准：不受 messagesRef 是否已同步到最新一条的影响
       const turn = Math.max(1, (state.rounds[state.rounds.length - 1]?.turn ?? 0) + 1);

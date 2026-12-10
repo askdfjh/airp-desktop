@@ -81,6 +81,15 @@ export function volumeBudget(windowTokens: number): number {
   return Math.round(Math.min(VOLUME_BUDGET_CAP, win * 0.75));
 }
 
+/**
+ * 本卷进度 p = 本卷正文 token / 预算 V。
+ * 只吃正文：规则书、档案、摘要这些注入内容随卷数变多，算进来会让新卷开局就虚高（R3）。
+ */
+export function volumeProgress(historyTokens: number, budget: number): number {
+  const used = Number.isFinite(historyTokens) && historyTokens > 0 ? historyTokens : 0;
+  return budget > 0 ? used / budget : 0;
+}
+
 export function defaultPacing(volume = 1, hooks: string[] = []): PacingState {
   return {
     volume,
@@ -163,8 +172,10 @@ export function nextPhase(
   if (state.phase === "familiar") {
     const minTurns = state.volume <= 1 ? 8 : 4;
     const needP = state.volume <= 1 ? 0.10 : 0.05;
+    // 最终兜底：轮数够了就结束熟悉阶段，不能因为 p 走不满（300k 预算下十几轮只到 0.02）一直熟悉
+    const maxTurns = state.volume <= 1 ? 15 : 8;
     const rushing = state.tensions.length >= 2 && state.tensions.slice(-2).every((t) => t >= 4);
-    if ((p >= needP && turn >= minTurns) || rushing) return "rise";
+    if ((turn >= minTurns && (p >= needP || turn >= maxTurns)) || rushing) return "rise";
     return "familiar";
   }
   if (state.phase === "rise") {
@@ -189,9 +200,10 @@ export function targetTension(state: PacingState, ctx: { p: number; turn: number
   const elapsed = Math.max(0, turn - state.phaseStartTurn);
   let t: number;
   if (p >= 1.0) {
-    t = state.phase === "rise" ? 6 : state.phase === "climax" ? 9 : state.phase === "resolve" ? 4 : 2;
+    t = state.phase === "rise" ? 6 : state.phase === "climax" ? 9 : state.phase === "resolve" ? 4 : 3;
   } else if (state.phase === "familiar") {
-    t = 1 + Math.min(1, elapsed / 8);
+    // 2 → 3：模型对「日常 / 小麻烦」通常给 2～3，目标贴着这个区间，才不会一直判「太激烈」
+    t = 2 + Math.min(1, elapsed / 8);
   } else if (state.phase === "rise") {
     const enter = state.volume <= 1 ? 0.10 : 0.05;
     const ratio = clamp((p - enter) / Math.max(0.01, 0.70 - enter), 0, 1);

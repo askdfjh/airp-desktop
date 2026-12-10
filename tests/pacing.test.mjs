@@ -7,8 +7,10 @@ import {
   targetTension,
   tensionBaseline,
   volumeBudget,
+  volumeProgress,
   VOLUME_BUDGET_CAP,
 } from "../src/lib/pacing.ts";
+import { estimateHistoryTokens, estimateInjectedTokens } from "../src/lib/contextCompress.ts";
 
 test("卷长预算：窗口 × 0.75，上限 30 万（1M 窗口不按 300K 封顶）", () => {
   assert.equal(volumeBudget(32_000), 24_000);
@@ -24,13 +26,39 @@ test("每卷基线：第 2 卷 +0.5，第 4 卷起封顶 +1.5", () => {
   assert.equal(tensionBaseline(9), 1.5);
 });
 
-test("熟悉阶段：目标 1→2，第 1 卷要 8 轮且 p≥0.10 才进上行", () => {
+test("熟悉阶段：目标 2→3，第 1 卷要 8 轮且 p≥0.10 才进上行", () => {
   const s = defaultPacing(1);
-  assert.equal(targetTension(s, { p: 0, turn: 1 }), 1);
-  assert.equal(targetTension({ ...s, phaseStartTurn: 9 }, { p: 0.05, turn: 17 }), 2);
+  assert.equal(targetTension(s, { p: 0, turn: 1 }), 2);
+  assert.equal(targetTension(s, { p: 0.05, turn: 5 }), 2.5);
+  assert.equal(targetTension({ ...s, phaseStartTurn: 9 }, { p: 0.05, turn: 17 }), 3);
   assert.equal(nextPhase(s, { p: 0.09, turn: 12 }), "familiar");
   assert.equal(nextPhase(s, { p: 0.10, turn: 7 }), "familiar");
   assert.equal(nextPhase(s, { p: 0.10, turn: 8 }), "rise");
+});
+
+test("熟悉阶段兜底：p 走不满时第 1 卷 15 轮、后续卷 8 轮也要进上行", () => {
+  const v1 = defaultPacing(1);
+  assert.equal(nextPhase(v1, { p: 0.02, turn: 14 }), "familiar");
+  assert.equal(nextPhase(v1, { p: 0.02, turn: 15 }), "rise");
+  // 轮数没到 minTurns 时 maxTurns 不提前生效（15 > 8，这里用后续卷验证 8）
+  const v2 = { ...defaultPacing(2), phase: "familiar" };
+  assert.equal(nextPhase(v2, { p: 0.01, turn: 4 }), "familiar");
+  assert.equal(nextPhase(v2, { p: 0.01, turn: 8 }), "rise");
+});
+
+test("本卷进度只算正文：注入内容变多 p 不变", () => {
+  const messages = [
+    { role: "user", content: "我先四处看看。" },
+    { role: "assistant", content: "街上有卖糖人的，也有挑水的。" },
+  ];
+  const budget = volumeBudget(32_000);
+  const history = estimateHistoryTokens(messages);
+  const before = volumeProgress(history, budget);
+  const injectedSmall = estimateInjectedTokens({ archive: "" });
+  const injectedBig = estimateInjectedTokens({ archive: "档案".repeat(5000) });
+  assert.ok(injectedBig > injectedSmall);
+  assert.equal(volumeProgress(history, budget), before);
+  assert.equal(volumeProgress(estimateHistoryTokens(messages), budget), before);
 });
 
 test("后续卷：熟悉阶段 4 轮且 p≥0.05 就能进上行", () => {

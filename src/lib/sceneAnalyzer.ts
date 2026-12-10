@@ -139,7 +139,8 @@ async function analyzeSceneOnce(params: {
       messages,
       thinking: false,
       signal: controller.signal,
-      params: { temperature: 0.3, max_tokens: 2000 },
+      // 4000：新增 tension/cast/arcResolved 后 JSON 本身也只几百 token，留余量给开思考的中转
+      params: { temperature: 0.3, max_tokens: 4000 },
       // 显式关闭思考：部分 Gemini 中转默认开思考，会把 3000 token 预算全用在 reasoning 上
       options: { thinkingParam: "send" },
     })) {

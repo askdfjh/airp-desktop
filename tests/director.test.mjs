@@ -12,6 +12,17 @@ test("太激烈：实际 ≥ 目标+2 时收尾，且优先于其他节拍卡", 
   assert.match(r.card, /收个尾/);
 });
 
+test("熟悉阶段的太激烈只在明确冲突（实际 ≥5）时出，4 分不压", () => {
+  const four = { ...defaultPacing(1), tensions: [4] };
+  const r4 = beginTurn(four, { p: 0.02, turn: 5, budget: 300_000 });
+  assert.equal(r4.reason, "熟悉阶段");
+  assert.doesNotMatch(r4.card, /收个尾/);
+  const five = { ...defaultPacing(1), tensions: [5] };
+  const r5 = beginTurn(five, { p: 0.02, turn: 5, budget: 300_000 });
+  assert.equal(r5.reason, "太激烈");
+  assert.match(r5.card, /收个尾/);
+});
+
 test("人物过多：连续两轮各新增 >1 人时先不加人", () => {
   const s = { ...defaultPacing(1), phase: "rise", phaseStartTurn: 1, tensions: [4, 4], recentNewCast: [2, 3] };
   const r = beginTurn(s, { p: 0.3, turn: 10, budget: 24_000 });
