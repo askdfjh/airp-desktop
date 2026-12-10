@@ -159,7 +159,7 @@ async function analyzeSceneOnce(params: {
 }
 
 /** 容错解析分析 JSON：先整体解析（纯 JSON 输出），再剥代码块、取首尾大括号；失败时打印原始输出便于诊断。 */
-export function parseSceneAnalysis(text: string): SceneAnalysis | null {
+function parseSceneAnalysisUncached(text: string): SceneAnalysis | null {
   if (!text) return null;
   let t = text.trim();
   const fence = t.match(/```(?:json)?\s*([\s\S]*?)```/i);
@@ -207,4 +207,22 @@ export function parseSceneAnalysis(text: string): SceneAnalysis | null {
     suggestions,
     hiddenProgress: str(d.hiddenProgress) || undefined,
   };
+}
+
+// 解析结果按原文缓存：同一条消息的场景 JSON 在每次渲染里都会重新解析，
+// 流式期间历史消息跟着每帧解析一次是纯浪费（内存上限 400 条，超出丢最早的）。
+const sceneCache = new Map<string, SceneAnalysis | null>();
+const SCENE_CACHE_MAX = 400;
+
+export function parseSceneAnalysis(text: string): SceneAnalysis | null {
+  if (!text) return null;
+  const hit = sceneCache.get(text);
+  if (hit !== undefined) return hit;
+  const out = parseSceneAnalysisUncached(text);
+  if (sceneCache.size >= SCENE_CACHE_MAX) {
+    const oldest = sceneCache.keys().next().value;
+    if (oldest !== undefined) sceneCache.delete(oldest);
+  }
+  sceneCache.set(text, out);
+  return out;
 }

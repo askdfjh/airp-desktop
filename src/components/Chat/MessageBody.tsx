@@ -1,4 +1,4 @@
-import { Suspense, lazy, memo, useMemo } from "react";
+import { Suspense, lazy, memo, useMemo, useRef } from "react";
 import { escapeNovelMarkers, splitStreamBlocks } from "@/lib/markdown/novelPlugins";
 
 const MarkdownInner = lazy(() => import("./MarkdownRenderer"));
@@ -38,7 +38,7 @@ function MarkdownChunk({
 /** 流式里已经写完的块：props 不变就不重渲染 */
 const FrozenChunk = memo(MarkdownChunk);
 
-export function MessageBody({
+function MessageBodyImpl({
   content,
   mode = "chat",
   streaming,
@@ -56,6 +56,18 @@ export function MessageBody({
   // 切块用原文：转义是渲染期的事，正在写的那一块显示原文才不会露出 `1\.`、`\---` 这类反斜杠
   const blocks = useMemo(() => (streaming ? splitStreamBlocks(content) : []), [streaming, content]);
 
+  // 已闭合块的转义结果按块缓存：流式每帧只变最后一块，前面那些块不必重新跑一遍转义
+  const escRef = useRef<{ src: string[]; out: string[] }>({ src: [], out: [] });
+  const escapeCached = (raw: string, index: number) => {
+    if (mode !== "novel") return raw;
+    const cache = escRef.current;
+    if (cache.src[index] === raw) return cache.out[index];
+    const out = escapeNovelMarkers(raw);
+    cache.src[index] = raw;
+    cache.out[index] = out;
+    return out;
+  };
+
   if (!streaming) {
     return (
       <div className={className} style={size ? { fontSize: size } : undefined}>
@@ -69,7 +81,7 @@ export function MessageBody({
     <div className={className} style={size ? { fontSize: size } : undefined}>
       {blocks.map((block, i) => {
         const raw = block.text;
-        const escaped = mode === "novel" ? escapeNovelMarkers(raw) : raw;
+        const escaped = escapeCached(raw, i);
         if (i !== liveIndex) {
           return <FrozenChunk key={`frozen-${i}`} content={escaped} mode={mode} highlight={highlight} />;
         }
@@ -87,3 +99,9 @@ export function MessageBody({
     </div>
   );
 }
+
+/**
+ * 正文渲染器。props 全是原始值，memo 后：
+ * 历史消息在流式每帧的重渲染里一次都不会再跑 Markdown 解析。
+ */
+export const MessageBody = memo(MessageBodyImpl);

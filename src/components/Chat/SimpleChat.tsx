@@ -1,19 +1,15 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { X, RotateCcw, Sparkles } from "lucide-react";
+import { X } from "lucide-react";
 import { useChat } from "@/hooks/useChat";
 import { useSessionStore } from "@/stores/sessionStore";
 import { useUIStore } from "@/stores/uiStore";
 import { useProviderStore } from "@/stores/providerStore";
-import { ErrorCard } from "./ErrorCard";
 import { diffNewIds } from "@/lib/motion/newMessages";
 import { subscribeKeyboard } from "@/lib/motion/keyboardInset";
 import { openExternalUrl, topupUrlOf } from "@/lib/friendlyError";
-import { StreamingText } from "./StreamingText";
-import { MessageBody } from "./MessageBody";
+import { MessageRow, type MessageRowApi } from "./MessageRow";
 import { sessionProfile } from "@/lib/sessionProfile";
 import { ReadingSheet } from "./ReadingSheet";
-import { MessageActions, previewSnippet } from "./MessageActions";
-import { ctxHandler } from "@/lib/contextMenu";
 import { ChatHeader } from "./ChatHeader";
 import { storyGroupKey } from "@/lib/storyGroups";
 import { setChatBusy, setChatReady } from "@/lib/motion/chatReady";
@@ -38,6 +34,8 @@ import { FREE_CHAT_EMPTY_TITLE, FREE_CHAT_EMPTY_SUB } from "@/components/Chat/fr
 import type { Message } from "@/types";
 
 const FONT_SIZE_MAP: Record<string, number> = { xs: 13, sm: 15, md: 17, lg: 19, xl: 21 };
+/** 非最后一条消息固定传空数组，避免每帧新建 [] 让行组件的 memo 失效 */
+const EMPTY_SUGGESTIONS: readonly string[] = [];
 
 /** 简洁模式对话页（规范第 4 批）：常驻控件只剩 +、输入框、发送/停止 */
 export function SimpleChat() {
@@ -148,7 +146,10 @@ export function SimpleChat() {
   );
 
   const openingActive = !!messages.find((m) => m.opening);
-  const visible = messages.filter((m) => !m.opening && !hiddenIds.includes(m.id));
+  const visible = useMemo(
+    () => messages.filter((m) => !m.opening && !hiddenIds.includes(m.id)),
+    [messages, hiddenIds],
+  );
   const lastAssistantId = useMemo(() => {
     for (let i = visible.length - 1; i >= 0; i--) if (visible[i].role === "assistant") return visible[i].id;
     return null;
@@ -174,6 +175,27 @@ export function SimpleChat() {
   const hasErrorMsg = visible.some((m) => !!m.error);
   // 思考正在流式产出：这时候别再跳"太慢了"的提示，否则一边在思考一边被说卡
   const thinkingActive = streaming && !!visible.find((m) => m.id === lastAssistantId)?.thinking;
+
+  // 章节分割线要按顺序累计，先算好再交给行组件，避免每行在渲染里各自解析一遍场景 JSON
+  const chapterRows = useMemo(() => {
+    let lastChapter: string | null = null;
+    let lastChapterNo = 0;
+    return visible.map((m) => {
+      let chapterTitle: string | null = null;
+      if (hasFormat && m.role === "assistant" && m.sceneAnalysis) {
+        const title = parseSceneAnalysis(m.sceneAnalysis)?.chapterTitle?.trim() || null;
+        if (title && title !== lastChapter) {
+          lastChapter = title;
+          lastChapterNo += 1;
+          chapterTitle = title;
+        }
+      }
+      return { m, chapterNo: lastChapterNo, chapterTitle };
+    });
+  }, [visible, hasFormat]);
+
+  // 行内回调走 ref：行组件的 props 里只留原始值，流式期间历史行 props 不变
+  const rowApiRef = useRef<MessageRowApi | null>(null);
 
   // UI6-2：AI 写完开局后，首次进入时依次提示推荐 / 故事设定 / 重写
   useEffect(() => {
@@ -306,6 +328,8 @@ export function SimpleChat() {
   const wasOnChatRouteRef = useRef(false);
   // 用户是否还在贴着底：贴底时为 true，手动上滑就置 false；流式期间据此决定要不要跟着正文往下走
   const followBottomRef = useRef(true);
+  // 贴底写入合并到帧：同一帧只写一次 scrollTop，避免流式期间反复强制排版
+  const bottomRafRef = useRef<number | null>(null);
   // 用 JSX 的 onScroll 记状态：native addEventListener 在组件挂载顺序不稳时会挂不上，
   // 表现为「流式里手动上滑还是被拉回底部」。
   const handleChatScroll = useCallback(() => {
@@ -373,14 +397,21 @@ export function SimpleChat() {
     if (!onChatRoute) return;
     const el = scrollRef.current;
     if (!el) return;
-    if (followBottomRef.current) {
-      el.scrollTop = el.scrollHeight;
-      followBottomRef.current = true;
-    } else if (streaming) {
-      // 用户已经上滑走开：保持他看的位置，不再跟随
-      return;
-    }
+    if (!followBottomRef.current) return;   // 用户已经上滑走开：保持他看的位置，不再跟随
+    // 同一帧最多写一次：流式每帧正文变长都会进这个 effect，逐次同步写会反复强制排版
+    if (bottomRafRef.current !== null) return;
+    bottomRafRef.current = requestAnimationFrame(() => {
+      bottomRafRef.current = null;
+      const box = scrollRef.current;
+      if (!box || !followBottomRef.current) return;
+      if (Math.abs(box.scrollTop + box.clientHeight - box.scrollHeight) < 1) return;
+      box.scrollTop = box.scrollHeight;
+    });
   }, [messages, streaming, loadingMessages, onChatRoute]);
+
+  useEffect(() => () => {
+    if (bottomRafRef.current !== null) cancelAnimationFrame(bottomRafRef.current);
+  }, []);
 
   // 生成开始就把长按残留清掉：生成中被按住的正文会留下一条待弹菜单，
   // MessageActions 在 streaming 期间不渲染，于是「输出完」那一刻弹层才冒出来（看着像自己弹的）
@@ -611,6 +642,35 @@ export function SimpleChat() {
     ];
   };
 
+  rowApiRef.current = {
+    regenerate: (id) => void regenerate(id),
+    onErrorAction: (action, id) => {
+      if (action === "retry") void regenerate(id);
+      else if (action === "reenterKey") openSettings("chat");
+      else if (action === "switchModel" || action === "switchVisionModel") setModelOpen(true);
+      else if (action === "topup") {
+        const url = topupUrlOf(provider?.type);
+        if (url) void openExternalUrl(url);
+      }
+    },
+    setMenuOpen: setMenuMsgId,
+    setEditingId,
+    setEditValue,
+    editAndSend: (id, value) => void editAndSend(id, value),
+    editMessage: (id, value) => void editMessage(id, value),
+    toggleThink: (id, open) => setThinkingOpen((o) => (open ? o.filter((x) => x !== id) : [...o, id])),
+    thinkSecondsOf,
+    menuItemsFor,
+    startLongPress,
+    endLongPress,
+    clearNew: (id) => setNewMsgIds((cur) => {
+      const n = new Set(cur);
+      n.delete(id);
+      return n;
+    }),
+    handleSuggest,
+  };
+
   return (
     <div className="nx-chat" data-vt-chat="surface">
       <ChatHeader
@@ -671,221 +731,29 @@ export function SimpleChat() {
             </div>
           )}
 
-          {(() => {
-            let lastChapter: string | null = null;
-            let lastChapterNo = 0;
-            return visible.map((m) => {
-              const isLastAssistant = m.id === lastAssistantId;
-              const highlight = targetMessageId === m.id && targetKeyword ? targetKeyword : "";
-
-              let divider: React.ReactNode = null;
-              if (m.role === "assistant" && m.sceneAnalysis && hasFormat) {
-                const title = parseSceneAnalysis(m.sceneAnalysis)?.chapterTitle?.trim() || null;
-                if (title && title !== lastChapter) {
-                  lastChapter = title;
-                  lastChapterNo += 1;
-                  divider = (
-                    <div className="nx-chapter-divider" key={`ch-${m.id}`}>
-                      <span>第 {lastChapterNo} 章 · {title}</span>
-                    </div>
-                  );
-                }
-              }
-
-              if (m.role === "assistant" && m.error) {
-                return (
-                  <div key={m.id}>
-                    {divider}
-                    <ErrorCard error={m.error} allowAutoRetry={!!m.errorAutoRetry} onAction={(action) => {
-                      if (action === "retry") void regenerate(m.id);
-                      else if (action === "reenterKey") {
-                        openSettings("chat");
-                      } else if (action === "switchModel" || action === "switchVisionModel") {
-                        setModelOpen(true);
-                      } else if (action === "topup") {
-                        const url = topupUrlOf(provider?.type);
-                        if (url) void openExternalUrl(url);
-                      }
-                    }} />
-                  </div>
-                );
-              }
-
-              if (m.role === "assistant" && !m.content && !(m.tools && m.tools.length > 0)) {
-                // 本轮正在生成、正文还没开始输出：保留占位消息，由下面的打字点提示“AI 正在构思”，
-                // 否则发完消息界面毫无反应，用户不知道请求是否发出去了
-                if (!(isLastAssistant && (streaming || busy))) return null;
-              }
-
-              if (editingId === m.id) {
-                return (
-                  <div key={m.id} className="nx-edit">
-                    <textarea
-                      className="nx-edit-area"
-                      value={editValue}
-                      onChange={(e) => setEditValue(e.target.value)}
-                      autoFocus
-                      rows={Math.max(2, editValue.split("\n").length)}
-                    />
-                    <div className="nx-edit-ops">
-                      <button type="button" className="nx-btn" onClick={() => setEditingId(null)}>取消</button>
-                      {m.role === "user" && (
-                        <button
-                          type="button"
-                          className="nx-btn nx-btn--primary"
-                          onClick={() => {
-                            setEditingId(null);
-                            void editAndSend(m.id, editValue);
-                          }}
-                          disabled={!editValue.trim()}
-                        >
-                          发送
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        className="nx-btn"
-                        onClick={() => {
-                          setEditingId(null);
-                          void editMessage(m.id, editValue);
-                        }}
-                        disabled={!editValue.trim()}
-                      >
-                        保存
-                      </button>
-                    </div>
-                  </div>
-                );
-              }
-
-              const showActions = menuMsgId === m.id;
-              const thinking = m.thinking;
-              const thinkOpen = thinkingOpen.includes(m.id);
-
-              return (
-                <div
-                  key={m.id}
-                  data-msg-id={m.id}
-                  data-msg-new={newMsgIds.has(m.id) ? "" : undefined}
-                  onAnimationEnd={(e) => {
-                    if (e.target !== e.currentTarget) return;
-                    if (newMsgIds.has(m.id)) setNewMsgIds((cur) => { const n = new Set(cur); n.delete(m.id); return n; });
-                  }}
-                  className={"nx-msg nx-msg--" + m.role + (highlight ? " nx-msg-highlight" : "")}
-                  onMouseEnter={() => { if (!showActions) setMenuMsgId((cur) => (cur === null ? cur : cur)); }}
-                  onContextMenu={ctxHandler(() => menuItemsFor(m))}
-                  onTouchStart={() => startLongPress(m.id)}
-                  onTouchEnd={endLongPress}
-                  onTouchMove={endLongPress}
-                >
-                  {divider}
-                  {m.role === "assistant" ? (
-                    <div className="nx-msg-ai">
-                      {(thinking || (isLastAssistant && (streaming || busy))) && (
-                        <div className="nx-msg-head">
-                          <button
-                            type="button"
-                            className="nx-think-toggle"
-                            onClick={() => setThinkingOpen((o) => (thinkOpen ? o.filter((x) => x !== m.id) : [...o, m.id]))}
-                          >
-                            {(() => {
-                              const sec = thinkSecondsOf(m.id);
-                              const thinkingNow = streaming && isLastAssistant && !m.content;
-                              if (thinkingNow) return `AI 正在构思${sec ? ` ${sec}s` : ""}`;
-                              if (sec) return `AI 构思了 ${sec} 秒`;
-                              return thinking ? "AI 的构思过程" : "AI 正在构思";
-                            })()}
-                            <span className="nx-think-caret">{thinkOpen ? "▾" : "▸"}</span>
-                          </button>
-                        </div>
-                      )}
-
-                      {thinkOpen && (thinking || (isLastAssistant && (streaming || busy))) && (
-                        <div className="nx-think-body">{thinking || "正在思考，稍等…"}</div>
-                      )}
-
-                      {m.content ? (
-                        hasFormat ? (
-                          // 故事：衬线正文；流式走打字机，已写出的部分按段落 Markdown 渲染
-                          streaming && isLastAssistant ? (
-                            <StreamingText
-                              content={m.content}
-                              active
-                              render={(text) => (
-                                <MessageBody
-                                  content={text}
-                                  mode="novel"
-                                  streaming
-                                  highlight={highlight}
-                                  fontSize={baseFontSize}
-                                />
-                              )}
-                            />
-                          ) : (
-                            <MessageBody content={m.content} mode="novel" highlight={highlight} fontSize={baseFontSize} />
-                          )
-                        ) : (
-                          // 自由聊天：正文全程按 Markdown 渲染（生成中也渲染，避免先看到一堆 ### / ** 再跳变）
-                          <MessageBody content={m.content} mode="chat" highlight={highlight} fontSize={baseFontSize} />
-                        )
-                      ) : (
-                        <div className="nx-typing">AI 正在构思<span className="nx-dots"><i data-motion-essential /><i data-motion-essential /><i data-motion-essential /></span></div>
-                      )}
-
-                      {m.tools && m.tools.length > 0 && (
-                        <p className="nx-msg-tools">用了工具：{m.tools.join("、")}</p>
-                      )}
-
-                      {m.images && m.images.length > 0 && (
-                        <div className="nx-msg-images">
-                          {m.images.map((img, i) => <img key={i} src={img} alt={`附件 ${i + 1}`} />)}
-                        </div>
-                      )}
-
-                      <div className="nx-msg-bar">
-                        {isLastAssistant && !streaming && m.content && (
-                          <button type="button" className={"nx-rewrite" + (tipStep === 2 ? " nx-tip-target" : "")} onClick={() => void regenerate(m.id)}>
-                            <RotateCcw size={13} /> 重写
-                          </button>
-                        )}
-                        {!streaming && (
-                          <MessageActions items={menuItemsFor(m)} open={menuMsgId === m.id} onOpenChange={(v) => setMenuMsgId(v ? m.id : null)} preview={previewSnippet(m.content)} />
-                        )}
-                      </div>
-
-                      {isLastAssistant && suggestions.length > 0 && !streaming && (
-                        <div className={"nx-suggest" + (tipStep === 0 ? " nx-tip-target" : "")}>
-                          <span className="nx-suggest-title"><Sparkles size={13} /> 你可以：</span>
-                          <div className="nx-suggest-list">
-                            {suggestions.map((s, i) => (
-                              <button key={i} type="button" className="nx-suggest-btn" onClick={() => handleSuggest(s)}>
-                                {s}
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  ) : (
-                    <div className="nx-msg-user-wrap">
-                      <div className="nx-msg-user" style={{ fontSize: fontSize }}>
-                        {m.images && m.images.length > 0 && (
-                          <div className="nx-msg-images">
-                            {m.images.map((img, i) => <img key={i} src={img} alt={`附件 ${i + 1}`} />)}
-                          </div>
-                        )}
-                        {/* 用户消息一律按 chat 排版渲染（故事里也认 Markdown） */}
-                        <MessageBody content={m.content} mode="chat" highlight={highlight} typography={false} />
-                      </div>
-                      {!streaming && (
-                        <MessageActions items={menuItemsFor(m)} open={menuMsgId === m.id} onOpenChange={(v) => setMenuMsgId(v ? m.id : null)} preview={previewSnippet(m.content)} />
-                      )}
-                    </div>
-                  )}
-                </div>
-              );
-            });
-          })()}
+          {chapterRows.map(({ m, chapterNo, chapterTitle }) => (
+            <MessageRow
+              key={m.id}
+              m={m}
+              api={rowApiRef}
+              isLast={m.id === lastAssistantId}
+              streaming={streaming}
+              busy={busy}
+              hasFormat={hasFormat}
+              highlight={targetMessageId === m.id && targetKeyword ? targetKeyword : ""}
+              isNew={newMsgIds.has(m.id)}
+              menuOpen={menuMsgId === m.id}
+              editing={editingId === m.id}
+              editValue={editingId === m.id ? editValue : ""}
+              thinkOpen={thinkingOpen.includes(m.id)}
+              fontSize={fontSize}
+              baseFontSize={baseFontSize}
+              tipStep={m.id === lastAssistantId ? tipStep : -1}
+              suggestions={m.id === lastAssistantId ? suggestions : EMPTY_SUGGESTIONS}
+              chapterNo={chapterNo}
+              chapterTitle={chapterTitle}
+            />
+          ))}
 
           {/* 占位消息本身已经在冒打字点（"AI 正在构思"），这里只在没有占位消息时兜底一条，
               否则开局会同时出现两条一模一样的提示 */}

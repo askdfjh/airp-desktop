@@ -41,6 +41,12 @@ import { buildApiMessageList, toolsOnForSession } from "@/lib/apiMessageBuilder"
 const MAX_TOOL_ROUNDS = 3;
 
 /**
+ * 流式正文提交间隔（ms）。原来 20ms：一帧一次 setMessages，整页跟着重渲染；
+ * 打字机本身负责看起来连续，所以把提交降到 ~18 帧一次，整轮渲染次数少一半以上。
+ */
+const STREAM_FLUSH_MS = 55;
+
+/**
  * 联网搜索结果后附加在工具消息内的回答要求。
  * 部分 OpenAI 兼容代理（实测 Gemini 中转）会忽略对话中段的 system 提示，
  * 只追加 system 时模型会反复调用 web_search；把约束放进工具结果里才能生效。
@@ -665,7 +671,7 @@ export function useChat() {
                 lastSaved = now;
                 void persistMessageWrite(`message:${placeholderMsg.id}`, () => updateMessageContent(placeholderMsg.id, finalContent), "useChat:saveContent");
               }
-              if (now - lastFlush > 20) {
+              if (now - lastFlush > STREAM_FLUSH_MS) {
                 flush(false);
                 lastFlush = now;
               } else if (!flushRafId) {
