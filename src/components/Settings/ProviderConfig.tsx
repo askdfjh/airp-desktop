@@ -620,7 +620,14 @@ function ContextWindowField({
     <div>
       <label style={{ fontSize: 'var(--fs-12)', fontWeight: 600, color: 'var(--seed-fg)', display: 'block', marginBottom: 8 }}>
         上下文窗口（token）
-        <span style={{ fontWeight: 400, color: 'var(--seed-muted)', marginLeft: 6 }}>{model}</span>
+        {/* 模型名可能很长：单独一行、超长省略，绝不把设置面板顶宽 */}
+        <span
+          title={model}
+          style={{
+            display: 'block', maxWidth: '100%', marginTop: 2, fontWeight: 400, color: 'var(--seed-muted)',
+            overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+          }}
+        >{model}</span>
       </label>
       <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
         <input
@@ -731,9 +738,9 @@ function ProviderDetail({
         display: 'flex', alignItems: 'center', justifyContent: 'space-between',
         padding: '16px 20px', borderBottom: '1px solid var(--seed-border)',
       }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0, flex: 1 }}>
           <PresetIcon type={p.type} size={40} />
-          <div>
+          <div style={{ minWidth: 0 }}>
             {editingName ? (
             <input
               autoFocus
@@ -755,8 +762,14 @@ function ProviderDetail({
               }}
             />
           ) : (
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-              <div style={{ fontSize: 'var(--fs-15)', fontWeight: 600, color: 'var(--seed-fg)' }}>{p.name}</div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+              <div
+                title={p.name}
+                style={{
+                  fontSize: 'var(--fs-15)', fontWeight: 600, color: 'var(--seed-fg)',
+                  minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                }}
+              >{p.name}</div>
               {p.type === 'custom' && (
               <button
                 onClick={() => { setNameDraft(p.name); setEditingName(true); }}

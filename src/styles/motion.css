@@ -287,14 +287,14 @@
   animation: mo-page-lighten var(--dur-page-back) var(--ease-sheet) both;
 }
 
-/* 同级：旧页淡出（快），新页延迟 60ms 淡入 + 轻微放大 */
+/* 同级（顶栏/底栏切标签）：旧页原地不动当底，新页立刻开始淡入 —— 不加延迟、不做双向淡出，
+   两层不会同时半透明，中间既没有空窗也不会整屏晃一下，切标签就是「一点就换」 */
 .nr-screen[data-role="exit"][data-dir="lateral"] {
   z-index: 1;
-  animation: mo-page-lat-out var(--dur-fast) var(--ease-exit) both;
 }
 .nr-screen[data-role="enter"][data-dir="lateral"] {
   z-index: 2;
-  animation: mo-page-lat-in var(--dur-base) var(--ease-enter) 60ms both;
+  animation: mo-page-lat-in var(--dur-fast) var(--ease-enter) both;
 }
 
 /* 转场期间两层都提层，结束后自动撤掉 */

@@ -141,16 +141,22 @@ export function RouteTransition({
       const t = window.setTimeout(() => settle(view.version), 0);
       return () => window.clearTimeout(t);
     }
+    // 只等真的在播动画的那层：同级切页时旧页不播动画（原地当底），等它就白等一帧没意义
+    const animated = els.filter((el) => animationMsOf(el) > 0);
+    if (animated.length === 0) {
+      const t = window.setTimeout(() => settle(view.version), 0);
+      return () => window.clearTimeout(t);
+    }
     const done = new Set<HTMLElement>();
     let ms = 0;
-    for (const el of els) ms = Math.max(ms, animationMsOf(el));
+    for (const el of animated) ms = Math.max(ms, animationMsOf(el));
     const onEnd = (e: Event) => {
       // 伪元素（::after 变暗层）的动画也走这里，不能算页面本身结束
       if ((e as AnimationEvent).pseudoElement) return;
       const t = e.target as HTMLElement;
-      if (!els.includes(t)) return;
+      if (!animated.includes(t)) return;
       done.add(t);
-      if (done.size >= els.length) settle(view.version);
+      if (done.size >= animated.length) settle(view.version);
     };
     stage.addEventListener("animationend", onEnd, true);
     const timer = window.setTimeout(() => settle(view.version), ms + 50);

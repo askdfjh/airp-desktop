@@ -15,7 +15,7 @@ const PROVIDER_KEYS: SearchProvider[] = ["duckduckgo", "serper", "bing", "brave"
 export function ToolsPanel() {
   const [provider, setProvider] = useState<SearchProvider>("duckduckgo");
   const [apiKey, setApiKey] = useState("");
-  const { webSearchOn: enabled, setWebSearchOn: setEnabled } = useUIStore();
+  const { webSearchOn: enabled, setWebSearchOn: setEnabled, notify } = useUIStore();
 
   useEffect(() => {
     (async () => {
@@ -81,7 +81,7 @@ export function ToolsPanel() {
         )}
 
         {enabled && provider !== "duckduckgo" && (
-          <div className="nx-set-row">
+          <div className="nx-set-row nx-set-row--wrap">
             <span className="nx-set-row-b">
               <span className="nx-set-t">{cfg.keyLabel}</span>
             </span>
@@ -93,16 +93,17 @@ export function ToolsPanel() {
                 placeholder={cfg.keyPlaceholder}
                 aria-label={cfg.keyLabel}
               />
-              <a
+              <button
+                type="button"
                 className="nx-btn nx-btn--ghost"
-                href={cfg.signupUrl}
-                onClick={(e) => {
-                  e.preventDefault();
-                  void openExternalUrl(cfg.signupUrl);
+                onClick={() => {
+                  void openExternalUrl(cfg.signupUrl).then((ok) => {
+                    if (!ok) notify(`打不开浏览器，请手动访问 ${cfg.signupUrl}`);
+                  });
                 }}
               >
                 <ExternalLink size={14} /> 注册
-              </a>
+              </button>
             </div>
           </div>
         )}

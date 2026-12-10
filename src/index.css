@@ -3762,8 +3762,8 @@ details > :not(summary) { margin-top: 6px; }
 .nx-adv-result:last-child { border-bottom: 0; }
 .nx-adv-result:hover { background: var(--seed-hover-bg); }
 .nx-adv-result--empty { color: var(--seed-muted); cursor: default; justify-content: flex-start; }
-.nx-adv-panel { flex: 1; min-height: 0; display: flex; }
-.nx-adv-inner { flex: 1; min-height: 0; }
+.nx-adv-panel { flex: 1; min-width: 0; min-height: 0; display: flex; }
+.nx-adv-inner { flex: 1; min-width: 0; min-height: 0; }
 .nx-adv-foot { flex: 0 0 auto; display: flex; justify-content: center; padding: 8px 16px calc(10px + env(safe-area-inset-bottom)); border-top: 1px solid var(--seed-border); background: var(--seed-glass); }
 /* 顶部收口：搜索只在点放大镜后展开；说明只在首次进入出现 */
 .nx-adv-head.nx-adv-head--search { border-bottom: 0; padding-top: 2px; padding-bottom: 4px; }
