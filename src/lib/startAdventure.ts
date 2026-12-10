@@ -298,6 +298,8 @@ export async function startAdventure(opts: StartAdventureOptions): Promise<strin
     stylePresetId: storyStylePresetId,
     // 底座随故事写死：开了 B 故事再回 A 故事不会串用 B 的规则书；没有规则书就是空白
     worldBookId: resolvedBookId ?? "blank",
+    // 排版（0.3.5）：新故事默认开
+    formatEnabled: true,
     // 规范 UR5：写入本次实际题材名（"随便来一个"时就是抽中的那个）
     genre: topic?.label ?? selectedPresetWorld?.name ?? null,
     createdAt: now,

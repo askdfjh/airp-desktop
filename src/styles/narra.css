@@ -2959,3 +2959,28 @@ body {
 .seed-narration p { margin: 0 0 0.9em; }
 .seed-narration p:last-child { margin-bottom: 0; }
 
+/* 故事设定面板：开关行 / 底座选择（0.3.5） */
+.nx-panel-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 2px 0 12px;
+}
+.nx-panel-row-t {
+  font-family: var(--nr-ui);
+  font-size: 13px;
+  color: var(--nr-ink);
+}
+.nx-base-pick { margin-bottom: 12px; }
+.nx-base-pick button {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 简洁设置页：当前会话文风空白时，回复长度 / 创作风格不生效 */
+.nx-set-row.is-off { opacity: 0.45; }
+.nx-set-row.is-off .nx-set-seg button { cursor: not-allowed; }
+

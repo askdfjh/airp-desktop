@@ -410,6 +410,13 @@ const MIGRATIONS: Migration[] = [
       await tryAlter(d, `ALTER TABLE sessions ADD COLUMN worldBookId TEXT;`);
     },
   },
+  {
+    version: 11,
+    description: "0.3.5 会话合一：故事会话的排版开关写成开（以前这个列对故事不起作用）",
+    up: async (d) => {
+      await d.execute(`UPDATE sessions SET formatEnabled = 1 WHERE kind = 'adventure';`);
+    },
+  },
 ];
 async function runMigrations(d: Database, options: InitDbOptions = {}): Promise<void> {
   let current = 0;

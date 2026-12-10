@@ -8,6 +8,8 @@ import { open, readTextFile } from "@tauri-apps/plugin-fs";
 import { getVersion } from "@tauri-apps/api/app";
 import { useUIStore } from "@/stores/uiStore";
 import { useProviderStore } from "@/stores/providerStore";
+import { useSessionStore } from "@/stores/sessionStore";
+import { sessionProfile } from "@/lib/sessionProfile";
 import { useGenerationStore, BUILTIN_PRESETS } from "@/stores/generationStore";
 import {
   exportAllData, importAllData, encryptBackup, decryptBackup, isEncryptedBackup, validateSettingsBackup,
@@ -70,6 +72,9 @@ export function SimpleSettings() {
   const setReplyLength = useUIStore((s) => s.setReplyLength);
   const creativity = useUIStore((s) => s.creativity);
   const setCreativity = useUIStore((s) => s.setCreativity);
+  // 0.3.5：当前会话文风设为「空白」时，回复长度 / 创作风格不生效（置灰）
+  const activeSession = useSessionStore((s) => s.sessions.find((x) => x.id === s.activeId) ?? null);
+  const styleBlankNow = sessionProfile(activeSession, null).styleBlank;
   const storyAssistOn = useUIStore((s) => s.storyAssistOn);
   const narrativeGuardOn = useUIStore((s) => s.narrativeGuardOn);
   const progressionGuardOn = useUIStore((s) => s.progressionGuardOn);
@@ -487,26 +492,40 @@ export function SimpleSettings() {
           <div className="nr-group">
             <h4>故事</h4>
             <div className="nx-set-card">
-              <div className="nx-set-row nx-set-row--wrap">
+              <div className={"nx-set-row nx-set-row--wrap" + (styleBlankNow ? " is-off" : "")}>
                 <span className="nx-set-row-b">
                   <span className="nx-set-t">回复长度</span>
                   <span className="nx-set-d">{REPLY_OPTIONS.find((o) => o.id === replyLength)?.hint ?? "沿用文风"}</span>
                 </span>
                 <div className="nx-set-seg">
                   {REPLY_OPTIONS.map((o) => (
-                    <button key={o.id} className={replyLength === o.id ? "on" : ""} onClick={() => setReplyLength(o.id)}>{o.label}</button>
+                    <button
+                      key={o.id}
+                      className={replyLength === o.id ? "on" : ""}
+                      disabled={styleBlankNow}
+                      onClick={() => setReplyLength(o.id)}
+                    >
+                      {o.label}
+                    </button>
                   ))}
                 </div>
               </div>
 
-              <div className="nx-set-row nx-set-row--wrap">
+              <div className={"nx-set-row nx-set-row--wrap" + (styleBlankNow ? " is-off" : "")}>
                 <span className="nx-set-label">
                   创作风格
                   {styleState === "custom" && <span className="nx-set-custom">已自定义</span>}
                 </span>
                 <div className="nx-set-seg">
                   {STYLE_OPTIONS.map((o) => (
-                    <button key={o.id} className={styleState === o.id ? "on" : ""} onClick={() => pickStyle(o.id)}>{o.label}</button>
+                    <button
+                      key={o.id}
+                      className={styleState === o.id ? "on" : ""}
+                      disabled={styleBlankNow}
+                      onClick={() => pickStyle(o.id)}
+                    >
+                      {o.label}
+                    </button>
                   ))}
                 </div>
               </div>

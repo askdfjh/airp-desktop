@@ -38,7 +38,7 @@ export function FunctionBar({ mode = "adventure", historyTokens = 0, messageCoun
   const { providers, activeProviderId, activeModel, setActiveProvider, setActiveModel, enabledProviders } = useProviderStore();
   const { presets, activePresetId, setActivePreset } = useGenerationStore();
   const activePreset = presets.find((p) => p.id === activePresetId) || null;
-  const { activeId, updateSessionModel, toggleThinking, setThinkingLevel, setFormatEnabled, setSessionKind } = useSessionStore();
+  const { activeId, updateSessionModel, toggleThinking, setThinkingLevel, setFormatEnabled } = useSessionStore();
   const [showLevels, setShowLevels] = useState(false);
   const [levelRect, setLevelRect] = useState<DOMRect | null>(null);
   const activeSession = useSessionStore((s) =>
@@ -67,23 +67,16 @@ export function FunctionBar({ mode = "adventure", historyTokens = 0, messageCoun
 
   const showToast = (msg: string) => notify(msg);
 
-  // 章节排版切换：开启 = 冒险会话 或 空白会话开启章节排版；关闭 = 回到空白纯对话
+  // 章节排版切换：直接切会话的 formatEnabled（0.3.5 起对故事也是真开关，不再改会话分类）
   const toggleTextFormat = () => {
     if (!activeId) return;
     setOpenMenu(null);
     const s = activeSession;
     if (!s) return;
-    if (s.kind !== "blank" || s.formatEnabled) {
-      // 当前开启 → 关闭
-      if (s.kind !== "blank") {
-        setSessionKind(activeId, "blank");
-        notify("已切换为空白对话（关闭文字排版）");
-      } else {
-        setFormatEnabled(activeId, false);
-        notify("已关闭文字排版");
-      }
+    if (profile.format) {
+      setFormatEnabled(activeId, false);
+      notify("已关闭文字排版");
     } else {
-      // 当前关闭 → 开启：空白会话启用章节排版（格式分析，不注入世界书/角色卡/文风）
       setFormatEnabled(activeId, true);
       notify("已开启文字排版，重新输入后生效");
     }

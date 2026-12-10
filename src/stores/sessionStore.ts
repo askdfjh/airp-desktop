@@ -99,6 +99,8 @@ interface SessionState {
   setSessionWebSearch: (id: string, on: boolean | null) => void;
   /** 按会话保存文风预设（规范 UI4-1）：null 表示"自动匹配"，用全局预设 */
   setSessionStylePreset: (id: string, presetId: string | null) => void;
+  /** 按会话保存底座（0.3.5）：规则书 id，或 "blank" 表示空白 */
+  setSessionWorldBook: (id: string, bookId: string) => void;
   branchFromMessage: (sourceId: string, messageId: string) => Promise<boolean>;
   /** 创建续集会话（继承设定 + 复制前卷基线卡 + 写入档案/索引 + 继承临时条目），返回新会话 id */
   /** 创建续集会话（压缩后新卷）。返回新会话 id 与「旧卡 id → 新卡 id」映射（供角色状态迁移） */
@@ -651,6 +653,19 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     }));
     updateSession(id, { stylePresetId: presetId, updatedAt: now }).catch((e) =>
       console.error("[db] setSessionStylePreset failed:", e)
+    );
+  },
+
+  /** 底座：规则书 id，或 "blank"（空白） */
+  setSessionWorldBook: (id, bookId) => {
+    const now = Date.now();
+    set((st) => ({
+      sessions: st.sessions.map((s) =>
+        s.id === id ? { ...s, worldBookId: bookId, updatedAt: now } : s
+      ),
+    }));
+    updateSession(id, { worldBookId: bookId, updatedAt: now }).catch((e) =>
+      console.error("[db] setSessionWorldBook failed:", e)
     );
   },
 

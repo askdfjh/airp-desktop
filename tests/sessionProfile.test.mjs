@@ -90,6 +90,19 @@ test("bookForSession：空白返回 null、跟随全局用全局书、自己绑�
   assert.equal(bookForSession(sessionProfile({ kind: "adventure", worldBookId: "book-x" }, "book-a"), BOOKS, BOOK_A), null);
 });
 
+test("冒险会话关掉排版（U4 真开关）：format=false，其余不变", () => {
+  const p = sessionProfile({ kind: "adventure", formatEnabled: false }, "book-a");
+  assert.equal(p.format, false);
+  assert.equal(p.baseId, "book-a");
+  assert.equal(p.baseFollowsGlobal, true);
+  assert.equal(p.styleBlank, false);
+});
+
+test("冒险会话开着排版（迁移 v11 之后的老故事）：format=true", () => {
+  const p = sessionProfile({ kind: "adventure", formatEnabled: true }, null);
+  assert.equal(p.format, true);
+});
+
 test("BLANK_ID 是保留值 blank", () => {
   assert.equal(BLANK_ID, "blank");
 });

@@ -7,7 +7,7 @@ import { useWorldStore } from "@/stores/worldStore";
 import { useGenerationStore } from "@/stores/generationStore";
 import { useSessionStore, ensureSessionHydrated } from "@/stores/sessionStore";
 import { useUIStore } from "@/stores/uiStore";
-import { bookForSession, sessionProfile } from "@/lib/sessionProfile";
+import { BLANK_ID, bookForSession, sessionProfile } from "@/lib/sessionProfile";
 import { Drawer, TabIndicator } from "@/components/motion";
 import { resolveAutoStyleForSession } from "@/lib/styleMatcher";
 
@@ -119,6 +119,30 @@ export function StoryPanel({
   const autoStyleName =
     presets.find((p) => p.id === autoStyleId)?.name ?? "平衡叙事";
 
+  // 0.3.5：底座 / 排版也能在这里改（聊天会话同样可用）
+  const setSessionWorldBook = useSessionStore((s) => s.setSessionWorldBook);
+  const setFormatEnabled = useSessionStore((s) => s.setFormatEnabled);
+  const profile = sessionProfile(session, globalBook?.id ?? null);
+  const isChat = session.kind === "blank";
+
+  const allTabs: [Tab, string][] = [
+    ["scene", "当前场景"],
+    ["cast", "出场角色"],
+    ["world", "世界设定"],
+    ["style", "文风"],
+  ];
+  // 聊天会话：场景 / 角色没内容就不给空标签
+  const tabs = allTabs.filter(([k]) => {
+    if (!isChat) return true;
+    if (k === "scene") return !!scene;
+    if (k === "cast") return cast.length > 0;
+    return true;
+  });
+  const tabKeys = tabs.map(([k]) => k).join(",");
+  useEffect(() => {
+    if (!tabKeys.split(",").includes(tab)) setTab(tabs[0][0]);
+  }, [tabKeys, tab, tabs]);
+
   return (
     <Drawer
       open={open}
@@ -137,12 +161,7 @@ export function StoryPanel({
 
         <div className="nx-tabs nx-panel-tabs" ref={tabsRef} data-tabind>
           <TabIndicator listRef={tabsRef} activeKey={tab} />
-          {([
-            ["scene", "当前场景"],
-            ["cast", "出场角色"],
-            ["world", "世界设定"],
-            ["style", "文风"],
-          ] as [Tab, string][]).map(([k, label]) => (
+          {tabs.map(([k, label]) => (
             <button
               key={k}
               type="button"
@@ -156,6 +175,20 @@ export function StoryPanel({
         </div>
 
         <div className="nx-panel-body">
+          {/* 排版开关固定在面板顶部：聊天会话的「当前场景」标签可能是隐藏的，放标签里会点不到 */}
+          <div className="nx-panel-row">
+            <span className="nx-panel-row-t">排版</span>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={profile.format}
+              aria-label="排版"
+              className={"nx-switch" + (profile.format ? " on" : "")}
+              onClick={() => setFormatEnabled(session.id, !profile.format)}
+            >
+              <span className="nx-switch-dot" />
+            </button>
+          </div>
           {tab === "scene" && (
             <>
               {scene ? (
@@ -205,10 +238,30 @@ export function StoryPanel({
 
           {tab === "world" && (
             <>
+              {/* 底座：空白 + 已有规则书（会话自己持有，不再跟随全局） */}
+              <div className="nx-seg nx-base-pick">
+                <button
+                  type="button"
+                  className={profile.baseId === null ? "on" : undefined}
+                  onClick={() => setSessionWorldBook(session.id, BLANK_ID)}
+                >
+                  空白
+                </button>
+                {books.map((b) => (
+                  <button
+                    key={b.id}
+                    type="button"
+                    className={profile.baseId === b.id ? "on" : undefined}
+                    onClick={() => setSessionWorldBook(session.id, b.id)}
+                  >
+                    {b.name}
+                  </button>
+                ))}
+              </div>
               <div className="nx-world-card">
                 <div className="nx-world-name">
                   <BookOpen size={15} />
-                  {selectedWorldName || activeBook?.name || "还没有设定世界"}
+                  {activeBook?.name ?? (isChat ? "空白" : selectedWorldName || "还没有设定世界")}
                 </div>
                 {activeBook?.description && <p className="nx-world-desc">{activeBook.description}</p>}
                 {activeBook?.entries?.length ? (
@@ -231,6 +284,15 @@ export function StoryPanel({
 
           {tab === "style" && (
             <div className="nx-style-list">
+              <button
+                type="button"
+                className={"nx-style" + (currentStyle === BLANK_ID ? " on" : "")}
+                onClick={() => setStylePreset(session.id, BLANK_ID)}
+              >
+                <span className="nx-style-n">空白</span>
+                <span className="nx-style-d">不加任何文风提示，也不下发回复长度</span>
+                {currentStyle === BLANK_ID && <Check size={14} />}
+              </button>
               <button
                 type="button"
                 className={"nx-style" + (currentStyle === null ? " on" : "")}

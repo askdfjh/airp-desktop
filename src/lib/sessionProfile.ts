@@ -29,7 +29,8 @@ type ProfileSource = Pick<Session, "kind" | "stylePresetId" | "formatEnabled"> &
  * 会话设置换算：
  * - 底座：会话存了就用自己的（"blank" = 空白）；没存的旧数据，冒险跟随全局启用的规则书、空白按空白
  * - 文风：kind=blank 或 stylePresetId="blank" 都算空白；没绑定时自动匹配
- * - 排版：kind=blank 看 formatEnabled（旧数据），其余恒开
+ * - 排版：看 formatEnabled（0.3.5 起对故事也是真开关；迁移 v11 把旧故事写成开）。
+ *   只有字段缺失（测试里的手写会话）才按老规矩：冒险默认开、聊天默认关。
  * 会话为空（找不到）按冒险处理，和以前 `kind ?? "adventure"` 等价。
  */
 export function sessionProfile(s: ProfileSource | null | undefined, globalActiveBookId: string | null): SessionProfile {
@@ -38,6 +39,7 @@ export function sessionProfile(s: ProfileSource | null | undefined, globalActive
   const styleBlank = kind === "blank" || styleId === BLANK_ID;
   const ownBase = s?.worldBookId ?? null;
   const legacyNoBase = ownBase === null;
+  const formatFlag = s?.formatEnabled;
   // 底座：旧数据（没存）里冒险跟随全局、空白按空白；存了就用自己的值（"blank" = 空白）
   const baseId = legacyNoBase
     ? (kind === "adventure" ? globalActiveBookId : null)
@@ -47,7 +49,7 @@ export function sessionProfile(s: ProfileSource | null | undefined, globalActive
     baseFollowsGlobal: legacyNoBase && kind === "adventure",
     styleId,
     styleBlank,
-    format: kind === "adventure" ? true : !!s?.formatEnabled,
+    format: formatFlag === undefined || formatFlag === null ? kind === "adventure" : !!formatFlag,
     webSearchDefault: baseId === null,
   };
 }

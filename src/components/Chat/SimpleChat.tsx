@@ -165,7 +165,8 @@ export function SimpleChat() {
     return null;
   }, [visible]);
 
-  const suggestions = isBlank ? [] : latestScene?.suggestions ?? [];
+  // 推荐 / 章节属于「排版」能力：聊天打开排版后也会出
+  const suggestions = hasFormat ? latestScene?.suggestions ?? [] : [];
   const hasVisibleWriting = visible.some((m) => m.role === "assistant" && m.content.trim());
   // 开局标记可能长期保留，只有“还没写出正文”时才算正在开局
   const openingPending = openingActive && !hasVisibleWriting;

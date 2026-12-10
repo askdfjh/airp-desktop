@@ -45,11 +45,10 @@ export function ChatHeader({
           <ArrowLeft size={20} />
         </button>
         <div className="nx-chat-head-acts">
-          {!isBlank && (
-            <button type="button" className="nx-iconbtn" aria-label="故事设定" title="故事设定" onClick={onOpenSetup}>
-              <BookOpenText size={20} />
-            </button>
-          )}
+          {/* 0.3.5：故事设定面板对聊天也开放（底座 / 文风 / 排版都在里面） */}
+          <button type="button" className="nx-iconbtn" aria-label="故事设定" title="故事设定" onClick={onOpenSetup}>
+            <BookOpenText size={20} />
+          </button>
           <button type="button" className="nx-iconbtn" aria-label="阅读设置" onClick={onOpenReading}>
             <MoreHorizontal size={20} />
           </button>
