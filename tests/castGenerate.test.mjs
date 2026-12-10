@@ -69,14 +69,15 @@ test("两次都失败时返回错误但不抛异常", async () => {
   assert.ok(result.errors.length > 0);
 });
 
-test("锚点只含称呼/态度/已知/未决，不含口癖", () => {
+test("锚点只含称呼/已知/未决（N2 起模型不再写态度），不含口癖", () => {
   let state = emptyState("c1", "老陈");
+  // stance 仍可能来自旧数据：模型不再写入（N2 第 1 节），applyStateDiff 忽略该字段
   state = applyStateDiff(state, { address: "先生", stance: "戒备", known: ["灵石被调包", "账本缺页"], pending: ["账本在哪"] });
   const block = buildAnchorBlock([state]);
 
   assert.ok(block.includes("老陈"));
   assert.ok(block.includes("先生"));
-  assert.ok(block.includes("戒备"));
+  assert.equal(state.stance, "初次见面");
   assert.ok(block.includes("灵石被调包"));
   assert.ok(!block.includes("口癖"));
   assert.ok(block.split("\n").length <= 3);
@@ -89,10 +90,11 @@ test("已知事实最多保留 3 条，新的优先", () => {
   assert.deepEqual(state.known, ["A", "B", "C"]);
 });
 
-test("状态 diff 能解析，未知角色被拒绝", () => {
+test("状态 diff 能解析（stance 不再由模型写），未知角色被拒绝", () => {
   const raw = "```json\n{\"c1\":{\"stance\":\"松动\",\"known\":[\"他救过我\"]},\"c9\":{\"stance\":\"敌对\"}}\n```";
   const result = parseStateDiff(raw, ["c1"]);
-  assert.equal(result.diffs.c1.stance, "松动");
+  // N2 第 1 节：态度改由人物档位记账，模型写的 stance 一律丢掉
+  assert.equal(result.diffs.c1.stance, undefined);
   assert.deepEqual(result.diffs.c1.known, ["他救过我"]);
   assert.equal(result.diffs.c9, undefined);
   assert.ok(result.errors.some((e) => e.includes("c9")));

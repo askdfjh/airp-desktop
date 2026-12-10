@@ -38,16 +38,15 @@ function mergeList(base: string[], incoming: string[], max: number): string[] {
 
 export interface StateDiff {
   address?: string;
-  stance?: string;
   known?: string[];
   pending?: string[];
 }
 
+/** stance 不再由模型写（N2 第 1 节）：自由文字的「态度」被人物档位取代 */
 export function applyStateDiff(state: CharacterState, diff: StateDiff, now = Date.now()): CharacterState {
   return {
     ...state,
     address: diff.address?.trim() ? diff.address.trim().slice(0, MAX_FIELD) : state.address,
-    stance: diff.stance?.trim() ? diff.stance.trim().slice(0, MAX_FIELD) : state.stance,
     known: diff.known ? mergeList(state.known, diff.known, MAX_KNOWN) : state.known,
     pending: diff.pending ? mergeList(state.pending, diff.pending, MAX_PENDING) : state.pending,
     updatedAt: now,
@@ -77,6 +76,8 @@ export function parseStateDiff(raw: string, knownCardIds: readonly string[]): Pa
   if (typeof parsed !== "object" || parsed === null) return { diffs, errors: ["结果不是对象"] };
 
   for (const [cardId, value] of Object.entries(parsed as Record<string, unknown>)) {
+    // 同一份 JSON 里还带着 people（心思补全），不是角色状态，跳过
+    if (cardId === "people") continue;
     if (!knownCardIds.includes(cardId)) {
       errors.push(`未知角色：${cardId}`);
       continue;
@@ -88,7 +89,6 @@ export function parseStateDiff(raw: string, knownCardIds: readonly string[]): Pa
     const record = value as Record<string, unknown>;
     diffs[cardId] = {
       address: typeof record.address === "string" ? record.address : undefined,
-      stance: typeof record.stance === "string" ? record.stance : undefined,
       known: cleanList(record.known),
       pending: cleanList(record.pending),
     };
@@ -100,19 +100,21 @@ export function parseStateDiff(raw: string, knownCardIds: readonly string[]): Pa
 export function buildAnchorBlock(states: readonly CharacterState[], maxCharsPerCharacter = 120): string {
   if (states.length === 0) return "";
   const lines = states.map((state) => {
-    const parts = [
-      `${state.name}：称 {{user}} 为「${state.address}」`,
-      `态度：${state.stance}`,
-    ];
-    if (state.known.length > 0) parts.push(`已知：${state.known.join("；")}`);
-    if (state.pending.length > 0) parts.push(`未决：${state.pending.join("；")}`);
-
-    let text = parts.join("；");
-    while (text.length > maxCharsPerCharacter && state.known.length > 1) {
-      state = { ...state, known: state.known.slice(0, -1) };
-      const kept = [`${state.name}：称 {{user}} 为「${state.address}」`, `态度：${state.stance}`, `已知：${state.known.join("；")}`];
-      if (state.pending.length > 0) kept.push(`未决：${state.pending.join("；")}`);
-      text = kept.join("；");
+    const render = (s: CharacterState, withStance: boolean) => {
+      const parts = [`${s.name}：称 {{user}} 为「${s.address}」`];
+      // stance 不再由模型写（N2 第 1 节），旧数据里还有就照旧带上
+      if (withStance && s.stance) parts.push(`态度：${s.stance}`);
+      if (s.known.length > 0) parts.push(`已知：${s.known.join("；")}`);
+      if (s.pending.length > 0) parts.push(`未决：${s.pending.join("；")}`);
+      return parts.join("；");
+    };
+    let text = render(state, true);
+    // 超预算：先丢「态度」，再逐条丢「已知」
+    if (text.length > maxCharsPerCharacter) text = render(state, false);
+    let known = state.known;
+    while (text.length > maxCharsPerCharacter && known.length > 1) {
+      known = known.slice(0, -1);
+      text = render({ ...state, known }, false);
     }
     if (text.length > maxCharsPerCharacter) text = `${text.slice(0, maxCharsPerCharacter - 1)}…`;
     return `- ${text}`;

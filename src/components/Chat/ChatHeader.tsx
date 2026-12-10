@@ -30,7 +30,7 @@ export function ChatHeader({
   onRenameRequest: () => void;
   onSwitchVolume: (id: string) => void;
   onOpenReading: () => void;
-  /** 故事设定（世界观 / 当前场景 / 出场角色 / 文风）的直达入口 */
+  /** 故事设定（世界观 / 当前场景 / 人物 / 文风）的直达入口 */
   onOpenSetup: () => void;
 }) {
   const [volOpen, setVolOpen] = useState(false);

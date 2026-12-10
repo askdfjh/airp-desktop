@@ -4,6 +4,7 @@ import { generateCastWithProvider } from "../src/lib/randomness/castService.ts";
 import { drawSession } from "../src/lib/randomness/draw.ts";
 import { buildStatePrompt, refreshCharacterStates } from "../src/lib/randomness/stateService.ts";
 import { emptyState } from "../src/lib/randomness/characterState.ts";
+import { makePerson } from "../src/lib/people.ts";
 
 const OPENING = "这是一段开场白。".repeat(20);
 
@@ -61,7 +62,7 @@ test("状态提示词带角色 id 且明确禁止记录口癖", () => {
   assert.ok(prompt.system.includes("口癖"));
 });
 
-test("状态刷新：只保存有变化的角色", async () => {
+test("状态刷新：只保存有变化的角色（stance 不再写）", async () => {
   const states = [emptyState("c1", "老陈"), emptyState("c2", "阿七")];
   let saved = null;
   const result = await refreshCharacterStates({
@@ -73,13 +74,35 @@ test("状态刷新：只保存有变化的角色", async () => {
 
   assert.equal(result.changed.length, 1);
   assert.equal(result.changed[0].cardId, "c1");
-  assert.equal(result.states.find((s) => s.cardId === "c1").stance, "松动");
+  assert.equal(result.states.find((s) => s.cardId === "c1").stance, "初次见面");
+  assert.ok(result.states.find((s) => s.cardId === "c1").known.includes("账本被合上"));
   assert.equal(result.states.find((s) => s.cardId === "c2").stance, "初次见面");
   assert.equal(saved.length, 1);
 });
 
-test("状态刷新：未知 id 被忽略且不落库", async () => {
-  let saved = false;
+test("状态刷新：同一份回复里顺带补全人物心思（只补缺的）", async () => {
+  const people = { people: [makePerson("沈嬷嬷", 1)], edges: [], log: [] };
+  let savedPeople = null;
+  const result = await refreshCharacterStates({
+    states: [],
+    recentText: "沈嬷嬷把茶盏推过来，说这事她做不了主。",
+    people,
+    turn: 3,
+    complete: async () => JSON.stringify({
+      people: [{ name: "沈嬷嬷", identity: "府里掌事嬷嬷", want: "保住位置", refusal: "提条件", alias: "嬷嬷" }],
+    }),
+    save: async () => {},
+    savePeople: async (next) => { savedPeople = next; },
+  });
+  assert.deepEqual(result.filled, ["沈嬷嬷"]);
+  assert.ok(savedPeople);
+  const shen = savedPeople.people.find((p) => p.name === "沈嬷嬷");
+  assert.equal(shen.identity, "府里掌事嬷嬷");
+  assert.equal(shen.want, "保住位置");
+  assert.deepEqual(shen.aliases, ["嬷嬷"]);
+});
+
+test("状态刷新：未知 id 被忽略且不落库", async () => {  let saved = false;
   const result = await refreshCharacterStates({
     states: [emptyState("c1", "老陈")],
     recentText: "…",

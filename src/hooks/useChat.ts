@@ -40,7 +40,8 @@ import { buildApiMessageList, toolsOnForSession } from "@/lib/apiMessageBuilder"
 import { modelCaps } from "@/lib/modelCaps";
 import { normalizePacing, volumeBudget, volumeProgress } from "@/lib/pacing";
 import { beginTurn, finishTurn } from "@/lib/director";
-import { splitCastNames } from "@/lib/castWatch";
+import { splitCastNames, splitCastPersons, isGenericName } from "@/lib/castWatch";
+import { collectPeople, emptyPeople, migrateCharacterStates, normalizePeople, trackExtras } from "@/lib/people";
 
 const MAX_TOOL_ROUNDS = 3;
 
@@ -329,10 +330,26 @@ export function useChat() {
         }
       })
       .catch((e) => console.error("[db] loadSessionCharacterCards failed:", e));
-    // 角色状态锚点：只记录称呼/态度/已知/未决
+    // 角色状态锚点：只记录称呼/已知/未决
     loadCharacterStates(sid)
       .then((rows) => {
-        if (!cancelled && isCurrentSession(sid)) setSessionStates(rows);
+        if (cancelled || !isCurrentSession(sid)) return;
+        setSessionStates(rows);
+        // 旧 character_states → people（N2 第 1 节）：人物表还空着时迁一次，
+        // stance 丢掉，档位从中立起，address / known / pending 保留成附加字段。
+        const ssNow = useSessionStore.getState();
+        const cur = ssNow.sessions.find((s) => s.id === sid);
+        const peopleNow = normalizePeople(cur?.people);
+        if (!cur || peopleNow.people.length > 0 || rows.length === 0) return;
+        const migrated = migrateCharacterStates(peopleNow.people, rows.map((r) => ({
+          name: r.name,
+          address: r.address,
+          known: r.known,
+          pending: r.pending,
+        })), 1);
+        if (migrated.added.length === 0) return;
+        ssNow.setSessionPeople(sid, { ...peopleNow, people: migrated.people });
+        console.log(`[people] 迁移旧角色状态：${migrated.added.join("、")}`);
       })
       .catch((e) => console.error("[db] loadCharacterStates failed:", e));
     // 舞台局势锚点：随机开局的会话才有
@@ -392,6 +409,43 @@ export function useChat() {
     [activeSession, activeWorldBook, worldBooks, activeGenPreset, activeInjections, sessionCards, sessionStates, sessionStage],
   );
 
+  /** 人名兜底身份：角色卡描述的第一句（人物表里当 identity 用） */
+  const cardIdentity = (card: LoadedExtractedCard): string =>
+    (card.description || "").split(/[。！？!?\n]/)[0]?.trim().slice(0, 30) ?? "";
+
+  /**
+   * 人物表（N2 第 1 节）：从这一轮的 cast 收人。
+   * cast 里漏网的泛称由 castWatch 移进 extras（不进人物表、不参与让步统计）；
+   * 泛称连续 3 轮出现才进升格候选，等补全请求里让模型给起称呼。
+   */
+  const collectScenePeople = useCallback(
+    (sessionId: string, castNames: string[], extrasNames: string[]) => {
+      if (!useUIStore.getState().peopleOn) return;
+      const ss = useSessionStore.getState();
+      const session = ss.sessions.find((s) => s.id === sessionId);
+      if (!session) return;
+      const rounds = normalizePacing(session.pacing, { volume: session.chainIndex ?? 1 }).rounds;
+      const turn = Math.max(1, rounds[rounds.length - 1]?.turn ?? 1);
+      const state = normalizePeople(session.people);
+      const cards = sessionCards.map((c) => ({ name: c.name, identity: cardIdentity(c) }));
+      const whitelist = [
+        ...state.people.map((p) => p.name),
+        ...state.people.flatMap((p) => p.aliases),
+        ...cards.map((c) => c.name),
+      ];
+      const split = splitCastPersons(castNames, extrasNames, { whitelist });
+      const tracked = trackExtras(state.extraWatch, split.extras, turn);
+      const collected = collectPeople(state.people, split.names, turn, { cards, dropped: state.dropped });
+      const watchChanged = JSON.stringify(tracked.watch) !== JSON.stringify(state.extraWatch ?? {});
+      if (collected.added.length === 0 && !watchChanged) return;
+      ss.setSessionPeople(sessionId, { ...state, people: collected.people, extraWatch: tracked.watch });
+      if (collected.added.length > 0) {
+        console.log(`[people] 第 ${turn} 轮收人：${collected.added.map((p) => p.name).join("、")}`);
+      }
+    },
+    [sessionCards],
+  );
+
   /**
    * 叙事节奏（N1）：本轮开场先算阶段/目标/节拍卡。
    * 只读已经回来的场景分析（不等后台），发送不被阻塞；节奏状态写库在后台。
@@ -422,9 +476,17 @@ export function useChat() {
           const parsed = parseSceneAnalysis(sa);
           // R11：人数按 cast[]（有名字的人）算；characters 里混着「窗口工作人员」这类路人描述，
           // 只在没有 cast 的旧数据上兜底。
+          // N2 第 0 节：cast 里漏网的泛称也不算人（在里的是人物表/角色卡名单，白名单放行）。
+          const peopleState = normalizePeople(session.people);
+          const whitelist = [
+            ...peopleState.people.map((p) => p.name),
+            ...peopleState.people.flatMap((p) => p.aliases),
+            ...sessionCards.map((c) => c.name),
+          ];
           const castNames = (parsed?.cast ?? [])
             .map((c) => (c?.name ?? "").trim())
-            .filter((n) => n && n !== "你" && n !== "我" && n !== "主角");
+            .filter((n) => n && n !== "你" && n !== "我" && n !== "主角")
+            .filter((n) => !isGenericName(n, whitelist));
           lastCastCount = castNames.length > 0 ? castNames.length : splitCastNames(parsed?.characters).length;
           break;
         }
@@ -448,7 +510,7 @@ export function useChat() {
           `${result.card ? `节拍卡「${result.card}」` : "无节拍卡"}（${result.reason}）`,
       );
     },
-    [activeProvider, activeModel, activeWorldBook, worldBooks],
+    [activeProvider, activeModel, activeWorldBook, worldBooks, sessionCards],
   );
 
   // 格式分析（独立请求）：按设置解析执行模型 → analyzeScene → 更新消息内存 + 入库。
@@ -556,6 +618,21 @@ export function useChat() {
         updateMessagesForSession(sessionId, (prev) => prev.map((m) => m.id === msgId ? { ...m, sceneAnalysis: json, tokenUsage: usage } : m));
         await persistMessageWrite(`message:${msgId}`, () => updateMessageSceneAnalysis(msgId, json), "useChat:saveSceneAnalysis");
         await persistMessageWrite(`message:${msgId}`, () => updateMessageTokenUsage(msgId, JSON.stringify(usage)), "useChat:saveTokenUsage");
+        // 人物表（N2 第 1 节）：先按 cast/extras 口径过滤，再收人（路人只进 extras）
+        const peopleBefore = normalizePeople(
+          useSessionStore.getState().sessions.find((s) => s.id === sessionId)?.people,
+        );
+        const whitelist = [
+          ...peopleBefore.people.map((p) => p.name),
+          ...peopleBefore.people.flatMap((p) => p.aliases),
+          ...sessionCards.map((c) => c.name),
+        ];
+        const split = splitCastPersons(
+          (result.cast ?? []).map((c) => (c?.name ?? "").trim()),
+          result.extras ?? [],
+          { whitelist },
+        );
+        collectScenePeople(sessionId, split.names, split.extras);
         // 叙事节奏：把这一段的报告写进状态（紧张度 / 地点 / 出场人物 / 主线是否解决）
         // 只认「刚发出去那一轮」的报告：开局、重生分析、重复分析都不再改动节奏
         if (useUIStore.getState().pacingOn) {
@@ -569,9 +646,8 @@ export function useChat() {
                 tension: result.tension,
                 arcResolved: result.arcResolved,
                 location: result.location,
-                castNames: (result.cast ?? [])
-                  .map((c) => (c?.name ?? "").trim())
-                  .filter((n) => n && n !== "你" && n !== "我" && n !== "主角"),
+                // 让步统计只算有名字的人（extras 里的路人不算）
+                castNames: split.names,
               }));
             }
           }
@@ -595,7 +671,7 @@ export function useChat() {
     } finally {
       if (isCurrentSession(sessionId)) setAnalysingScene(false);
     }
-  }, [isCurrentSession, updateMessagesForSession]);
+  }, [isCurrentSession, updateMessagesForSession, collectScenePeople, sessionCards]);
 
   const startStream = useCallback(
     (sessionId: string, apiMessages: ApiMessage[], tools: ToolDefinition[] | undefined, signal: AbortSignal): Promise<{
@@ -802,17 +878,47 @@ export function useChat() {
                 antiRepeatRef.current = true;
               }
             }
-            // 每 3 个用户回合（约 6 条消息）刷新一次角色状态（称呼/态度/已知/未决），失败不影响主流程
+            // 每 3 个用户回合（约 6 条消息）刷新一次角色状态（称呼/已知/未决），
+            // 顺带补全新出现人物的心思（N2 第 1 节），失败不影响主流程
             const userTurns = apiMessages.filter((m) => m.role === "user").length;
             if (userTurns > 0 && userTurns % 3 === 0) {
+              const ss3 = useSessionStore.getState();
+              const cur3 = ss3.sessions.find((s) => s.id === sessionId);
+              const peopleState = useUIStore.getState().peopleOn
+                ? normalizePeople(cur3?.people)
+                : emptyPeople();
+              const rounds3 = normalizePacing(cur3?.pacing, { volume: cur3?.chainIndex ?? 1 }).rounds;
+              const turn3 = Math.max(1, rounds3[rounds3.length - 1]?.turn ?? 1);
+              // 升格候选：同一泛称 3 轮里反复出现、且已有台词（在 extras 里够 3 次）
+              const promote = Object.entries(peopleState.extraWatch ?? {})
+                .filter(([name, turns]) =>
+                  turns.length >= 3 &&
+                  !(peopleState.dropped ?? []).includes(name) &&
+                  !peopleState.people.some((p) => p.name === name || p.aliases.includes(name)),
+                )
+                .map(([name]) => name)
+                .slice(0, 2);
               void refreshStatesForTurn({
                 sessionId,
                 recentText: finalContent,
                 model: activeModel,
                 provider: { baseUrl: activeProvider.baseUrl, apiKey: activeProvider.apiKey },
+                people: peopleState,
+                promote,
+                turn: turn3,
+                savePeople: async (nextPeople) => {
+                  useSessionStore.getState().setSessionPeople(sessionId, nextPeople);
+                },
               })
                 .then((refreshed) => {
-                  if (refreshed.changed.length === 0 || !isCurrentSession(sessionId)) return;
+                  if (!isCurrentSession(sessionId)) return;
+                  if (refreshed.filled?.length) {
+                    console.log(`[people] 补全心思：${refreshed.filled.join("、")}`);
+                  }
+                  if (refreshed.promoted?.length) {
+                    console.log(`[people] 泛称升格：${refreshed.promoted.join("、")}`);
+                  }
+                  if (refreshed.changed.length === 0) return;
                   setSessionStates((prev) => {
                     const map = new Map(prev.map((s) => [s.cardId, s]));
                     for (const s of refreshed.changed) map.set(s.cardId, s);

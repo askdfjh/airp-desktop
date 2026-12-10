@@ -1,23 +1,39 @@
-// 角色状态 + 舞台局势的运行时接线：从库读 → 调模型拿 diff → 合并 → 落库。
+// 角色状态 + 人物心思的运行时接线：从库读 → 调模型拿 diff → 合并 → 落库。
+// N2a：同一份请求顺带补全人物心思（缺 identity / want / refusal 的人）。
 
 import { loadCharacterStates, loadStageState, saveCharacterStates, saveStageState } from "@/lib/db";
 import { streamChat } from "@/providers";
 import { refreshCharacterStates, type RefreshResult } from "./stateService.ts";
 import { refreshStageState, type StageState } from "./stageState.ts";
+import type { PeopleState } from "@/types";
 
 export async function refreshStatesForTurn(params: {
   sessionId: string;
   recentText: string;
   model: string;
   provider: { baseUrl: string; apiKey: string };
+  /** 人物表（sessions.people）：有缺心思的人时顺带补全 */
+  people?: PeopleState;
+  /** 可升格的泛称（3 轮里反复出现、有台词） */
+  promote?: readonly string[];
+  turn?: number;
+  /** 人物表落库：由调用方写 sessions.people */
+  savePeople?: (people: PeopleState) => Promise<void>;
 }): Promise<RefreshResult> {
   const states = await loadCharacterStates(params.sessionId);
-  if (states.length === 0) return { states: [], changed: [], errors: [] };
+  const pendingFill = (params.people?.people ?? []).some((p) => !p.identity || !p.want || !p.refusal);
+  if (states.length === 0 && !pendingFill && (params.promote?.length ?? 0) === 0) {
+    return { states: [], changed: [], errors: [] };
+  }
 
   return refreshCharacterStates({
     states,
     recentText: params.recentText,
+    people: params.people,
+    promote: params.promote,
+    turn: params.turn,
     save: (changed) => saveCharacterStates(params.sessionId, changed),
+    savePeople: params.savePeople,
     complete: async (system, user) => {
       let raw = "";
       for await (const chunk of streamChat({
@@ -28,7 +44,7 @@ export async function refreshStatesForTurn(params: {
           { role: "user", content: user },
         ],
         thinking: false,
-        params: { temperature: 0.3, max_tokens: 400 },
+        params: { temperature: 0.3, max_tokens: 700 },
       })) {
         raw += chunk.content;
       }

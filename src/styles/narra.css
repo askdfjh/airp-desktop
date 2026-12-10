@@ -1903,6 +1903,25 @@ body {
 .nx-cast-tag { padding: 1px 6px; border-radius: 6px; background: var(--nr-surface-2); color: var(--nr-ink-3); font-size: 10.5px; }
 .nx-cast-tag--ai { color: var(--nr-accent); }
 .nx-cast-detail { margin: 0; padding: 0 12px 12px; font-size: 12px; line-height: 1.7; color: var(--nr-ink-3); }
+/* 人物详情（N2 第 6 节）：身份 / 档位 / 变化记录 */
+.nx-cast-sub { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: var(--nr-ink-3); }
+.nx-tier { background: var(--nr-surface-2); color: var(--nr-ink-2); }
+.nx-tier--0, .nx-tier--1 { color: #b4553f; }
+.nx-tier--2 { color: #a8763a; }
+.nx-tier--3 { color: var(--nr-ink-3); }
+.nx-tier--4 { color: #4f7d6a; }
+.nx-tier--5, .nx-tier--6 { color: var(--nr-accent); }
+.nx-person { display: flex; flex-direction: column; gap: 10px; }
+.nx-person-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; }
+.nx-person-label { flex: 0 0 auto; color: var(--nr-ink-3); }
+.nx-person-value { flex: 1 1 auto; min-width: 0; color: var(--seed-fg); }
+.nx-person-input { flex: 1 1 auto; min-width: 0; }
+.nx-person-act { margin-top: 0; }
+.nx-person-lock { width: 24px; height: 24px; padding: 0; color: var(--nr-ink-3); }
+.nx-person-tiers { flex-wrap: wrap; gap: 4px; }
+.nx-person-tiers button { padding: 2px 8px; font-size: 11px; }
+.nx-person-record { display: flex; flex-direction: column; gap: 4px; padding: 8px 10px; border: 1px dashed var(--nr-line); border-radius: 10px; font-size: 11.5px; line-height: 1.6; color: var(--nr-ink-3); }
+.nx-person-del { margin-top: 2px; color: #b4553f; }
 .nx-world-card { padding: 14px; border: 1px solid var(--nr-line-soft); border-radius: 14px; background: var(--nr-surface); }
 .nx-world-name { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; font-family: var(--nr-serif); font-size: 14px; font-weight: 600; color: var(--seed-fg); }
 .nx-world-desc { margin: 0; font-size: 12px; line-height: 1.7; color: var(--nr-ink-3); }

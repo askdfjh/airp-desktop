@@ -7,7 +7,7 @@ const TIPS = [
   },
   {
     icon: SlidersHorizontal,
-    text: "这里能看到当前场景、出场角色和世界设定，也能换文风。",
+    text: "这里能看到当前场景、人物和世界设定，也能换文风。",
   },
   {
     icon: RotateCcw,

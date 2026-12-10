@@ -188,12 +188,20 @@ export interface Person {
   keyMoments: string[];
   locked?: Array<"identity" | "tier" | "edges">;
   manualTier?: PersonTier;
+  /** 旧 character_states 迁过来的附加字段（称呼 / 已知 / 未决，照旧注入） */
+  address?: string;
+  known?: string[];
+  pending?: string[];
 }
 
 export interface PeopleState {
   people: Person[];
   edges: PersonEdge[];
   log: Array<{ turn: number; volume: number; who: string; what: string }>;
+  /** 泛称（路人描述）→ 出现的轮次；3 轮里反复出现才允许升格成人 */
+  extraWatch?: Record<string, number[]>;
+  /** 本卷删掉的名字（含其别称），不再自动收人 */
+  dropped?: string[];
 }
 
 export interface Session {

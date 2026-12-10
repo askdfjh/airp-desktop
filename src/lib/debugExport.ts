@@ -8,6 +8,7 @@ import { usePromptInjectionStore } from "@/stores/promptInjectionStore";
 import { loadMessages, loadSessionCharacterCards, loadCharacterStates, loadStageState } from "@/lib/db";
 import { buildAnalyzePrompt } from "@/lib/sceneAnalyzer";
 import { normalizePacing, PHASE_LABEL } from "@/lib/pacing";
+import { normalizePeople } from "@/lib/people";
 import { estimateTokens } from "@/lib/characterExtract";
 import { buildApiMessageList, toolsOnForSession, UNLABELED_SYSTEM_SOURCE } from "@/lib/apiMessageBuilder";
 import { resolveGenerationPreset } from "@/lib/generationPreset";
@@ -223,6 +224,8 @@ export async function buildDebugExport(): Promise<Record<string, unknown>> {
             `${r.card ? `节拍卡「${r.card}」` : "无节拍卡"}（${r.reason}）`,
         )
       : [],
+    // 人物表（N2）：心思字段 / 别称 / 删除名单全在这里（界面上不显示）
+    people: session ? normalizePeople(session.people) : null,
     historyStats: stats,
     requestPreview: preview,
   };

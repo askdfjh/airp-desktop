@@ -1,0 +1,520 @@
+// 人物表（N2 第 1 节）：从每轮场景分析的 cast 收人，合并别称，补全心思，迁移旧角色状态。
+// 只做纯函数，不碰 store / DB，方便单测。
+// 模型只提议，程序决定收不收（心思只填一次、锁住的不动、删掉的不再收）。
+
+import type { PeopleState, Person, PersonTier } from "@/types";
+
+export const TIERS: PersonTier[] = ["敌对", "厌恶", "戒备", "中立", "松动", "信任", "亲密"];
+
+const MAX_IDENTITY = 60;
+const MAX_MIND = 60;
+const MAX_KEY_MOMENTS = 6;
+const MAX_ALIASES = 4;
+
+/** 不是人名（主角、旁白） */
+const NOT_PERSON = new Set(["你", "我", "主角", "{{user}}", "玩家"]);
+
+export function emptyPeople(): PeopleState {
+  return { people: [], edges: [], log: [] };
+}
+
+function str(value: unknown, max = MAX_MIND): string {
+  return typeof value === "string" ? value.trim().slice(0, max) : "";
+}
+
+function strList(value: unknown, max: number, each = MAX_MIND): string[] {
+  if (!Array.isArray(value)) return [];
+  const out: string[] = [];
+  for (const item of value) {
+    const s = str(item, each);
+    if (s && !out.includes(s)) out.push(s);
+    if (out.length >= max) break;
+  }
+  return out;
+}
+
+export function makePerson(
+  name: string,
+  turn: number,
+  opts: { identity?: string; address?: string; known?: string[]; pending?: string[] } = {},
+): Person {
+  return {
+    name,
+    aliases: [],
+    identity: str(opts.identity, MAX_IDENTITY),
+    firstTurn: turn,
+    lastSeenTurn: turn,
+    want: "",
+    redLine: "",
+    refusal: "",
+    temper: "normal",
+    mods: [],
+    lastRiseTurn: 0,
+    keyMoments: [],
+    address: opts.address ?? "",
+    known: opts.known ?? [],
+    pending: opts.pending ?? [],
+  };
+}
+
+// ===== 持久化容错 =====
+
+export function normalizePeople(raw: unknown): PeopleState {
+  if (!raw || typeof raw !== "object") return emptyPeople();
+  const d = raw as Record<string, unknown>;
+  const people: Person[] = [];
+  for (const item of Array.isArray(d.people) ? d.people : []) {
+    if (!item || typeof item !== "object") continue;
+    const p = item as Record<string, unknown>;
+    const name = str(p.name, 20);
+    if (!name || people.some((x) => x.name === name)) continue;
+    const temper = p.temper === "easy" || p.temper === "hard" ? p.temper : "normal";
+    people.push({
+      name,
+      aliases: strList(p.aliases, MAX_ALIASES, 20),
+      identity: str(p.identity, MAX_IDENTITY),
+      firstTurn: Number(p.firstTurn) || 0,
+      lastSeenTurn: Number(p.lastSeenTurn) || 0,
+      want: str(p.want),
+      redLine: str(p.redLine),
+      refusal: str(p.refusal),
+      temper,
+      agenda: p.agenda && typeof p.agenda === "object" ? (p.agenda as Person["agenda"]) : undefined,
+      mods: Array.isArray(p.mods)
+        ? p.mods
+            .filter((m): m is Record<string, unknown> => !!m && typeof m === "object")
+            .map((m) => ({
+              turn: Number(m.turn) || 0,
+              delta: Number(m.delta) || 0,
+              reason: str(m.reason, 40),
+              quote: str(m.quote, 80),
+              expireTurn: typeof m.expireTurn === "number" ? m.expireTurn : undefined,
+            }))
+        : [],
+      lastRiseTurn: Number(p.lastRiseTurn) || 0,
+      keyMoments: strList(p.keyMoments, MAX_KEY_MOMENTS, 80),
+      locked: Array.isArray(p.locked)
+        ? (p.locked.filter((x) => x === "identity" || x === "tier" || x === "edges") as Person["locked"])
+        : undefined,
+      manualTier: TIERS.includes(p.manualTier as PersonTier) ? (p.manualTier as PersonTier) : undefined,
+      // 旧 character_states 迁移过来的附加字段（照旧注入）
+      address: str(p.address, 40),
+      known: strList(p.known, 3, 40),
+      pending: strList(p.pending, 2, 40),
+    });
+  }
+  return {
+    people,
+    edges: Array.isArray(d.edges) ? (d.edges as PeopleState["edges"]) : [],
+    log: Array.isArray(d.log) ? (d.log as PeopleState["log"]) : [],
+    extraWatch: d.extraWatch && typeof d.extraWatch === "object" ? (d.extraWatch as Record<string, number[]>) : undefined,
+    dropped: strList(d.dropped, 40, 20),
+  };
+}
+
+// ===== 档位 =====
+
+export function personScore(p: Person): number {
+  const sum = p.mods.reduce((t, m) => t + (Number(m.delta) || 0), 0);
+  return Math.max(-100, Math.min(100, sum));
+}
+
+export function tierFromScore(score: number): PersonTier {
+  if (score <= -60) return "敌对";
+  if (score <= -30) return "厌恶";
+  if (score <= -10) return "戒备";
+  if (score < 10) return "中立";
+  if (score < 30) return "松动";
+  if (score < 60) return "信任";
+  return "亲密";
+}
+
+/** 对外显示的档位：玩家手动定的优先（锁在 tier 上） */
+export function tierOf(p: Person): PersonTier {
+  return p.manualTier ?? tierFromScore(personScore(p));
+}
+
+// ===== 别称合并 =====
+
+/** 一个名字是另一个的子串（都不少于 2 个字），才允许自动合并 */
+export function aliasLike(a: string, b: string): boolean {
+  const x = (a ?? "").trim();
+  const y = (b ?? "").trim();
+  if (x.length < 2 || y.length < 2) return false;
+  if (x === y) return true;
+  return x.includes(y) || y.includes(x);
+}
+
+/** 这个名字属于哪个人（主名 / 别称 / 子串） */
+export function findPerson(people: readonly Person[], name: string): Person | undefined {
+  const n = (name ?? "").trim();
+  if (!n) return undefined;
+  return (
+    people.find((p) => p.name === n) ??
+    people.find((p) => p.aliases.some((a) => a === n)) ??
+    people.find((p) => aliasLike(p.name, n))
+  );
+}
+
+/** 记一条别称（最多 4 条，不放主名） */
+export function withAlias(p: Person, alias: string): Person {
+  const a = (alias ?? "").trim();
+  if (!a || a === p.name || p.aliases.includes(a)) return p;
+  return { ...p, aliases: [...p.aliases, a].slice(-MAX_ALIASES) };
+}
+
+// ===== 收人 =====
+
+export interface CollectOptions {
+  /** 角色卡：名字命中时顺手带上身份 */
+  cards?: Array<{ name: string; identity?: string }>;
+  /** 本卷删掉的名字，不再自动收 */
+  dropped?: readonly string[];
+}
+
+export interface CollectResult {
+  people: Person[];
+  added: Person[];
+}
+
+/** 把这一轮的 cast 收进人物表：按别称合并，更新最近出场，新人居中立起 */
+export function collectPeople(
+  prev: readonly Person[],
+  names: readonly string[],
+  turn: number,
+  opts: CollectOptions = {},
+): CollectResult {
+  const people = prev.map((p) => ({ ...p }));
+  const added: Person[] = [];
+  const dropped = opts.dropped ?? [];
+  for (const raw of names) {
+    const name = (raw ?? "").trim();
+    if (!name || NOT_PERSON.has(name)) continue;
+    if (dropped.includes(name)) continue;
+    const hit = findPerson(people, name);
+    if (hit) {
+      const target = people.find((p) => p.name === hit.name)!;
+      target.lastSeenTurn = Math.max(target.lastSeenTurn, turn);
+      continue;
+    }
+    const card = opts.cards?.find((c) => c.name === name || aliasLike(c.name, name));
+    const person = makePerson(name, turn, { identity: card?.identity ?? "" });
+    people.push(person);
+    added.push(person);
+  }
+  return { people, added };
+}
+
+// ===== 心思补全 =====
+
+export function needsMind(p: Person): boolean {
+  return !p.identity || !p.want || !p.refusal;
+}
+
+export interface MindFill {
+  name: string;
+  identity?: string;
+  want?: string;
+  redLine?: string;
+  refusal?: string;
+  temper?: string;
+  /** 模型提议的别称（如把「保温杯大姐」并到新起的名字上） */
+  alias?: string;
+  /** 升格的泛称：原来在 extras 里的路人 */
+  from?: string;
+}
+
+export interface MindParseResult {
+  fills: MindFill[];
+  errors: string[];
+}
+
+/** 解析补全结果：只接受已知人物的字段，未知名字丢掉 */
+export function parseMindFill(raw: string, knownNames: readonly string[]): MindParseResult {
+  const fills: MindFill[] = [];
+  const errors: string[] = [];
+  if (!raw) return { fills, errors: ["空结果"] };
+  const cleaned = raw.replace(/```(?:json)?/gi, "").trim();
+  const start = cleaned.indexOf("{");
+  const end = cleaned.lastIndexOf("}");
+  if (start === -1 || end <= start) return { fills, errors: ["没有找到 JSON 对象"] };
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(cleaned.slice(start, end + 1));
+  } catch (error) {
+    return { fills, errors: [`JSON 解析失败：${(error as Error).message}`] };
+  }
+  if (!parsed || typeof parsed !== "object") return { fills, errors: ["结果不是对象"] };
+  const list = (parsed as Record<string, unknown>).people;
+  if (!Array.isArray(list)) return { fills, errors: ["缺少 people 数组"] };
+  for (const item of list) {
+    if (!item || typeof item !== "object") continue;
+    const r = item as Record<string, unknown>;
+    const name = str(r.name, 20);
+    const from = str(r.from, 20);
+    if (!name) continue;
+    const promoted = !!from && !knownNames.includes(from);
+    if (!knownNames.includes(name) && !promoted) {
+      errors.push(`未知人物：${name}`);
+      continue;
+    }
+    fills.push({
+      name,
+      identity: str(r.identity, MAX_IDENTITY) || undefined,
+      want: str(r.want) || undefined,
+      redLine: str(r.redLine) || undefined,
+      refusal: str(r.refusal) || undefined,
+      temper: typeof r.temper === "string" ? r.temper : undefined,
+      alias: str(r.alias, 20) || undefined,
+      from: promoted ? from : undefined,
+    });
+  }
+  return { fills, errors };
+}
+
+export interface ApplyMindResult {
+  people: Person[];
+  filled: string[];
+  promoted: string[];
+}
+
+/**
+ * 应用补全：只填空着的字段（首次补全只做一次），identity 被玩家锁住时不动；
+ * 泛称升格（from + 新名字）时新建一个人，并把泛称记成别称。
+ */
+export function applyMindFill(
+  people: readonly Person[],
+  fills: readonly MindFill[],
+  turn: number,
+): ApplyMindResult {
+  const next = people.map((p) => ({ ...p }));
+  const filled: string[] = [];
+  const promoted: string[] = [];
+  for (const fill of fills) {
+    if (fill.from) {
+      const exists = findPerson(next, fill.name);
+      if (exists) continue;
+      const person = makePerson(fill.name, turn, { identity: fill.identity ?? "" });
+      person.aliases = [fill.from];
+      person.want = fill.want ?? "";
+      person.redLine = fill.redLine ?? "";
+      person.refusal = fill.refusal ?? "";
+      person.temper = fill.temper === "easy" || fill.temper === "hard" ? fill.temper : "normal";
+      next.push(person);
+      promoted.push(fill.from);
+      filled.push(fill.name);
+      continue;
+    }
+    const target = next.find((p) => p.name === fill.name || p.aliases.includes(fill.name));
+    if (!target) continue;
+    // 「首次补全」：进这个函数前心思还空着的人，这一次收下的都算补齐；以后只补仍空着的
+    const firstFill = !target.want && !target.refusal;
+    let changed = false;
+    if (fill.alias) {
+      const aliased = withAlias(target, fill.alias);
+      if (aliased.aliases.length !== target.aliases.length) {
+        target.aliases = aliased.aliases;
+        changed = true;
+      }
+    }
+    const identityLocked = !!target.locked?.includes("identity");
+    if (!target.identity && fill.identity && !identityLocked) {
+      target.identity = fill.identity.slice(0, MAX_IDENTITY);
+      changed = true;
+    }
+    if (!target.want && fill.want) {
+      target.want = fill.want;
+      changed = true;
+    }
+    if (!target.redLine && fill.redLine) {
+      target.redLine = fill.redLine;
+      changed = true;
+    }
+    if (!target.refusal && fill.refusal) {
+      target.refusal = fill.refusal;
+      changed = true;
+    }
+    // temper 只在首次补全时定一次；模型给 normal 视为「没把握」，保持默认
+    if (firstFill && target.temper === "normal" && (fill.temper === "easy" || fill.temper === "hard")) {
+      target.temper = fill.temper;
+      changed = true;
+    }
+    if (changed) filled.push(target.name);
+  }
+  return { people: next, filled, promoted };
+}
+
+/** 补全请求：只问「空着的心思」，要求从他自己的言行推，不从与主角的关系推 */
+export function buildMindPrompt(
+  people: readonly Person[],
+  recentText: string,
+  opts: { promote?: readonly string[]; cards?: Array<{ name: string; identity?: string; redLine?: string; refusal?: string }> } = {},
+): { system: string; user: string } {
+  const need = people.filter(needsMind);
+  const promote = opts.promote ?? [];
+  const lines = need.map((p) => {
+    const gaps = [
+      !p.identity ? "identity" : "",
+      !p.want ? "want" : "",
+      !p.redLine ? "redLine" : "",
+      !p.refusal ? "refusal" : "",
+    ].filter(Boolean);
+    const known = [
+      p.identity ? `身份=${p.identity}` : "",
+      p.want ? `想要=${p.want}` : "",
+    ].filter(Boolean);
+    return `- ${p.name}${known.length ? `（${known.join("；")}）` : ""}：缺 ${gaps.join(" / ")}`;
+  });
+  const promoteLine =
+    promote.length > 0
+      ? `\n这些是没有名字的常客，请给他们起一个符合身份的称呼（如「保温杯大姐」→「刘姐」），并在 from 里写回原描述：${promote.join("、")}`
+      : "";
+
+  const system = `你是人物档案记录器。只输出一个 JSON 对象，不要任何解释。
+规则：
+1. 输出 {"people":[{"name":"…","identity":"…","want":"…","redLine":"…","refusal":"…","temper":"easy/normal/hard"}]}
+2. 只写给定名单里的人，不得新增；只补他缺的字段，已有的不要重写。
+3. identity 一句话说清他是谁（职业 / 位置 / 靠什么活），不超过 30 字。
+4. want 是他自己想要的（保住位置、还清债、找到人），不是「想和主角好」。
+5. redLine 是他不会越过的底线；refusal 是他和主角意见不同时怎么拒绝（拒答 / 反问 / 提条件 / 冷处理）。
+6. temper 是好亲近程度：easy 容易说通、normal、hard 认死理。
+7. 必须从这个人自己的言行和身份推，不准从他和主角的关系推，不准写他对主角的感情。
+8. 拿不准就留空字符串，不要编。`;
+
+  const user = `【人物名单】\n${lines.join("\n") || "（无）"}${promoteLine}\n\n【最近正文】\n${recentText}\n\n只输出 JSON。`;
+  return { system, user };
+}
+
+// ===== 旧角色状态迁移 =====
+
+export interface LegacyState {
+  name: string;
+  address?: string;
+  known?: string[];
+  pending?: string[];
+}
+
+/**
+ * 旧 character_states → people（N2 第 1 节）：
+ * stance 自由文字丢掉，档位从中立起，address / known / pending 保留成附加字段。
+ * 已经在人物表里的只补附加字段，不覆盖心思。
+ */
+export function migrateCharacterStates(
+  people: readonly Person[],
+  states: readonly LegacyState[],
+  turn = 0,
+): { people: Person[]; added: string[] } {
+  const next = people.map((p) => ({ ...p }));
+  const added: string[] = [];
+  for (const state of states) {
+    const name = (state.name ?? "").trim();
+    if (!name) continue;
+    const hit = next.find((p) => p.name === name || p.aliases.includes(name));
+    if (hit) {
+      if (!hit.address && state.address) hit.address = state.address.slice(0, 40);
+      if ((hit.known?.length ?? 0) === 0 && state.known?.length) hit.known = state.known.slice(0, 3);
+      if ((hit.pending?.length ?? 0) === 0 && state.pending?.length) hit.pending = state.pending.slice(0, 2);
+      continue;
+    }
+    const person = makePerson(name, turn, {
+      address: state.address,
+      known: state.known?.slice(0, 3),
+      pending: state.pending?.slice(0, 2),
+    });
+    next.push(person);
+    added.push(name);
+  }
+  return { people: next, added };
+}
+
+// ===== 泛称升格（第 0 节） =====
+
+/** 记一次泛称出现；同一泛称 3 轮里出现且这轮有台词，才进升格候选 */
+export function trackExtras(
+  watch: Record<string, number[]> | undefined,
+  extras: readonly string[],
+  turn: number,
+): { watch: Record<string, number[]>; promote: string[] } {
+  const next: Record<string, number[]> = {};
+  for (const [name, turns] of Object.entries(watch ?? {})) {
+    const kept = [...new Set([...turns, ...(extras.includes(name) ? [turn] : [])])]
+      .filter((t) => turn - t < 5)
+      .slice(-5);
+    if (kept.length > 0) next[name] = kept;
+  }
+  for (const name of extras) {
+    if (!next[name]) next[name] = [turn];
+  }
+  const promote = Object.entries(next)
+    .filter(([, turns]) => turns.length >= 3)
+    .map(([name]) => name);
+  return { watch: next, promote };
+}
+
+// ===== 玩家操作 =====
+
+export function setPersonIdentity(people: readonly Person[], name: string, identity: string): Person[] {
+  return people.map((p) =>
+    p.name === name
+      ? {
+          ...p,
+          identity: identity.trim().slice(0, MAX_IDENTITY),
+          locked: Array.from(new Set([...(p.locked ?? []), "identity" as const])),
+        }
+      : p,
+  );
+}
+
+/** 手动改档位：写一条「玩家调整」的 mod（不受第 2 节限制），并锁住 tier */
+export function setPersonTier(people: readonly Person[], name: string, tier: PersonTier, turn = 0): Person[] {
+  return people.map((p) => {
+    if (p.name !== name) return p;
+    const target = tierIndex(tier);
+    const delta = tierDelta(personScore(p), target);
+    const mods = delta === 0
+      ? p.mods
+      : [...p.mods, { turn, delta, reason: "玩家调整", quote: "" }];
+    return {
+      ...p,
+      mods,
+      manualTier: tier,
+      locked: Array.from(new Set([...(p.locked ?? []), "tier" as const])),
+    };
+  });
+}
+
+export function unlockPersonField(people: readonly Person[], name: string, field: "identity" | "tier" | "edges"): Person[] {
+  return people.map((p) => {
+    if (p.name !== name) return p;
+    const locked = (p.locked ?? []).filter((f) => f !== field);
+    return { ...p, locked: locked.length > 0 ? locked : undefined, manualTier: field === "tier" ? undefined : p.manualTier };
+  });
+}
+
+/** 删人物：名字进 dropped，本卷不再自动收 */
+export function dropPerson(people: readonly Person[], dropped: readonly string[], name: string): { people: Person[]; dropped: string[] } {
+  const target = people.find((p) => p.name === name);
+  const names = new Set([...dropped, name, ...(target?.aliases ?? [])]);
+  return { people: people.filter((p) => p.name !== name), dropped: [...names].slice(0, 40) };
+}
+
+function tierIndex(tier: PersonTier): number {
+  return Math.max(0, TIERS.indexOf(tier));
+}
+
+/** 把分数推到目标档位的中间值附近所需的最小 delta */
+function tierDelta(score: number, targetIndex: number): number {
+  const bounds: Array<[number, number]> = [
+    [-100, -61],
+    [-60, -31],
+    [-30, -11],
+    [-10, 9],
+    [10, 29],
+    [30, 59],
+    [60, 100],
+  ];
+  const [lo, hi] = bounds[targetIndex] ?? [-10, 9];
+  if (score >= lo && score <= hi) return 0;
+  const mid = Math.round((lo + hi) / 2);
+  return Math.max(-100, Math.min(100, mid - score));
+}

@@ -78,7 +78,8 @@ test("整条链路：抽签 → 角色卡 → 多轮状态 → 锚点 → 复读
     assert.ok(states[0].updatedAt >= before.updatedAt);
   }
 
-  assert.equal(states[0].stance, "试探");
+  // N2 第 1 节：stance 不再由模型写，说话人的态度交给人物档位（people），这里只看称呼/已知/未决
+  assert.equal(states[0].stance, "初次见面");
   assert.equal(states[0].address, "小子");
   assert.ok(states[0].known.includes("{{user}} 夜里来过"));
   assert.ok(states[0].pending.includes("名册缺了一页"));

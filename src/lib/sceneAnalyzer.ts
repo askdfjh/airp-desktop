@@ -25,8 +25,10 @@ export interface SceneAnalysis {
   hiddenProgress?: string;
   /** 这一段的紧张度（0～10 整数，叙事节奏用；缺失时按上一轮值） */
   tension?: number;
-  /** 这一段出场的有名字的人（N1 只记录，N2 用它做让步检测） */
+  /** 这一段出场的有名字的人（N1 只记录，N2 用它做让步检测与人物收集） */
   cast?: CastMember[];
+  /** 这一段没有名字的路人（最多 4 个，不进人物表，只做展示） */
+  extras?: string[];
   /** 这一段是否把本卷主线解决了（高潮 → 收束） */
   arcResolved?: boolean;
 }
@@ -53,6 +55,7 @@ export function buildAnalyzePrompt(
   "cause": "本段剧情的起因，一句话",
   "tension": 这一段冲突和危险的程度，0～10 的整数（0 日常、3 小麻烦、5 明确冲突、7 生死或决裂、10 决战）,
   "cast": [{"name": "本段出场的有名字的人（不含主角）", "toward": "yield / hold / none"}],
+  "extras": ["本段出场但没有名字的路人，如「拎保温杯的大姐」「工作人员」，最多 4 条"],
   "arcResolved": 这一段是否把本卷的主要冲突写到了结局（true / false）,
   "suggestions": ["下一步可执行的剧情行动或对话", "第二条", "第三条"]${withTitle ? `,
   "storyTitle": "故事书名：用正文呈现的故事内核起一个 4-8 字书名（如：青云问道、雾港档案），不要用「主角的冒险」这类占位名"` : ""}${includeHiddenProgress ? `,
@@ -65,8 +68,10 @@ export function buildAnalyzePrompt(
 - tension 只看这一段本身的冲突和危险程度，不看主角有多强；赶路、翻书、打听、闲聊这种没有对立、没有危险的段落给 0～2；出现明确的阻拦、欺骗、威胁或动手才给 3～5；生死、决裂、摊牌才到 7 以上。不要因为主角身份特殊或背景宏大就抬高分数
 - cast 最多 6 个人，只写这一段真的开口或动手的人；toward 是他们这一段对主角的姿态：
   yield = 顺着主角、附和他、夸他；hold = 坚持自己的打算、拒绝、提条件；none = 和主角没有直接来往
+- cast 只写有名字的人：姓名（沈砚舟）、称号（沈嬷嬷）、固定称呼（赵师兄、柳掌柜）都算；
+  「翻手机的男人」「工作人员」「拎保温杯的大姐」这类没有名字的路人一律写进 extras，不要写进 cast
 - arcResolved 只在「这一段已经把本卷的主要冲突解决掉」时才给 true，普通推进一律 false
-- 所有字段值为空时用空字符串（cast 用空数组、arcResolved 用 false）
+- 所有字段值为空时用空字符串（cast / extras 用空数组、arcResolved 用 false）
 - 整个 JSON 控制在 800 token 以内，不要解释
 
 【故事正文】
@@ -240,6 +245,14 @@ function parseSceneAnalysisUncached(text: string): SceneAnalysis | null {
         .filter((c) => Boolean(c.name))
         .slice(0, 6)
     : [];
+  // 路人（N2 第 0 节）：只做展示，不进人物表；最多 4 个
+  const extras: string[] = Array.isArray(d.extras)
+    ? d.extras
+        .map((x) => cleanPersonName(typeof x === "string" ? x : ""))
+        .filter((x) => Boolean(x))
+        .filter((x, i, arr) => arr.indexOf(x) === i)
+        .slice(0, 4)
+    : [];
   return {
     chapterTitle: str(d.chapterTitle) || undefined,
     storyTitle: str(d.storyTitle) || undefined,
@@ -251,6 +264,7 @@ function parseSceneAnalysisUncached(text: string): SceneAnalysis | null {
     hiddenProgress: str(d.hiddenProgress) || undefined,
     tension,
     cast: cast.length > 0 ? cast : undefined,
+    extras: extras.length > 0 ? extras : undefined,
     arcResolved: d.arcResolved === true ? true : undefined,
   };
 }

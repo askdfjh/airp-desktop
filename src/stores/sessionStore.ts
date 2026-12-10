@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import type { Session, SessionEntry, ThinkingLevel } from "@/types";
+import type { PeopleState, Session, SessionEntry, ThinkingLevel } from "@/types";
 import { normalizeThinkingLevel } from "@/lib/thinkingParams";
 import { storyGroupKey, storyVolumeNo } from "@/lib/storyGroups";
 import { branchSessionFields, findDuplicateVolumeFixes, inheritWorldBookIdOf } from "@/lib/branchSession";
@@ -104,6 +104,8 @@ interface SessionState {
   setSessionWorldBook: (id: string, bookId: string) => void;
   /** 叙事节奏状态（0.3.6）：内存立即更新，写库在后台做 */
   setSessionPacing: (id: string, pacing: PacingState) => void;
+  /** 人物表（N2）：内存立即更新，写库在后台做 */
+  setSessionPeople: (id: string, people: PeopleState) => void;
   branchFromMessage: (sourceId: string, messageId: string) => Promise<boolean>;
   /** 创建续集会话（继承设定 + 复制前卷基线卡 + 写入档案/索引 + 继承临时条目），返回新会话 id */
   /** 创建续集会话（压缩后新卷）。返回新会话 id 与「旧卡 id → 新卡 id」映射（供角色状态迁移） */
@@ -684,6 +686,16 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     }));
     updateSession(id, { pacing }).catch((e) =>
       console.error("[db] setSessionPacing failed:", e)
+    );
+  },
+
+  /** 人物表（N2）：写法同节奏状态，只写 people 这一列 */
+  setSessionPeople: (id, people) => {
+    set((st) => ({
+      sessions: st.sessions.map((s) => (s.id === id ? { ...s, people } : s)),
+    }));
+    updateSession(id, { people }).catch((e) =>
+      console.error("[db] setSessionPeople failed:", e)
     );
   },
 

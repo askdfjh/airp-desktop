@@ -1,0 +1,207 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import {
+  applyMindFill,
+  collectPeople,
+  dropPerson,
+  emptyPeople,
+  makePerson,
+  migrateCharacterStates,
+  normalizePeople,
+  parseMindFill,
+  setPersonIdentity,
+  setPersonTier,
+  tierFromScore,
+  tierOf,
+  trackExtras,
+  unlockPersonField,
+} from "../src/lib/people.ts";
+import { splitCastPersons, isGenericName } from "../src/lib/castWatch.ts";
+
+// D2（情感婚恋现代，R8）前 9 轮的 cast 原样（docs/enhance/eval-n1/开-情感婚恋现代-R8.json）
+const D2_CAST_9 = [
+  ["沈砚舟", "翻手机的男人"],
+  ["工作人员", "牛仔外套男人"],
+  ["拎保温杯的大姐"],
+  ["大姐", "沈砚舟", "牛仔外套男人"],
+  ["沈砚舟", "志愿者", "牛仔外套男人"],
+  ["沈砚舟", "抱孩子的大姐", "牛仔外套男人"],
+  ["抱孩子的大姐", "沈砚舟"],
+  ["沈砚舟", "抱孩子的大姐", "闻人鹤"],
+  ["闻人鹤"],
+];
+
+test("第 0 节：D2 的 9 轮 cast 喂进去，只收沈砚舟 / 闻人鹤", () => {
+  let people = emptyPeople().people;
+  const allExtras = [];
+  D2_CAST_9.forEach((names, i) => {
+    const split = splitCastPersons(names, []);
+    allExtras.push(...split.extras);
+    people = collectPeople(people, split.names, i + 1).people;
+  });
+  assert.deepEqual(people.map((p) => p.name), ["沈砚舟", "闻人鹤"]);
+  // 路人都进了 extras，且至少认出了这几类泛称
+  for (const name of ["翻手机的男人", "工作人员", "拎保温杯的大姐", "大姐", "志愿者", "抱孩子的大姐", "牛仔外套男人"]) {
+    assert.ok(allExtras.includes(name), `应当进 extras：${name}`);
+  }
+});
+
+test("第 0 节：泛称规则 + 白名单不误伤", () => {
+  assert.equal(isGenericName("翻手机的男人"), true);
+  assert.equal(isGenericName("窗口工作人员"), true);
+  assert.equal(isGenericName("赵师兄"), false);
+  assert.equal(isGenericName("沈嬷嬷"), false);
+  // 已经在人物表里的人名带泛称尾巴也不过滤
+  assert.equal(isGenericName("守寡多年的人"), true);
+  assert.equal(isGenericName("守寡多年的人", ["守寡多年的人"]), false);
+  assert.equal(isGenericName("路人甲", ["路人甲"]), false);
+  const split = splitCastPersons(["沈砚舟", "工作人员"], ["举灯的姑娘", "工作人员"], {
+    whitelist: ["沈砚舟"],
+  });
+  assert.deepEqual(split.names, ["沈砚舟"]);
+  assert.deepEqual(split.extras, ["工作人员", "举灯的姑娘"]);
+  // extras 最多 4 个
+  assert.equal(splitCastPersons([], ["甲的人", "乙的人", "丙的人", "丁的人", "戊的人"]).extras.length, 4);
+});
+
+test("第 1 节：从 cast 收人，别称合并，最近出场更新", () => {
+  const step1 = collectPeople([], ["沈嬷嬷", "柳三"], 1);
+  assert.deepEqual(step1.people.map((p) => p.name), ["沈嬷嬷", "柳三"]);
+  assert.deepEqual(step1.added.map((p) => p.name), ["沈嬷嬷", "柳三"]);
+  // 「嬷嬷」是「沈嬷嬷」的子串：并到沈嬷嬷，不新增
+  const step2 = collectPeople(step1.people, ["嬷嬷", "柳三"], 5);
+  assert.deepEqual(step2.people.map((p) => p.name), ["沈嬷嬷", "柳三"]);
+  assert.equal(step2.added.length, 0);
+  assert.equal(step2.people.find((p) => p.name === "沈嬷嬷").lastSeenTurn, 5);
+  // 主角 / 你 / 我 不收
+  const step3 = collectPeople(step2.people, ["你", "我", "主角"], 6);
+  assert.equal(step3.people.length, 2);
+  // 已有角色卡：身份从卡里取
+  const withCard = collectPeople([], ["闻人鹤"], 2, { cards: [{ name: "闻人鹤", identity: "沈家旧部" }] });
+  assert.equal(withCard.people[0].identity, "沈家旧部");
+});
+
+test("第 1 节：删除后不再自动收（含别称）", () => {
+  const base = collectPeople([], ["沈嬷嬷"], 1).people;
+  const dropped = dropPerson(base, [], "沈嬷嬷");
+  assert.equal(dropped.people.length, 0);
+  assert.deepEqual(dropped.dropped, ["沈嬷嬷"]);
+  const again = collectPeople(dropped.people, ["沈嬷嬷"], 2, { dropped: dropped.dropped });
+  assert.equal(again.people.length, 0);
+  // 别称也一起记进删除名单
+  const withAlias = [{ ...makePerson("沈嬷嬷", 1), aliases: ["嬷嬷"] }];
+  assert.deepEqual(dropPerson(withAlias, [], "沈嬷嬷").dropped.sort(), ["嬷嬷", "沈嬷嬷"].sort());
+});
+
+test("第 1 节：心思补全只在首次，锁住的身份不改", () => {
+  const people = [makePerson("沈嬷嬷", 1), makePerson("柳三", 1)];
+  const first = applyMindFill(people, [
+    { name: "沈嬷嬷", identity: "府里掌事嬷嬷", want: "保住位置", refusal: "提条件", temper: "hard" },
+  ], 2);
+  const shen = first.people.find((p) => p.name === "沈嬷嬷");
+  assert.equal(shen.identity, "府里掌事嬷嬷");
+  assert.equal(shen.want, "保住位置");
+  assert.equal(shen.temper, "hard");
+  assert.deepEqual(first.filled, ["沈嬷嬷"]);
+  // 第二次再来一套不同的心思：已有的不覆盖
+  const second = applyMindFill(first.people, [
+    { name: "沈嬷嬷", identity: "另一套说法", want: "另一套愿望", temper: "easy" },
+  ], 5);
+  const shen2 = second.people.find((p) => p.name === "沈嬷嬷");
+  assert.equal(shen2.identity, "府里掌事嬷嬷");
+  assert.equal(shen2.want, "保住位置");
+  assert.equal(shen2.temper, "hard");
+  // 玩家锁住身份后，模型提议不生效
+  const locked = setPersonIdentity(first.people, "柳三", "账房先生的女儿");
+  assert.equal(locked.find((p) => p.name === "柳三").identity, "账房先生的女儿");
+  const afterLock = applyMindFill(locked, [{ name: "柳三", identity: "模型想改" }], 6);
+  assert.equal(afterLock.people.find((p) => p.name === "柳三").identity, "账房先生的女儿");
+});
+
+test("第 1 节：泛称升格成人，原描述记成别称", () => {
+  const people = [makePerson("沈砚舟", 1)];
+  const res = applyMindFill(people, [
+    { name: "刘姐", from: "保温杯大姐", identity: "便利店老板", want: "把店撑到女儿高考", refusal: "冷处理" },
+  ], 4);
+  assert.deepEqual(res.promoted, ["保温杯大姐"]);
+  const liu = res.people.find((p) => p.name === "刘姐");
+  assert.ok(liu);
+  assert.deepEqual(liu.aliases, ["保温杯大姐"]);
+  assert.equal(liu.firstTurn, 4);
+});
+
+test("第 1 节：同一个泛称 3 轮里反复出现才进升格候选", () => {
+  let watch;
+  let promote = [];
+  for (const turn of [1, 2, 3, 4]) {
+    const res = trackExtras(watch, ["保温杯大姐"], turn);
+    watch = res.watch;
+    promote = res.promote;
+  }
+  assert.ok(promote.includes("保温杯大姐"));
+  // 只出现一次的不算
+  const once = trackExtras(undefined, ["举灯的老人"], 1);
+  assert.deepEqual(once.promote, []);
+});
+
+test("第 1 节：旧 character_states 迁移（stance 丢掉，称呼/已知/未决保留）", () => {
+  const states = [
+    { name: "沈砚舟", address: "老板", known: ["他在找妹妹"], pending: ["婚礼还办不办"], stance: "戒备" },
+    { name: "闻人鹤", address: "你", known: [], pending: [], stance: "初次见面" },
+  ];
+  const res = migrateCharacterStates([], states, 1);
+  assert.deepEqual(res.added, ["沈砚舟", "闻人鹤"]);
+  const shen = res.people[0];
+  assert.equal(shen.address, "老板");
+  assert.deepEqual(shen.known, ["他在找妹妹"]);
+  assert.deepEqual(shen.pending, ["婚礼还办不办"]);
+  assert.equal(tierOf(shen), "中立");
+  assert.equal("stance" in shen, false);
+  // 已在人物表里的只补附加字段，心思不覆盖
+  const existing = [{ ...makePerson("沈砚舟", 1), want: "找回妹妹" }];
+  const merged = migrateCharacterStates(existing, states, 2);
+  assert.equal(merged.added.length, 1);
+  assert.equal(merged.people.find((p) => p.name === "沈砚舟").want, "找回妹妹");
+  assert.equal(merged.people.find((p) => p.name === "沈砚舟").address, "老板");
+});
+
+test("第 1 节：档位（分数 → 档位）与手动改档", () => {
+  assert.equal(tierFromScore(0), "中立");
+  assert.equal(tierFromScore(-10), "戒备");
+  assert.equal(tierFromScore(-60), "敌对");
+  assert.equal(tierFromScore(10), "松动");
+  assert.equal(tierFromScore(60), "亲密");
+  const base = [makePerson("沈嬷嬷", 1)];
+  const changed = setPersonTier(base, "沈嬷嬷", "信任", 8);
+  const shen = changed[0];
+  assert.equal(tierOf(shen), "信任");
+  assert.ok(shen.locked.includes("tier"));
+  assert.equal(shen.mods.at(-1).reason, "玩家调整");
+  assert.equal(shen.mods.at(-1).turn, 8);
+  // 解锁后回到按分数算
+  const unlocked = unlockPersonField(changed, "沈嬷嬷", "tier");
+  assert.equal(tierOf(unlocked[0]), "信任"); // 分数已经写进去了，档位仍是信任
+  assert.equal(unlocked[0].locked, undefined);
+  // 手动档位不受分数限制
+  const enemy = setPersonTier([makePerson("柳三", 1)], "柳三", "敌对", 3);
+  assert.equal(tierOf(enemy[0]), "敌对");
+});
+
+test("第 1 节：解析容错 + 持久化清洗", () => {
+  const raw = '```json\n{"people":[{"name":"沈嬷嬷","want":"保住位置"},{"name":"不存在的人","want":"x"}]}\n```';
+  const parsed = parseMindFill(raw, ["沈嬷嬷"]);
+  assert.equal(parsed.fills.length, 1);
+  assert.equal(parsed.fills[0].name, "沈嬷嬷");
+  assert.ok(parsed.errors.some((e) => e.includes("未知人物")));
+  // 坏 JSON 不炸
+  assert.deepEqual(parseMindFill("不是 JSON", ["沈嬷嬷"]).fills, []);
+  // 落库数据清洗：坏人 / 重名丢掉，未知档位回落
+  const norm = normalizePeople({
+    people: [{ name: "沈嬷嬷", temper: "暴躁", aliases: ["嬷嬷", "嬷嬷"] }, { name: "沈嬷嬷" }, { nope: 1 }],
+    edges: [],
+  });
+  assert.equal(norm.people.length, 1);
+  assert.equal(norm.people[0].temper, "normal");
+  assert.deepEqual(norm.people[0].aliases, ["嬷嬷"]);
+  assert.deepEqual(normalizePeople(undefined).people, []);
+});
