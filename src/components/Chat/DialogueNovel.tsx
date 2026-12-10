@@ -4,6 +4,8 @@ import { useChat, getSendBlocker } from "@/hooks/useChat";
 import { useSessionStore } from "@/stores/sessionStore";
 import { useUIStore } from "@/stores/uiStore";
 import { useProviderStore } from "@/stores/providerStore";
+import { useWorldStore } from "@/stores/worldStore";
+import { sessionProfile } from "@/lib/sessionProfile";
 import { ErrorCard } from "./ErrorCard";
 import { openExternalUrl, topupUrlOf, type ChatErrorAction } from "@/lib/friendlyError";
 import { pickStoryModel } from "@/lib/smartDefaults";
@@ -31,6 +33,7 @@ function ClassicDialogue() {
     s.activeId ? s.sessions.find((ss) => ss.id === s.activeId) : null
   );
   const branchFromMessage = useSessionStore((s) => s.branchFromMessage);
+  const activeWorldBookId = useWorldStore((s) => s.activeBook?.id ?? null);
   const targetMessageId = useSessionStore((s) => s.targetMessageId);
   const targetKeyword = useSessionStore((s) => s.targetKeyword);
   const clearTargetMessage = useSessionStore((s) => s.clearTargetMessage);
@@ -80,10 +83,11 @@ function ClassicDialogue() {
     return unregister;
   }, []);
 
-  // 空白会话（kind=blank，无角色设定）使用普通对话排版，冒险会话使用小说排版
-  const isBlank = (activeSession?.kind ?? "adventure") === "blank";
-  // 格式可用：冒险会话，或空白会话开启了「冒险格式」开关（formatEnabled：仅格式排版，不注入世界书/角色卡/文风）
-  const hasFormat = !isBlank || !!activeSession?.formatEnabled;
+  // 会话设置统一走 profile（U1）：空白会话（文风空白）用普通对话排版，冒险会话用小说排版
+  const profile = sessionProfile(activeSession, activeWorldBookId);
+  const isBlank = profile.styleBlank;
+  // 格式可用：由会话的「排版」决定（旧数据里冒险会话恒开，空白会话看 formatEnabled）
+  const hasFormat = profile.format;
 
   // Auto-scroll when at bottom
   const [inputHidden, setInputHidden] = useState(false);

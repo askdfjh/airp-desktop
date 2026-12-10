@@ -6,6 +6,8 @@ import { useUIStore } from "@/stores/uiStore";
 import { useProviderStore } from "@/stores/providerStore";
 import { useSessionStore } from "@/stores/sessionStore";
 import { useGenerationStore } from "@/stores/generationStore";
+import { useWorldStore } from "@/stores/worldStore";
+import { sessionProfile } from "@/lib/sessionProfile";
 import { setAppSetting } from "@/lib/db";
 import { runCompression, stopCompress, getContextWindowTokens, KEEP_RECENT } from "@/lib/contextCompress";
 import { SessionPopup } from "./SessionPopup";
@@ -42,6 +44,7 @@ export function FunctionBar({ mode = "adventure", historyTokens = 0, messageCoun
   const activeSession = useSessionStore((s) =>
     s.activeId ? s.sessions.find((ss) => ss.id === s.activeId) : null,
   );
+  const activeWorldBookId = useWorldStore((s) => s.activeBook?.id ?? null);
   const [showSessionPopup, setShowSessionPopup] = useState(false);
   const [showSearch, setShowSearch] = useState(false);
   const [showWorldInfo, setShowWorldInfo] = useState(false);
@@ -98,9 +101,10 @@ export function FunctionBar({ mode = "adventure", historyTokens = 0, messageCoun
     activeSession?.thinkingLevel ?? activeSession?.thinkingEnabled ?? true,
   );
   const brainWrapRef = useRef<HTMLDivElement>(null);
-  const isBlank = mode === "blank" || (activeSession?.kind ?? "adventure") === "blank";
-  // 文本格式开启：冒险会话，或空白会话开启了格式开关（formatEnabled）
-  const hasFormat = !isBlank || !!activeSession?.formatEnabled;
+  const profile = sessionProfile(activeSession, activeWorldBookId);
+  const isBlank = mode === "blank" || profile.styleBlank;
+  // 文本格式开启：由会话的「排版」决定（旧数据里冒险会话恒开，空白会话看 formatEnabled）
+  const hasFormat = profile.format;
   // 上下文占用百分比（按当前模型的上下文窗口计算）
   const pct = Math.min(100, Math.round((historyTokens || 0) / getContextWindowTokens() * 100));
   // 手动保存记忆门槛：历史消息超过 KEEP_RECENT 条即可整理（不再卡 90% 阈值）

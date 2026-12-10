@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect, useCallback, useMemo } from "react";
 import type { Message, AttachedFile, ToolDefinition, ToolCall, ProviderConfig, ChatStreamChunk } from "@/types";
 import { streamChat } from "@/providers";
+import { sessionProfile } from "@/lib/sessionProfile";
 import type { ApiMessage } from "@/providers/openai";
 import { analyzeScene, parseSceneAnalysis, buildAnalyzePrompt } from "@/lib/sceneAnalyzer";
 import { estimateTokens } from "@/lib/characterExtract";
@@ -347,9 +348,9 @@ export function useChat() {
     (sessionId: string, history: Message[], lastUserContent: string, images?: string[], toolHint?: boolean, forceCharacterCards?: boolean): ApiMessage[] => {
       // 组装逻辑在 lib/apiMessageBuilder（诊断导出复用同一份）；这里只负责把 ref 里的一次性状态交出去
       const current = useSessionStore.getState().sessions.find((s) => s.id === sessionId) ?? activeSession;
-      const sessionIsBlank = (current?.kind ?? "adventure") === "blank";
+      const profile = sessionProfile(current, activeWorldBook?.id ?? null);
       const pendingEvent = pendingRandomEventRef.current;
-      const randomEventLine = !sessionIsBlank && pendingEvent && pendingEvent.sessionId === current?.id ? pendingEvent.line : undefined;
+      const randomEventLine = profile.baseId !== null && pendingEvent && pendingEvent.sessionId === current?.id ? pendingEvent.line : undefined;
       const antiRepeat = antiRepeatRef.current;
       return buildApiMessageList({
         sessionId,
@@ -570,7 +571,7 @@ export function useChat() {
         const thinkingLevel = normalizeThinkingLevel(
           sessionForGen?.thinkingLevel ?? sessionForGen?.thinkingEnabled ?? true,
         );
-        const sessionIsBlank = (sessionForGen?.kind ?? "adventure") === "blank";
+        const profile = sessionProfile(sessionForGen, activeWorldBook?.id ?? null);
         let pendingContent = "";
         let pendingThinking = "";
         let flushRafId: number | null = null;
@@ -625,7 +626,7 @@ export function useChat() {
                 creativity: uiState.creativity,
                 replyLength: uiState.replyLength,
                 preset: p,
-                isBlank: sessionIsBlank,
+                styleBlank: profile.styleBlank,
               }),
             );
             const liveProvider = resolveLiveProvider();
@@ -751,7 +752,7 @@ export function useChat() {
               ));
             }
             // 格式分析（独立请求）：正文完成后生成章节名/场景信息/对话推荐（冒险会话或空白格式会话、未中断）
-            if ((sessionForGen?.kind !== "blank" || sessionForGen?.formatEnabled) && !signal.aborted && finalContent.trim()) {
+            if (profile.format && !signal.aborted && finalContent.trim()) {
               void runSceneAnalysis(sessionId, placeholderMsg.id, finalContent);
             }
             resolve({ content: finalContent, thinking: finalThinking, messageId: placeholderMsg.id });
@@ -815,7 +816,7 @@ export function useChat() {
         })();
       });
     },
-    [activeModel, activeProvider, activeGenPreset, runSceneAnalysis, isCurrentSession, updateMessagesForSession],
+    [activeModel, activeProvider, activeGenPreset, activeWorldBook, runSceneAnalysis, isCurrentSession, updateMessagesForSession],
   );
 
   // 工具清单：该模型已被标记为不支持工具时直接跳过（避免每次 400 重试）
@@ -1009,9 +1010,9 @@ export function useChat() {
       }
 
         const session = useSessionStore.getState().sessions.find((s) => s.id === sessionId);
-        const sessionIsBlank = (session?.kind ?? "adventure") === "blank";
+        const profile = sessionProfile(session, activeWorldBook?.id ?? null);
         // 长故事检查（不拦截发送）：提示阈值起挂提示条，自动阈值记一笔"本轮结束后自动整理"；只有正在整理时才放弃本次发送
-        if (!sessionIsBlank && maybePromptCompress(sessionId, messagesRef.current)) return;
+        if (profile.baseId !== null && maybePromptCompress(sessionId, messagesRef.current)) return;
       if (useUIStore.getState().compressing) return;
 
       // 随机世界事件（插件开关，默认关闭）：每经过 4 条 user 消息尝试一次。
@@ -1019,7 +1020,7 @@ export function useChat() {
       // 每轮只抽一次（存 ref），buildApiMessages 消费注入；重试复用同一条
       pendingRandomEventRef.current = null;
       const uiState = useUIStore.getState();
-      if (uiState.randomWorldEventOn && !sessionIsBlank && (stageStateRef.current || (activeWorldBook && activeWorldBook.entries.length > 0))) {
+      if (uiState.randomWorldEventOn && profile.baseId !== null && (stageStateRef.current || (activeWorldBook && activeWorldBook.entries.length > 0))) {
         // user 消息计数（含本次正要发送的一条）：4 条 user 消息为一个节奏周期
         const userCount = messagesRef.current.filter((m) => m.role === "user").length + 1;
         const state = randomEventStateRef.current.get(sessionId) || { lastTurn: 0, pickedIds: [] };

@@ -1,6 +1,7 @@
 import type { Message, Session, SessionEntry } from "@/types";
 import { streamChat } from "@/providers";
 import { loadMessages, hardDeleteSession, copyCharacterStates } from "./db";
+import { sessionProfile } from "./sessionProfile";
 import { extractCharacters, saveExtractedCharacters, estimateTokens, type ExtractedCharacterInfo } from "./characterExtract";
 import { extractSessionEntries, mergeSessionEntries } from "./sessionEntryExtract";
 import { useProviderStore } from "@/stores/providerStore";
@@ -278,10 +279,10 @@ export async function compressSession(ctx: CompressContext): Promise<CompressRes
     return { ok: false, reason: "没有可整理的内容（已全部在最近保留范围内）", charactersSaved: 0, windowCount: 0, keptCount: kept.length, estimatedTokens };
   }
 
-  // 第 1 步：提取主要 NPC（仅冒险会话；空白会话跳过——不提取角色、不关联规则书）
+  // 第 1 步：提取主要 NPC（底座空白就跳过：不提取角色、不关联规则书）
   let chars: ExtractedCharacterInfo[] = [];
-  const isBlankSession = session.kind === "blank";
-  if (!isBlankSession) {
+  const baseId = sessionProfile(session, null).baseId;
+  if (baseId !== null) {
     onStage?.("extracting");
     try {
       chars = await extractCharacters({
@@ -311,7 +312,7 @@ export async function compressSession(ctx: CompressContext): Promise<CompressRes
   try {
     const [a, entries] = await Promise.all([
       generateArchive(buildSummaryWindowChunks(window), session.title, parent?.archive, provider, signal),
-      !isBlankSession
+      baseId !== null
         ? extractSessionEntries({
             windowText,
             existing: session.sessionEntries,

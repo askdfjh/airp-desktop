@@ -3,6 +3,7 @@ import type { Session, SessionEntry, ThinkingLevel } from "@/types";
 import { normalizeThinkingLevel } from "@/lib/thinkingParams";
 import { storyGroupKey, storyVolumeNo } from "@/lib/storyGroups";
 import { branchSessionFields, findDuplicateVolumeFixes } from "@/lib/branchSession";
+import { sessionProfile } from "@/lib/sessionProfile";
 import { useUIStore } from "./uiStore";
 import { useProviderStore } from "./providerStore";
 import {
@@ -464,7 +465,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     await insertSession(session);
     // 复制前卷绑定卡作为续集基线（C2 包含 C1，各自独立；仅冒险会话有绑定卡）
     const cardIdMap: Array<[string, string]> = [];
-    if (session.kind !== "blank") {
+    if (sessionProfile(session, null).baseId !== null) {
       try {
         const cards = await loadSessionCharacterCards(source.id);
         for (const c of cards) {

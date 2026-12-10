@@ -10,6 +10,7 @@ import { subscribeKeyboard } from "@/lib/motion/keyboardInset";
 import { openExternalUrl, topupUrlOf } from "@/lib/friendlyError";
 import { StreamingText } from "./StreamingText";
 import { renderNovelText } from "./NovelText";
+import { sessionProfile } from "@/lib/sessionProfile";
 import { ReadingSheet } from "./ReadingSheet";
 import { MarkdownRender } from "./MarkdownRender";
 import { MessageActions, previewSnippet } from "./MessageActions";
@@ -126,8 +127,10 @@ export function SimpleChat() {
     };
   }, [commitDeleteMessages, activeSession?.id]);
 
-  const isBlank = (activeSession?.kind ?? "adventure") === "blank";
-  const hasFormat = !isBlank;
+  // 会话设置统一走 profile（U1）：聊天用普通排版，故事（文风非空白）用小说排版
+  const profile = sessionProfile(activeSession, null);
+  const isBlank = profile.styleBlank;
+  const hasFormat = !profile.styleBlank;
   const fontSize = (FONT_SIZE_MAP[messageFontSize] || 15) - (isBlank ? 2 : 0);
   const volumeNo = activeSession?.chainIndex && activeSession.chainIndex > 0 ? activeSession.chainIndex : 1;
   const readOnly = !!activeSession?.locked;

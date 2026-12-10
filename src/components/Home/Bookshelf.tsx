@@ -6,6 +6,7 @@ import { useUIStore } from "@/stores/uiStore";
 import { loadMessages } from "@/lib/db";
 import { groupSessions, type StoryGroup } from "@/lib/storyGroups";
 import { deriveChapterInfo } from "@/lib/chapterInfo";
+import { sessionProfile } from "@/lib/sessionProfile";
 import { takePendingGroupUndo } from "@/lib/groupUndo";
 import { registerBackHandler } from "@/lib/androidBack";
 import { ctxHandler } from "@/lib/contextMenu";
@@ -108,7 +109,7 @@ export function Bookshelf() {
       .then((msgs) => {
         if (cancelled) return;
         const sess = useSessionStore.getState().sessions.find((s) => s.id === previewId);
-        const hasFormat = (sess?.kind ?? "adventure") !== "blank" || !!sess?.formatEnabled;
+        const hasFormat = sessionProfile(sess, null).format;
         const { chapterNo } = deriveChapterInfo(msgs, hasFormat);
         const lastAi = [...msgs].reverse().find((m) => m.role === "assistant" && !m.error && m.content.trim());
         const text = lastAi ? lastAi.content.replace(/\n+/g, " ").slice(0, 120) : "";

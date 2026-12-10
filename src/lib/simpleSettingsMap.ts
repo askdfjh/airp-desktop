@@ -123,13 +123,13 @@ export interface GenerationParamsInput {
   creativity: StyleChoice;
   replyLength: ReplyLength;
   preset: GenerationPreset | undefined;
-  isBlank: boolean;
+  styleBlank: boolean;
 }
 
 export function generationParamsOf(input: GenerationParamsInput): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   const p = input.preset;
-  if (input.isBlank || !p) return out;
+  if (input.styleBlank || !p) return out;
 
   let temperature = p.temperature;
   let topP = p.topP;

@@ -16,6 +16,7 @@ import { buildStageAnchor, type StageState } from "@/lib/randomness/stageState";
 import { buildWorldContext } from "@/lib/worldBookEngine";
 import { useGenerationStore } from "@/stores/generationStore";
 import { resolveGenerationPreset } from "@/lib/generationPreset";
+import { sessionProfile } from "@/lib/sessionProfile";
 import { estimateOccupancyTokens, getContextWindowTokens } from "@/lib/contextCompress";
 import { pickCollapsibleToolIds, toolPlaceholder, dedupeParagraphs } from "@/lib/contextPrune";
 
@@ -34,7 +35,7 @@ export function toolsOnForSession(sessionId: string): boolean {
   const st = useSessionStore.getState();
   const s = st.sessions.find((x) => x.id === sessionId);
   if (!s) return useUIStore.getState().webSearchOn;
-  if (s.webSearchOn === undefined || s.webSearchOn === null) return (s.kind ?? "adventure") === "blank";
+  if (s.webSearchOn === undefined || s.webSearchOn === null) return sessionProfile(s, null).webSearchDefault;
   return !!s.webSearchOn;
 }
 
@@ -83,14 +84,14 @@ export function buildApiMessageList(input: ApiMessageInput): ApiMessage[] {
   // 取 store 中的最新会话：await ensureSessionHydrated 之后，组件闭包里的会话仍是加载前的旧对象，
   // 直接用它会丢掉刚加载的 archive / contextSummary / sessionEntries（H2）
   const session = useSessionStore.getState().sessions.find((s) => s.id === input.sessionId) ?? input.fallbackSession;
-  const sessionIsBlank = (session?.kind ?? "adventure") === "blank";
+  const profile = sessionProfile(session, input.activeWorldBook?.id ?? null);
   const basePrompt = session?.systemPrompt || "";
   // 正文单独输出：不注入【场景信息】【对话推荐】模板（章节/场景/推荐由独立格式分析请求生成）
-  let sceneTemplate = (session?.kind !== "blank" || session?.formatEnabled)
+  let sceneTemplate = profile.format
     ? `\n\n【输出要求】直接输出故事正文本身。不要输出章节名、场景信息、对话推荐等任何区块标签，不要添加任何格式说明或前后缀。`
     : "";
   // 叙事约束（插件设置页开关，默认关闭）：叙事防护 + 剧情推进，可独立开启
-  if (session?.kind !== "blank") {
+  if (profile.baseId !== null) {
     const ui = useUIStore.getState();
     const guards: string[] = [];
     if (ui.narrativeGuardOn) guards.push(buildNarrativeGuard());
@@ -98,7 +99,7 @@ export function buildApiMessageList(input: ApiMessageInput): ApiMessage[] {
     if (guards.length > 0) sceneTemplate += "\n\n" + guards.join("\n\n");
   }
   // 模型提示词注入：已应用且绑定当前模型的注入词，合并注入到 system prompt 最开头
-  if (!sessionIsBlank && input.activeInjections.length > 0) {
+  if (profile.baseId !== null && input.activeInjections.length > 0) {
     pushSystem("模型提示词注入", input.activeInjections.join("\n\n"));
   }
   // 文风预设按会话（UI4-1）：显式绑定优先；冒险故事未绑定时按题材自动匹配；
@@ -111,7 +112,7 @@ export function buildApiMessageList(input: ApiMessageInput): ApiMessage[] {
   });
   const presetBlocks = presetInjectionBlocks(sessionPreset?.promptBlocks);
   const hasPresetPrompt = presetBlocks.some((block) => block.content.trim());
-  const styleInstr = !sessionIsBlank && !hasPresetPrompt && sessionPreset?.outputStyle?.trim()
+  const styleInstr = !profile.styleBlank && !hasPresetPrompt && sessionPreset?.outputStyle?.trim()
     ? `【输出风格】${sessionPreset.outputStyle.trim()}`
     : "";
   const promptTail = [basePrompt, styleInstr, sceneTemplate].filter(Boolean).join("\n\n");
@@ -130,7 +131,7 @@ export function buildApiMessageList(input: ApiMessageInput): ApiMessage[] {
   }
   absoluteInjections.push(...presetBlocks.filter((block) => block.injection?.position === "absolute"));
   // 长对话压缩：故事脉络摘要注入 + 历史截断（旧压缩会话兼容；摘要点之后的消息才进入上下文）
-  if (!sessionIsBlank && session?.contextSummary) {
+  if (profile.baseId !== null && session?.contextSummary) {
     pushSystem("故事脉络摘要", `【故事脉络摘要】以下为早前对话的自动摘要（摘要之前的细节已省略，角色设定以角色卡为准，剧情以摘要为最新依据）：\n${session.contextSummary}`);
     const lastSummarizedId = session.lastSummarizedMessageId;
     if (lastSummarizedId) {
@@ -238,7 +239,7 @@ export function buildApiMessageList(input: ApiMessageInput): ApiMessage[] {
     }
     pushSystem("剧情档案与旧卷片段", joined);
   }
-  if (!sessionIsBlank && input.activeWorldBook) {
+  if (profile.baseId !== null && input.activeWorldBook) {
     const recentContext = [
       ...hist.slice(-2).map((m) => m.content),
       input.lastUserContent,
@@ -250,7 +251,7 @@ export function buildApiMessageList(input: ApiMessageInput): ApiMessage[] {
     absoluteInjections.push(...world.injections);
   }
   // 会话临时世界条目（压缩提取，仅本会话及续集生效）：≤3 条全量注入；超过按触发词匹配最近文本
-  if (!sessionIsBlank && session?.sessionEntries && session.sessionEntries.length > 0) {
+  if (profile.baseId !== null && session?.sessionEntries && session.sessionEntries.length > 0) {
     const entries = session.sessionEntries;
     const recentText = [
       ...hist.slice(-2).map((m) => m.content),
@@ -278,11 +279,11 @@ export function buildApiMessageList(input: ApiMessageInput): ApiMessage[] {
     }
   }
   // 随机世界事件：本轮 sendMessage 已抽卡，注入独立 block（与规则书/临时条目互不干扰）
-  if (!sessionIsBlank && input.randomEventLine) {
+  if (profile.baseId !== null && input.randomEventLine) {
     pushSystem("随机世界事件", `【随机世界事件】以下设定来自当前世界规则书，可作为本段剧情的新进展、转折或悬念自然引出（不必强行出现，未引出也不算失败）：\n${input.randomEventLine}`);
   }
   // 提取角色卡注入（规则书同机制）：角色出场触发词命中 → 注入；压缩后首条 forceAll 全量
-  if (!sessionIsBlank && input.sessionCards.length > 0) {
+  if (profile.baseId !== null && input.sessionCards.length > 0) {
     const charRecent = [
       ...hist.slice(-2).map((m) => m.content),
       input.lastUserContent,
@@ -293,12 +294,12 @@ export function buildApiMessageList(input: ApiMessageInput): ApiMessage[] {
     }
   }
   // 舞台局势锚点：资源存量 / 压力档位 / 场上筹码（代码抽取 + 辅助模型刷新的产物）
-  if (!sessionIsBlank && input.stageState) {
+  if (profile.baseId !== null && input.stageState) {
     const stageAnchor = buildStageAnchor(input.stageState);
     if (stageAnchor) pushSystem("局势状态", stageAnchor);
   }
   // 角色状态锚点：只注入最近在场的最多两人，避免六人齐上
-  if (!sessionIsBlank && input.sessionStates.length > 0) {
+  if (profile.baseId !== null && input.sessionStates.length > 0) {
     const recentBlob = [...hist.slice(-6).map((m) => m.content), input.lastUserContent].join("\n");
     let present = input.sessionStates.filter((s) => recentBlob.includes(s.name));
     if (present.length === 0) present = input.sessionStates.slice(0, 2);
@@ -311,7 +312,7 @@ export function buildApiMessageList(input: ApiMessageInput): ApiMessage[] {
   }
   // 当前场景 + 角色后台进展：取最近一条带 sceneAnalysis 的消息注入正文模型
   // （场景信息无条件注入保持连贯；后台进展玩家不可见，随 hiddenProgressOn 开关）
-  if (!sessionIsBlank || session?.formatEnabled) {
+  if (profile.format) {
     const ui = useUIStore.getState();
     let prevAnalysis: ReturnType<typeof parseSceneAnalysis> | null = null;
     for (let i = hist.length - 1; i >= 0; i--) {
@@ -374,7 +375,7 @@ export function buildApiMessageList(input: ApiMessageInput): ApiMessage[] {
   }
   // 回复长度（简洁设置，仅故事生效）：追加到第一条 system 消息末尾，并注明以本条为准
   // 自由聊天（空白会话）不追加，保持原有篇幅行为
-  if (!sessionIsBlank) {
+  if (!profile.styleBlank) {
     const lenInstr = replyLengthInstruction(useUIStore.getState().replyLength);
     if (lenInstr) {
       const sysIdx = result.findIndex((m) => m.role === "system" && typeof m.content === "string");

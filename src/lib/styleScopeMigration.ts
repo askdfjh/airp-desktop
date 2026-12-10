@@ -3,6 +3,7 @@ import { shouldMigrateStyleScope } from "@/lib/simpleSettingsMap";
 import { useGenerationStore } from "@/stores/generationStore";
 import { useSessionStore } from "@/stores/sessionStore";
 import { useUIStore } from "@/stores/uiStore";
+import { sessionProfile } from "@/lib/sessionProfile";
 
 const MIGRATION_KEY = "style_scope_migrated_v1";
 
@@ -31,7 +32,7 @@ export async function migrateStyleScopeOnce(): Promise<number> {
   let migrated = 0;
 
   if (gen.activePresetId === "player-control") {
-    const targets = sessions.filter((s) => s.kind !== "blank" && !s.stylePresetId);
+    const targets = sessions.filter((s) => !sessionProfile(s, null).styleBlank && !s.stylePresetId);
     if (targets.length > 0) {
       const results = await Promise.allSettled(
         targets.map((s) => updateSession(s.id, { stylePresetId: "player-control" })),
