@@ -58,14 +58,12 @@ interface UIState {
   // 格式分析执行模型（章节/场景/对话推荐独立请求所用模型）
   formatModel: FormatModelConfig;
   setFormatModel: (c: FormatModelConfig) => void;
-  // 叙事约束开关（插件设置页）：叙事防护 / 剧情推进
-  narrativeGuardOn: boolean;
-  setNarrativeGuardOn: (v: boolean) => void;
-  progressionGuardOn: boolean;
-  setProgressionGuardOn: (v: boolean) => void;
-  // 角色群像（NPC 以自身利益为中心）
-  ensembleGuardOn: boolean;
-  setEnsembleGuardOn: (v: boolean) => void;
+  // 剧情（增强功能）：叙事节奏 / 人物 / 世界事件（0.3.6 叙事导演）
+  pacingOn: boolean;
+  setPacingOn: (v: boolean) => void;
+  /** 人物：关系记账、让步检测与议程（N2 起生效，先存开关） */
+  peopleOn: boolean;
+  setPeopleOn: (v: boolean) => void;
   // 角色后台进展（隐藏幕后进展注入正文生成，默认开启）
   hiddenProgressOn: boolean;
   setHiddenProgressOn: (v: boolean) => void;
@@ -228,15 +226,13 @@ export const useUIStore = create<UIState>()(
       mcpActive: false,
       formatModel: { mode: "auto" },
       setFormatModel: (c) => set({ formatModel: c }),
-      // 新装：剧情助手（叙事防护 + 剧情推进 + 角色后台进展）默认开启
-      narrativeGuardOn: true,
-      setNarrativeGuardOn: (v) => set((s) => ({ narrativeGuardOn: v, storyAssistOn: v || s.progressionGuardOn || s.hiddenProgressOn })),
-      progressionGuardOn: true,
-      setProgressionGuardOn: (v) => set((s) => ({ progressionGuardOn: v, storyAssistOn: s.narrativeGuardOn || v || s.hiddenProgressOn })),
-      ensembleGuardOn: false,
-      setEnsembleGuardOn: (v) => set({ ensembleGuardOn: v }),
+      // 新装：剧情（叙事节奏 + 人物）与角色后台进展默认开启
+      pacingOn: true,
+      setPacingOn: (v) => set((s) => ({ pacingOn: v, storyAssistOn: v && s.hiddenProgressOn })),
+      peopleOn: true,
+      setPeopleOn: (v) => set({ peopleOn: v }),
       hiddenProgressOn: true,
-      setHiddenProgressOn: (v) => set((s) => ({ hiddenProgressOn: v, storyAssistOn: s.narrativeGuardOn || s.progressionGuardOn || v })),
+      setHiddenProgressOn: (v) => set((s) => ({ hiddenProgressOn: v, storyAssistOn: s.pacingOn && v })),
       randomWorldEventOn: false,
       setRandomWorldEventOn: (v) => set({ randomWorldEventOn: v }),
       replyLength: "medium",
@@ -247,9 +243,8 @@ export const useUIStore = create<UIState>()(
       setStoryAssistOn: (v) =>
         set({
           storyAssistOn: v,
-          // 一个开关同时写三个剧情插件
-          narrativeGuardOn: v,
-          progressionGuardOn: v,
+          // 一个开关同时写「叙事节奏」与「角色后台进展」
+          pacingOn: v,
           hiddenProgressOn: v,
         }),
       autoCompress: "auto",
@@ -407,7 +402,7 @@ export const useUIStore = create<UIState>()(
     }),
     {
       name: "airp-ui-v3",
-      version: 2,
+      version: 3,
       // 仅持久化用户偏好,不持久化开局流程状态
       // appPhase/onboardingStep/selected* 每次启动由 AppShell 根据有无活跃会话重新判定
       partialize: (s) => ({
@@ -418,9 +413,8 @@ export const useUIStore = create<UIState>()(
         webSearchOn: s.webSearchOn,
         mcpActive: s.mcpActive,
         formatModel: s.formatModel,
-        narrativeGuardOn: s.narrativeGuardOn,
-        progressionGuardOn: s.progressionGuardOn,
-        ensembleGuardOn: s.ensembleGuardOn,
+        pacingOn: s.pacingOn,
+        peopleOn: s.peopleOn,
         hiddenProgressOn: s.hiddenProgressOn,
         randomWorldEventOn: s.randomWorldEventOn,
         replyLength: s.replyLength,
@@ -445,15 +439,33 @@ export const useUIStore = create<UIState>()(
        * - 老用户（有持久化数据但没有 uiMode 字段）默认简洁界面（uiMode="simple"）
        *   且记录一次升级提示（showModeIntro=true，提示弹窗第 5 批实现）；
        * - 新装（没有持久化数据）走 state 默认值：simple + showModeIntro=false。
+       * v2 → v3 迁移（0.3.6 叙事导演）：
+       * - 旧的叙事防护 / 剧情推进 / 角色群像三个开关删掉，换成「叙事节奏 / 人物 / 世界事件」；
+       * - 叙事节奏沿用旧「剧情助手」的取值，人物默认开，旧键一并丢弃。
        */
       migrate: (persisted, version) => {
         const state = { ...((persisted ?? {}) as Partial<UIState>) };
+        // 旧版本才有这三个键（0.3.6 起删除），迁移时要读它们
+        const legacy = state as unknown as {
+          narrativeGuardOn?: boolean;
+          progressionGuardOn?: boolean;
+          hiddenProgressOn?: boolean;
+        };
         if (version < 1 && typeof state.storyAssistOn !== "boolean") {
-          state.storyAssistOn = !!(state.narrativeGuardOn || state.progressionGuardOn || state.hiddenProgressOn);
+          state.storyAssistOn = !!(legacy.narrativeGuardOn || legacy.progressionGuardOn || legacy.hiddenProgressOn);
         }
         if (version < 2 && typeof state.uiMode !== "string") {
           state.uiMode = "simple";
           state.showModeIntro = true;
+        }
+        if (version < 3) {
+          if (typeof state.pacingOn !== "boolean") {
+            state.pacingOn = state.storyAssistOn !== false;
+          }
+          if (typeof state.peopleOn !== "boolean") state.peopleOn = true;
+          delete (state as Record<string, unknown>).narrativeGuardOn;
+          delete (state as Record<string, unknown>).progressionGuardOn;
+          delete (state as Record<string, unknown>).ensembleGuardOn;
         }
         return state as UIState;
       },

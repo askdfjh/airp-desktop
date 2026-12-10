@@ -1,0 +1,190 @@
+/**
+ * 叙事导演（N1）：每轮给模型一张「节拍卡」，并推进节奏状态。
+ *
+ * 原则（计划 0）：节奏只由程序决定。程序每轮最多给一句话，具体、只针对这一轮；
+ * 没有需要说的就不给。模型只负责写，并在场景分析里如实报告紧张度与出场人物。
+ */
+
+import {
+  actualTension,
+  nextPhase,
+  normalizePacing,
+  PHASE_LABEL,
+  targetTension,
+  type PacingState,
+  type Phase,
+} from "@/lib/pacing";
+import { castVerdict } from "@/lib/castWatch";
+
+const MAX_ROUNDS = 40;
+
+/** 没有需要说话时的默认理由 */
+export type DirectorReason = "太激烈" | "人物过多" | "原地打转" | "太平淡" | "熟悉阶段" | "合适";
+
+export interface DirectorWorldEntry {
+  id: string;
+  title: string;
+}
+
+export interface BeginTurnInput {
+  /** 本卷已用 token / V */
+  p: number;
+  /** 本轮是第几轮（玩家消息数，从 1 开始） */
+  turn: number;
+  /** 本卷预算（模型窗口算出） */
+  budget: number;
+  /** 上一条回复被判复读：原地打转的附加条件 */
+  antiRepeat?: boolean;
+  /** 规则书条目（熟悉阶段铺世界用） */
+  worldEntries?: DirectorWorldEntry[];
+  /** 上一段场景分析的人数（判断同屏过多） */
+  lastCastCount?: number;
+}
+
+export interface BeginTurnResult {
+  state: PacingState;
+  /** 本轮节拍卡；没有就是 undefined */
+  card?: string;
+  reason: DirectorReason;
+  phase: Phase;
+  target: number;
+  actual: number;
+}
+
+/** 重生（hook id = rebirth）：主角记得前世的人，和「按初次见面写」是同一件事的两面 */
+function strangerLine(state: PacingState): string {
+  return state.hooks.includes("rebirth")
+    ? "主角认得的人，对方未必认得主角。"
+    : "出现的人如果主角不认识，就按初次见面写，不要表现得早就认识主角。";
+}
+
+/**
+ * 开一轮：先把阶段/目标算出来，再决定这一轮给不给节拍卡。
+ *
+ * 优先级（一轮最多一张）：太激烈 → 人物过多 → 原地打转 → 太平淡 → 熟悉阶段铺世界。
+ * 「人物过多」「太激烈」排在前面，是计划 1.5 与 N2 第 3 节的约定。
+ */
+export function beginTurn(prev: PacingState, input: BeginTurnInput): BeginTurnResult {
+  const state = normalizePacing(prev, { volume: prev?.volume ?? 1, hooks: prev?.hooks ?? [] });
+  const turn = Math.max(1, Math.round(input.turn));
+  const p = Number.isFinite(input.p) ? input.p : 0;
+  state.budget = Math.max(0, Math.round(input.budget));
+
+  // 1. 阶段只往前
+  const phase = nextPhase(state, { p, turn });
+  if (phase !== state.phase) {
+    state.phase = phase;
+    state.phaseStartTurn = turn;
+  }
+
+  // 2. 目标 vs 实际
+  const target = targetTension(state, { p, turn });
+  const actual = actualTension(state.tensions, target);
+  const cast = castVerdict(state.recentNewCast, input.lastCastCount ?? 0);
+  const stuck = state.stuckRounds >= 4 && !!input.antiRepeat;
+
+  let card: string | undefined;
+  let reason: DirectorReason = "合适";
+
+  if (actual >= target + 2) {
+    reason = "太激烈";
+    card = "这一段把眼前的事收个尾，给人物喘口气。";
+    state.flatRounds = 0;
+  } else if (cast.overload) {
+    reason = "人物过多";
+    card = "这一段先不要再引入新人物。";
+  } else if (stuck) {
+    reason = "原地打转";
+    card = "让时间往后跳一点，或者换个地方。";
+  } else if (actual <= target - 2) {
+    // N1 不出世界事件，只累计平淡轮数（N3 起按概率出事件）
+    reason = "太平淡";
+    state.flatRounds += 1;
+  } else {
+    state.flatRounds = 0;
+  }
+
+  // 3. 熟悉阶段：每轮固定一句「按陌生人写」，每 2 轮顺带铺一条规则书设定
+  if (!card && state.phase === "familiar") {
+    reason = "熟悉阶段";
+    const parts = [strangerLine(state)];
+    if (turn % 2 === 0 && input.worldEntries && input.worldEntries.length > 0) {
+      const unused = input.worldEntries.find((e) => !state.usedWorldEntryIds.includes(e.id));
+      if (unused) {
+        parts.push(`这一段让主角接触到：${unused.title}。`);
+        state.usedWorldEntryIds = [...state.usedWorldEntryIds, unused.id].slice(-200);
+      }
+    }
+    card = parts.join("");
+  }
+
+  // 4. 记录本轮（实际紧张度等场景分析回来再补）
+  state.rounds = [
+    ...state.rounds,
+    { turn, phase: state.phase, target, actual, card, reason },
+  ].slice(-MAX_ROUNDS);
+
+  return { state, card, reason, phase: state.phase, target, actual };
+}
+
+export interface FinishTurnInput {
+  /** 这一段场景分析报告的紧张度（0～10），缺失时按上一轮值 */
+  tension?: number;
+  /** 这一段是不是把本卷主线解决了 */
+  arcResolved?: boolean;
+  /** 当前地点（判断原地打转） */
+  location?: string;
+  /** 这一段出场的人名（已清洗） */
+  castNames?: string[];
+}
+
+/**
+ * 收一轮：把这一段的报告写进状态（最近紧张度、地点、新增人物、阶段推进）。
+ * 只在这里改状态，写库由调用方在后台做。
+ */
+export function finishTurn(prev: PacingState | undefined, input: FinishTurnInput): PacingState {
+  const state = normalizePacing(prev, { volume: prev?.volume ?? 1, hooks: prev?.hooks ?? [] });
+  const last = state.rounds[state.rounds.length - 1];
+
+  if (typeof input.tension === "number" && Number.isFinite(input.tension)) {
+    const t = Math.min(10, Math.max(0, Math.round(input.tension)));
+    state.tensions = [...state.tensions, t].slice(-4);
+    if (last) {
+      last.tension = t;
+      last.actual = t;
+    }
+  }
+
+  const loc = (input.location ?? "").trim();
+  if (loc) {
+    const prevLoc = state.recentLocations[state.recentLocations.length - 1];
+    state.stuckRounds = prevLoc && prevLoc === loc ? state.stuckRounds + 1 : 0;
+    state.recentLocations = [...state.recentLocations, loc].slice(-4);
+  }
+
+  const names = (input.castNames ?? []).filter(Boolean);
+  if (names.length > 0) {
+    const seen = new Set(state.seenNames);
+    const fresh = names.filter((n) => !seen.has(n)).length;
+    state.recentNewCast = [...state.recentNewCast, fresh].slice(-4);
+    const merged = [...state.seenNames];
+    for (const n of names) if (!merged.includes(n)) merged.push(n);
+    state.seenNames = merged.slice(-60);
+  }
+
+  if (state.phase === "climax" && input.arcResolved) {
+    state.phase = "resolve";
+    state.phaseStartTurn = state.rounds[state.rounds.length - 1]?.turn ?? state.phaseStartTurn;
+  }
+
+  return state;
+}
+
+/** 调试导出 / 回执里用的一行文字 */
+export function describeRound(state: PacingState, turn: number): string {
+  const r = state.rounds.find((x) => x.turn === turn);
+  if (!r) return `第 ${turn} 轮：没有记录`;
+  return `第 ${turn} 轮 · ${PHASE_LABEL[r.phase]} · 目标 ${r.target} / 实际 ${r.actual} · ${
+    r.card ? `节拍卡「${r.card}」` : "无节拍卡"
+  }（${r.reason}）`;
+}

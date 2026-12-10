@@ -157,12 +157,11 @@ export type StoryAssistState = "on" | "off" | "partial";
 
 export function storyAssistStateOf(s: {
   storyAssistOn: boolean;
-  narrativeGuardOn: boolean;
-  progressionGuardOn: boolean;
+  pacingOn: boolean;
   hiddenProgressOn: boolean;
 }): StoryAssistState {
   if (!s.storyAssistOn) return "off";
-  const allOn = s.narrativeGuardOn && s.progressionGuardOn && s.hiddenProgressOn;
+  const allOn = s.pacingOn && s.hiddenProgressOn;
   return allOn ? "on" : "partial";
 }
 

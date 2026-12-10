@@ -5,13 +5,14 @@ import { useProviderStore } from "@/stores/providerStore";
  * 增强功能：所有开关排在同一张卡里，一项一行；
  * 开启后注入的约束作为行下的说明文字，不再套一层灰底卡片。
  */
-function Toggle({ on, onChange, label }: { on: boolean; onChange: (v: boolean) => void; label: string }) {
+function Toggle({ on, onChange, label, disabled }: { on: boolean; onChange: (v: boolean) => void; label: string; disabled?: boolean }) {
   return (
     <button
       className={"nx-switch" + (on ? " on" : "")}
       onClick={() => onChange(!on)}
       aria-pressed={on}
       aria-label={label}
+      disabled={disabled}
     >
       <span className="nx-switch-dot" />
     </button>
@@ -21,73 +22,42 @@ function Toggle({ on, onChange, label }: { on: boolean; onChange: (v: boolean) =
 export function PluginsPanel() {
   const formatModel = useUIStore((s) => s.formatModel);
   const setFormatModel = useUIStore((s) => s.setFormatModel);
-  const narrativeGuardOn = useUIStore((s) => s.narrativeGuardOn);
-  const setNarrativeGuardOn = useUIStore((s) => s.setNarrativeGuardOn);
-  const progressionGuardOn = useUIStore((s) => s.progressionGuardOn);
-  const setProgressionGuardOn = useUIStore((s) => s.setProgressionGuardOn);
-  const hiddenProgressOn = useUIStore((s) => s.hiddenProgressOn);
-  const setHiddenProgressOn = useUIStore((s) => s.setHiddenProgressOn);
+  const pacingOn = useUIStore((s) => s.pacingOn);
+  const setPacingOn = useUIStore((s) => s.setPacingOn);
+  const peopleOn = useUIStore((s) => s.peopleOn);
+  const setPeopleOn = useUIStore((s) => s.setPeopleOn);
   const randomWorldEventOn = useUIStore((s) => s.randomWorldEventOn);
   const setRandomWorldEventOn = useUIStore((s) => s.setRandomWorldEventOn);
   const autoCompress = useUIStore((s) => s.autoCompress);
   const setAutoCompress = useUIStore((s) => s.setAutoCompress);
   const providers = useProviderStore((s) => s.providers);
   const enabledProviders = useProviderStore((s) => s.enabledProviders);
+  // 这三个都靠场景分析的报告，格式化关掉时一起置灰
+  const formatOff = formatModel.mode === "off";
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-      <div className="nx-set-card">
+      <div className={`nx-set-card${formatOff ? " nx-set-card--off" : ""}`}>
         <div className="nx-set-row">
           <span className="nx-set-row-b">
-            <span className="nx-set-t">叙事防护</span>
-            <span className="nx-set-d">防止剧情只剩两人互动、角色接连登场让人认不过来</span>
+            <span className="nx-set-t">叙事节奏</span>
           </span>
-          <Toggle on={narrativeGuardOn} onChange={setNarrativeGuardOn} label="叙事防护" />
+          <Toggle on={pacingOn} onChange={setPacingOn} label="叙事节奏" disabled={formatOff} />
         </div>
-        {narrativeGuardOn && (
-          <p className="nx-set-quote">
-            ① 剧情必须有外部世界参与（其他 NPC、势力、环境事件），严禁全篇只有男女主角两人互动；② 角色入场节制——每段最多引入 1 个新角色、同时活跃主要角色不超过 3-4 个；③ 主角（你的角色）是叙事中心与视角锚点。
-          </p>
-        )}
 
         <div className="nx-set-row">
           <span className="nx-set-row-b">
-            <span className="nx-set-t">剧情推进</span>
-            <span className="nx-set-d">防止剧情原地打转、两人循环拉扯、空泛收尾</span>
+            <span className="nx-set-t">人物</span>
           </span>
-          <Toggle on={progressionGuardOn} onChange={setProgressionGuardOn} label="剧情推进" />
+          <Toggle on={peopleOn} onChange={setPeopleOn} label="人物" disabled={formatOff} />
         </div>
-        {progressionGuardOn && (
-          <p className="nx-set-quote">
-            ① 每段回复必须推进至少一个剧情要素（新事件、新信息、冲突升级、关系变化、场景转移或情感转折）；② 严禁重复已写过的场景、对话与心理描写，不得用“接下来怎么办”式空泛收尾；③ 结尾留下具体可继续的行动、选择或悬念。
-          </p>
-        )}
 
         <div className="nx-set-row">
           <span className="nx-set-row-b">
-            <span className="nx-set-t">角色后台进展</span>
-            <span className="nx-set-d">其他主要角色的幕后动向，你看不到，但防止角色原地待机</span>
+            <span className="nx-set-t">世界事件</span>
           </span>
-          <Toggle on={hiddenProgressOn} onChange={setHiddenProgressOn} label="角色后台进展" />
+          <Toggle on={randomWorldEventOn} onChange={setRandomWorldEventOn} label="世界事件" disabled={formatOff} />
         </div>
-        {hiddenProgressOn && (
-          <p className="nx-set-quote">
-            AI 每次为其他主要角色生成一句话幕后进展（如“二皇子暗中拉拢朝臣”），正文不显示，但会注入下一轮上下文——角色下次出场带着新状态。依赖“场景与推荐执行模型”开启，关闭格式分析时本项失效。
-          </p>
-        )}
-
-        <div className="nx-set-row">
-          <span className="nx-set-row-b">
-            <span className="nx-set-t">随机世界事件</span>
-            <span className="nx-set-d">规则书中的设定按节奏随机进入剧情，制造意外（默认关闭）</span>
-          </span>
-          <Toggle on={randomWorldEventOn} onChange={setRandomWorldEventOn} label="随机世界事件" />
-        </div>
-        {randomWorldEventOn && (
-          <p className="nx-set-quote">
-            每经过 4 条你的消息尝试一次，从规则书随机抽一条设定自然引入剧情；抽中后冷却 4 轮，同一会话内不重复抽取。常驻与关键词命中的条目不参与。
-          </p>
-        )}
       </div>
 
       <div className="nx-set-card">

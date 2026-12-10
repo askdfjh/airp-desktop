@@ -76,8 +76,7 @@ export function SimpleSettings() {
   const activeSession = useSessionStore((s) => s.sessions.find((x) => x.id === s.activeId) ?? null);
   const styleBlankNow = sessionProfile(activeSession, null).styleBlank;
   const storyAssistOn = useUIStore((s) => s.storyAssistOn);
-  const narrativeGuardOn = useUIStore((s) => s.narrativeGuardOn);
-  const progressionGuardOn = useUIStore((s) => s.progressionGuardOn);
+  const pacingOn = useUIStore((s) => s.pacingOn);
   const hiddenProgressOn = useUIStore((s) => s.hiddenProgressOn);
   const notify = useUIStore((s) => s.notify);
   const openConnect = useUIStore((s) => s.openConnect);
@@ -100,7 +99,7 @@ export function SimpleSettings() {
   const styleState = styleStateOf(creativity, presets, BUILTIN_PRESETS);
   const styleCustomized = creativityCustomized(creativity, presets, BUILTIN_PRESETS);
   const fontState = fontStateOf(messageFontSize);
-  const assistState = storyAssistStateOf({ storyAssistOn, narrativeGuardOn, progressionGuardOn, hiddenProgressOn });
+  const assistState = storyAssistStateOf({ storyAssistOn, pacingOn, hiddenProgressOn });
 
   // 自定义状态点选三档前先确认（会覆盖高级设置里调过的参数）
   const [styleConfirm, setStyleConfirm] = useState<null | "stable" | "balanced" | "creative">(null);
@@ -844,7 +843,7 @@ export function SimpleSettings() {
 }
 
 /** 剧情助手开关（独立子组件，避免主组件再拆一个 store 选择器） */
-function PushAssistToggle() {  const state = useUIStore((s) => storyAssistStateOf({ storyAssistOn: s.storyAssistOn, narrativeGuardOn: s.narrativeGuardOn, progressionGuardOn: s.progressionGuardOn, hiddenProgressOn: s.hiddenProgressOn }));
+function PushAssistToggle() {  const state = useUIStore((s) => storyAssistStateOf({ storyAssistOn: s.storyAssistOn, pacingOn: s.pacingOn, hiddenProgressOn: s.hiddenProgressOn }));
   const setStoryAssistOn = useUIStore((s) => s.setStoryAssistOn);
   const on = state === "on";
   return (

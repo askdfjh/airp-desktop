@@ -257,6 +257,10 @@ export function formatOpeningBrief(
     allHooksOn ? null : "被退婚",
   ].filter((item): item is string => !!item);
   const forbidClause = forbidden.length > 0 ? `不得改写成常见的“${forbidden.join("/")}”等模板开局，` : "";
+  // 叙事节奏 N1（熟悉阶段）：第一幕不安排「陌生人上来就和主角有旧怨 / 旧情」；重生是唯一例外
+  const strangerClause = allow.includes("rebirth")
+    ? ""
+    : "第一幕里出现的人，主角之前都不认识的话，就按初次见面写，不要安排和主角有旧怨或旧情。";
   return (
     "【本次随机开局简报·必须执行】\n" +
     `- 时间与场所：${brief.scene}\n` +
@@ -266,6 +270,7 @@ export function formatOpeningBrief(
     (brief.sub ? `- 细分方向：${brief.sub.label}（${brief.sub.hint}）\n` : "") +
     "要求：第一幕必须从这个具体场景、处境和异动开篇，让事件自然发生；" +
     forbidClause +
+    strangerClause +
     "也不得把这份简报当成选项列表。" +
     "如果题材或世界规则与简报细节冲突，以世界规则为准微调场景，但保留本次异动和关系。"
   );

@@ -47,6 +47,10 @@ export function branchSessionFields(source: Session, newId: string, now: number)
     chainId: newId,
     chainIndex: source.chainIndex,
     formatEnabled: source.formatEnabled,
+    // 叙事导演（0.3.6）：分支是同一卷的另一条故事线，节奏状态、卷纲、人物关系一起带走
+    pacing: source.pacing,
+    storyArc: source.storyArc,
+    people: source.people,
     createdAt: now,
     updatedAt: now,
   };

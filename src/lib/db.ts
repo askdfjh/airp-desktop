@@ -426,6 +426,15 @@ const MIGRATIONS: Migration[] = [
       await d.execute(`UPDATE sessions SET worldBookId = 'blank' WHERE kind = 'blank' AND worldBookId IS NULL;`);
     },
   },
+  {
+    version: 13,
+    description: "0.3.6 叙事导演：sessions.pacing / storyArc / people",
+    up: async (d) => {
+      await tryAlter(d, `ALTER TABLE sessions ADD COLUMN pacing TEXT;`);
+      await tryAlter(d, `ALTER TABLE sessions ADD COLUMN storyArc TEXT;`);
+      await tryAlter(d, `ALTER TABLE sessions ADD COLUMN people TEXT;`);
+    },
+  },
 ];
 async function runMigrations(d: Database, options: InitDbOptions = {}): Promise<void> {
   let current = 0;
@@ -486,6 +495,9 @@ interface SessionRow {
   stylePresetId?: string | null;
   worldBookId?: string | null;
   genre?: string | null;
+  pacing?: string | null;
+  storyArc?: string | null;
+  people?: string | null;
 }
 
 interface MessageRow {
@@ -532,6 +544,9 @@ function rowToSession(r: SessionRow): Session {
     stylePresetId: r.stylePresetId ?? null,
     worldBookId: r.worldBookId ?? null,
     genre: r.genre ?? null,
+    pacing: parseJsonSafe<Session["pacing"]>(r.pacing, undefined),
+    storyArc: parseJsonSafe<Session["storyArc"]>(r.storyArc, undefined),
+    people: parseJsonSafe<Session["people"]>(r.people, undefined),
   };
 }
 
@@ -598,7 +613,7 @@ function rowToMessage(r: MessageRow): Message {
 export async function loadSessions(): Promise<Session[]> {
   console.log("[db] loadSessions...");
   const rows = await getDb().select<SessionRow[]>(
-    "SELECT id, title, systemPrompt, providerId, model, thinkingEnabled, thinkingLevel, createdAt, updatedAt, deleted, deletedAt, kind, summaryUpdatedAt, summaryCount, lastSummarizedMessageId, chainId, chainIndex, parentId, locked, formatEnabled, webSearchOn, stylePresetId, worldBookId, genre FROM sessions WHERE deleted = 0 ORDER BY updatedAt DESC;"
+    "SELECT id, title, systemPrompt, providerId, model, thinkingEnabled, thinkingLevel, createdAt, updatedAt, deleted, deletedAt, kind, summaryUpdatedAt, summaryCount, lastSummarizedMessageId, chainId, chainIndex, parentId, locked, formatEnabled, webSearchOn, stylePresetId, worldBookId, genre, pacing, storyArc, people FROM sessions WHERE deleted = 0 ORDER BY updatedAt DESC;"
   );
   console.log("[db] loadSessions returned", rows.length, "rows");
   return rows.map(rowToSession);
@@ -632,8 +647,8 @@ export async function loadSessionHeavyFields(id: string): Promise<SessionHeavyFi
 export async function insertSession(s: Session): Promise<void> {
   console.log("[db] insertSession", s.id, s.title);
   await getDb().execute(
-    "INSERT INTO sessions (id, title, systemPrompt, providerId, model, thinkingEnabled, thinkingLevel, createdAt, updatedAt, kind, contextSummary, summaryUpdatedAt, summaryCount, lastSummarizedMessageId, chainId, chainIndex, parentId, locked, archive, contextIndex, formatEnabled, sessionEntries, webSearchOn, stylePresetId, worldBookId, genre) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26);",
-    [s.id, s.title, s.systemPrompt, s.providerId, s.model, s.thinkingEnabled ? 1 : 0, s.thinkingLevel ?? (s.thinkingEnabled ? "auto" : "off"), s.createdAt, s.updatedAt, s.kind === "blank" ? "blank" : "adventure", s.contextSummary ?? "", s.summaryUpdatedAt ?? null, s.summaryCount ?? 0, s.lastSummarizedMessageId ?? null, s.chainId ?? null, s.chainIndex ?? null, s.parentId ?? null, s.locked ? 1 : 0, s.archive ?? null, s.contextIndex ?? null, s.formatEnabled ? 1 : 0, s.sessionEntries ? JSON.stringify(s.sessionEntries) : "[]", s.webSearchOn === undefined ? null : s.webSearchOn ? 1 : 0, s.stylePresetId ?? null, s.worldBookId ?? null, s.genre ?? null]
+    "INSERT INTO sessions (id, title, systemPrompt, providerId, model, thinkingEnabled, thinkingLevel, createdAt, updatedAt, kind, contextSummary, summaryUpdatedAt, summaryCount, lastSummarizedMessageId, chainId, chainIndex, parentId, locked, archive, contextIndex, formatEnabled, sessionEntries, webSearchOn, stylePresetId, worldBookId, genre, pacing, storyArc, people) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29);",
+    [s.id, s.title, s.systemPrompt, s.providerId, s.model, s.thinkingEnabled ? 1 : 0, s.thinkingLevel ?? (s.thinkingEnabled ? "auto" : "off"), s.createdAt, s.updatedAt, s.kind === "blank" ? "blank" : "adventure", s.contextSummary ?? "", s.summaryUpdatedAt ?? null, s.summaryCount ?? 0, s.lastSummarizedMessageId ?? null, s.chainId ?? null, s.chainIndex ?? null, s.parentId ?? null, s.locked ? 1 : 0, s.archive ?? null, s.contextIndex ?? null, s.formatEnabled ? 1 : 0, s.sessionEntries ? JSON.stringify(s.sessionEntries) : "[]", s.webSearchOn === undefined ? null : s.webSearchOn ? 1 : 0, s.stylePresetId ?? null, s.worldBookId ?? null, s.genre ?? null, s.pacing ? JSON.stringify(s.pacing) : null, s.storyArc ? JSON.stringify(s.storyArc) : null, s.people ? JSON.stringify(s.people) : null]
   );
 }
 
@@ -710,20 +725,29 @@ export async function hardDeleteSession(id: string): Promise<void> {
   await deleteSessionCascade(id);
 }
 
-const SESSION_FIELDS = ["title", "systemPrompt", "providerId", "model", "thinkingEnabled", "thinkingLevel", "kind", "updatedAt", "contextSummary", "summaryUpdatedAt", "summaryCount", "lastSummarizedMessageId", "chainId", "chainIndex", "parentId", "locked", "archive", "contextIndex", "formatEnabled", "sessionEntries", "webSearchOn", "stylePresetId", "worldBookId", "genre"] as const;
+const SESSION_FIELDS = ["title", "systemPrompt", "providerId", "model", "thinkingEnabled", "thinkingLevel", "kind", "updatedAt", "contextSummary", "summaryUpdatedAt", "summaryCount", "lastSummarizedMessageId", "chainId", "chainIndex", "parentId", "locked", "archive", "contextIndex", "formatEnabled", "sessionEntries", "webSearchOn", "stylePresetId", "worldBookId", "genre", "pacing", "storyArc", "people"] as const;
 type SessionUpdateField = (typeof SESSION_FIELDS)[number];
 
 const SESSION_BOOL_FIELDS = new Set(["locked", "thinkingEnabled", "formatEnabled"]);
+/** 这三列存 JSON：传对象自动序列化（调试导出 / 备份导入都直接给对象） */
+const SESSION_JSON_FIELDS = new Set(["pacing", "storyArc", "people"]);
 
 /** 更新会话字段（白名单过滤，安全）。布尔字段接受 boolean / 0 / 1。 */
 export async function updateSession(
   id: string,
-  fields: Partial<Record<SessionUpdateField, string | number | boolean | null>>
+  fields: Partial<Record<SessionUpdateField, unknown>>
 ): Promise<void> {
   const valid = SESSION_FIELDS.filter((k) => fields[k] !== undefined);
   if (valid.length === 0) return;
   const sets = valid.map((k, i) => `${k} = $${i + 1}`).join(", ");
-  const values = valid.map((k) => (SESSION_BOOL_FIELDS.has(k) ? (fields[k] ? 1 : 0) : (fields[k] as string | number)));
+  const values = valid.map((k) => {
+    if (SESSION_BOOL_FIELDS.has(k)) return fields[k] ? 1 : 0;
+    if (SESSION_JSON_FIELDS.has(k)) {
+      const v = fields[k];
+      return v == null ? null : typeof v === "string" ? v : JSON.stringify(v);
+    }
+    return fields[k] as string | number | null;
+  });
   await getDb().execute(
     `UPDATE sessions SET ${sets} WHERE id = $${valid.length + 1};`,
     [...values, id]

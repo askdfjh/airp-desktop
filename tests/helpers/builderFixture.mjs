@@ -197,8 +197,8 @@ async function seedStores(caseName) {
   useUIStore.setState({
     webSearchOn: false,
     replyLength: "long",
-    narrativeGuardOn: true,
-    progressionGuardOn: true,
+    pacingOn: true,
+    peopleOn: true,
     hiddenProgressOn: true,
     uiMode: "simple",
   });
@@ -207,7 +207,7 @@ async function seedStores(caseName) {
 }
 
 /** 生成一次请求的 messages 列表（三种会话结构一致，只有会话字段不同） */
-export async function buildFor(caseName) {
+export async function buildFor(caseName, extra = {}) {
   const { buildApiMessageList } = await import("../../src/lib/apiMessageBuilder.ts");
   const session = await seedStores(caseName);
   return buildApiMessageList({
@@ -225,6 +225,7 @@ export async function buildFor(caseName) {
     randomEventLine: "山巅传来钟声。",
     antiRepeat: true,
     onSystem: undefined,
+    ...extra,
   });
 }
 

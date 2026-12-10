@@ -7,6 +7,7 @@ import { useUIStore } from "@/stores/uiStore";
 import { usePromptInjectionStore } from "@/stores/promptInjectionStore";
 import { loadMessages, loadSessionCharacterCards, loadCharacterStates, loadStageState } from "@/lib/db";
 import { buildAnalyzePrompt } from "@/lib/sceneAnalyzer";
+import { normalizePacing, PHASE_LABEL } from "@/lib/pacing";
 import { estimateTokens } from "@/lib/characterExtract";
 import { buildApiMessageList, toolsOnForSession, UNLABELED_SYSTEM_SOURCE } from "@/lib/apiMessageBuilder";
 import { resolveGenerationPreset } from "@/lib/generationPreset";
@@ -205,14 +206,25 @@ export async function buildDebugExport(): Promise<Record<string, unknown>> {
       model: ps.activeModel,
     },
     config: {
-      narrativeGuardOn: ui.narrativeGuardOn,
-      progressionGuardOn: ui.progressionGuardOn,
+      pacingOn: ui.pacingOn,
+      peopleOn: ui.peopleOn,
       hiddenProgressOn: ui.hiddenProgressOn,
+      randomWorldEventOn: ui.randomWorldEventOn,
       webSearchOn: ui.webSearchOn,
       formatModel: ui.formatModel,
       formatAnalyzePromptPreview: buildAnalyzePrompt("（正文占位）", undefined, ui.hiddenProgressOn).slice(0, 500),
     },
+    // 叙事节奏（0.3.6）：整份状态 + 每轮的「目标 / 实际 / 节拍卡」
+    pacing: session?.pacing ? normalizePacing(session.pacing, { volume: session.chainIndex ?? 1 }) : null,
+    pacingTimeline: session?.pacing
+      ? normalizePacing(session.pacing, { volume: session.chainIndex ?? 1 }).rounds.map(
+          (r) =>
+            `第 ${r.turn} 轮 · ${PHASE_LABEL[r.phase]} · 目标 ${r.target} / 实际 ${r.tension ?? r.actual} · ` +
+            `${r.card ? `节拍卡「${r.card}」` : "无节拍卡"}（${r.reason}）`,
+        )
+      : [],
     historyStats: stats,
     requestPreview: preview,
   };
 }
+

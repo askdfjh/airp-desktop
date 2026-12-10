@@ -5,7 +5,6 @@ import type { LoadedExtractedCard } from "@/lib/characterExtract";
 import type { CharacterState } from "@/lib/randomness/characterState";
 import { parseSceneAnalysis } from "@/lib/sceneAnalyzer";
 import { parseSceneReply } from "@/lib/sceneTemplate";
-import { buildNarrativeGuard, buildProgressionGuard } from "@/lib/narrativeGuard";
 import { buildCharacterContext } from "@/lib/characterExtract";
 import { normalizeNativeReply } from "@/lib/nativeReplyCleaner";
 import { applyAbsolutePromptInjections, buildRelativePromptMessages, presetInjectionBlocks } from "@/lib/promptInjectionEngine";
@@ -65,6 +64,8 @@ export interface ApiMessageInput {
   randomEventLine?: string;
   /** 上一条回复被判定复读时置真，注入一次提醒后由调用方复位 */
   antiRepeat?: boolean;
+  /** 本轮节拍卡（lib/director 的产物）；没有就让程序保持沉默 */
+  pacingHint?: string;
   /** 诊断用：每段系统提示生成时回调（文风预设的相对位置注入与深度注入不经过这里） */
   onSystem?: (source: string, content: string) => void;
 }
@@ -88,17 +89,9 @@ export function buildApiMessageList(input: ApiMessageInput): ApiMessage[] {
   const profile = sessionProfile(session, input.activeWorldBook?.id ?? null);
   const basePrompt = session?.systemPrompt || "";
   // 正文单独输出：不注入【场景信息】【对话推荐】模板（章节/场景/推荐由独立格式分析请求生成）
-  let sceneTemplate = profile.format
-    ? `\n\n【输出要求】直接输出故事正文本身。不要输出章节名、场景信息、对话推荐等任何区块标签，不要添加任何格式说明或前后缀。`
+  const sceneTemplate = profile.format
+    ? `\n\n【输出要求】直接输出故事正文本身。不要输出章节名、场景信息、对话推荐等任何区块标签，不要添加任何格式说明或前后缀。\n不替玩家角色做决定和行动。`
     : "";
-  // 叙事约束（插件设置页开关，默认关闭）：叙事防护 + 剧情推进，可独立开启
-  if (profile.format) {
-    const ui = useUIStore.getState();
-    const guards: string[] = [];
-    if (ui.narrativeGuardOn) guards.push(buildNarrativeGuard());
-    if (ui.progressionGuardOn) guards.push(buildProgressionGuard());
-    if (guards.length > 0) sceneTemplate += "\n\n" + guards.join("\n\n");
-  }
   // 模型提示词注入：已应用且绑定当前模型的注入词，合并注入到 system prompt 最开头
   if (profile.baseId !== null && input.activeInjections.length > 0) {
     pushSystem("模型提示词注入", input.activeInjections.join("\n\n"));
@@ -279,10 +272,7 @@ export function buildApiMessageList(input: ApiMessageInput): ApiMessage[] {
       }
     }
   }
-  // 随机世界事件：本轮 sendMessage 已抽卡，注入独立 block（与规则书/临时条目互不干扰）
-  if (profile.baseId !== null && input.randomEventLine) {
-    pushSystem("随机世界事件", `【随机世界事件】以下设定来自当前世界规则书，可作为本段剧情的新进展、转折或悬念自然引出（不必强行出现，未引出也不算失败）：\n${input.randomEventLine}`);
-  }
+  // 随机世界事件：挪进「本轮提示」（见 hintItems 的 event 项）
   // 提取角色卡注入（规则书同机制）：角色出场触发词命中 → 注入；压缩后首条 forceAll 全量
   if (input.sessionCards.length > 0) {
     const charRecent = [
@@ -307,12 +297,8 @@ export function buildApiMessageList(input: ApiMessageInput): ApiMessage[] {
     const anchor = buildAnchorBlock(present.slice(0, 2));
     if (anchor) pushSystem("角色状态", anchor);
   }
-  // 上一轮被判为复读：本轮追加一条换表达的约束（用完即清）
-  if (input.antiRepeat) {
-    pushSystem("防重复提醒", "上一段回复与前文措辞重复过多。本轮换一种表达，避免复用相同的句式、比喻和开场方式。");
-  }
-  // 当前场景 + 角色后台进展：取最近一条带 sceneAnalysis 的消息注入正文模型
-  // （场景信息无条件注入保持连贯；后台进展玩家不可见，随 hiddenProgressOn 开关）
+  // 本轮提示的素材：当前场景 / 幕后进展 / 防重复（位置在最后一条 user 之前，见循环之后）
+  const hintItems: Array<{ key: string; text: string; priority: number }> = [];
   if (profile.format) {
     const ui = useUIStore.getState();
     let prevAnalysis: ReturnType<typeof parseSceneAnalysis> | null = null;
@@ -324,16 +310,40 @@ export function buildApiMessageList(input: ApiMessageInput): ApiMessage[] {
       }
     }
     if (prevAnalysis) {
-      const parts: string[] = [];
       const sceneBits = [prevAnalysis.location, prevAnalysis.time, prevAnalysis.characters].filter(Boolean);
       if (sceneBits.length > 0) {
-        parts.push(`【当前场景】${sceneBits.join(" · ")}${prevAnalysis.cause ? `（起因：${prevAnalysis.cause}）` : ""}`);
+        hintItems.push({
+          key: "scene",
+          priority: 5,
+          text: `【当前场景】${sceneBits.join(" · ")}${prevAnalysis.cause ? `（起因：${prevAnalysis.cause}）` : ""}`,
+        });
       }
       if (ui.hiddenProgressOn && prevAnalysis.hiddenProgress) {
-        parts.push(`【角色后台进展·玩家不可见】${prevAnalysis.hiddenProgress}`);
+        hintItems.push({
+          key: "hidden",
+          priority: 4,
+          text: `【幕后动向·正文不要直接写出】${prevAnalysis.hiddenProgress}`,
+        });
       }
-      if (parts.length > 0) pushSystem("当前场景与后台进展", parts.join("\n"));
     }
+  }
+  // 上一轮被判为复读：本轮追加一条换表达的约束（用完即清）
+  if (input.antiRepeat) {
+    hintItems.push({
+      key: "antiRepeat",
+      priority: 2,
+      text: "【防重复】上一段回复与前文措辞重复过多。本轮换一种表达，避免复用相同的句式、比喻和开场方式。",
+    });
+  }
+  if (profile.baseId !== null && input.randomEventLine) {
+    hintItems.push({
+      key: "event",
+      priority: 2,
+      text: `【世界事件】${input.randomEventLine}`,
+    });
+  }
+  if (input.pacingHint) {
+    hintItems.push({ key: "beat", priority: 1, text: `【本段节拍】${input.pacingHint}` });
   }
   // 免费档：占用较高时，把旧工具结果折叠成占位行（不调模型，零成本；只留最近 2 条全文）
   const collapsibleToolIds =
@@ -387,6 +397,29 @@ export function buildApiMessageList(input: ApiMessageInput): ApiMessage[] {
         result.unshift({ role: "system", content: lenInstr });
       }
     }
+  }
+  // 本轮提示：放在历史之后、最后一条 user 之前（原生协议里会落到最后一条 user 消息里，
+  // 不会被并进开头的 system，前缀因此逐字不变，缓存能命中）。整块不超过 600 字，
+  // 超出按「节拍卡 > 世界事件 > 在场人物 > 幕后动向 > 当前场景」的顺序保留。
+  if (hintItems.length > 0) {
+    const TURN_HINT_MAX = 600;
+    // 块内展示顺序（人物 / 世界事件 N2、N3 会补两项）
+    const DISPLAY_ORDER = ["scene", "beat", "cast", "hidden", "event", "antiRepeat"];
+    const byPriority = [...hintItems].sort((a, b) => a.priority - b.priority);
+    const keep = new Set<string>();
+    let used = 0;
+    for (const item of byPriority) {
+      // 最高优先级的一项永远保留（一句话的节拍卡自己就有价值），其余按剩余预算收
+      if (keep.size > 0 && used + item.text.length + 1 > TURN_HINT_MAX) continue;
+      keep.add(item.key);
+      used += item.text.length + 1;
+    }
+    const text = hintItems
+      .filter((i) => keep.has(i.key))
+      .sort((a, b) => DISPLAY_ORDER.indexOf(a.key) - DISPLAY_ORDER.indexOf(b.key))
+      .map((i) => i.text)
+      .join("\n");
+    if (text) pushSystem("本轮提示", text);
   }
   if (input.images && input.images.length > 0) {
     result.push({

@@ -1,6 +1,15 @@
 import { streamChat, type ApiMessage } from "@/providers";
 import { isMetaSuggestion } from "@/lib/sceneTemplate";
 import { logError } from "@/lib/appLog";
+import { cleanPersonName } from "@/lib/castWatch";
+
+/** 这一段里某个人对主角的姿态：让步 / 坚持自己 / 与本段无关 */
+export type CastToward = "yield" | "hold" | "none";
+
+export interface CastMember {
+  name: string;
+  toward: CastToward;
+}
 
 /** 格式分析结果：章节名 + 场景信息 + 对话推荐 + 角色后台进展（独立 API 请求生成） */
 export interface SceneAnalysis {
@@ -14,6 +23,12 @@ export interface SceneAnalysis {
   suggestions: string[];
   /** 其他主要角色在幕后的进展（玩家不可见，注入下一轮正文生成上下文） */
   hiddenProgress?: string;
+  /** 这一段的紧张度（0～10 整数，叙事节奏用；缺失时按上一轮值） */
+  tension?: number;
+  /** 这一段出场的有名字的人（N1 只记录，N2 用它做让步检测） */
+  cast?: CastMember[];
+  /** 这一段是否把本卷主线解决了（高潮 → 收束） */
+  arcResolved?: boolean;
 }
 
 /** 场景分析调用结果：成功时含 SceneAnalysis，失败时 error 携带真实原因 */
@@ -36,6 +51,9 @@ export function buildAnalyzePrompt(
   "time": "当前时间（如：辰时·上午、深夜）",
   "characters": "本段出场角色名，用顿号分隔",
   "cause": "本段剧情的起因，一句话",
+  "tension": 这一段冲突和危险的程度，0～10 的整数（0 日常、3 小麻烦、5 明确冲突、7 生死或决裂、10 决战）,
+  "cast": [{"name": "本段出场的有名字的人（不含主角）", "toward": "yield / hold / none"}],
+  "arcResolved": 这一段是否把本卷的主要冲突写到了结局（true / false）,
   "suggestions": ["下一步可执行的剧情行动或对话", "第二条", "第三条"]${withTitle ? `,
   "storyTitle": "故事书名：用正文呈现的故事内核起一个 4-8 字书名（如：青云问道、雾港档案），不要用「主角的冒险」这类占位名"` : ""}${includeHiddenProgress ? `,
   "hiddenProgress": "一句话概括其他主要角色（不包含主角）在幕后的各自进展——他们的行动、计划、动向；这是玩家不可见的幕后信息，正文中不得出现"` : ""}
@@ -44,7 +62,12 @@ export function buildAnalyzePrompt(
 要求：
 - suggestions 必须输出 3 条，是玩家可直接执行的剧情行动或对话（探索、交谈、战斗、观察、思考等）
 - 严禁元操作类选项（查看世界设定/图鉴/背景资料/角色设定等），严禁把注入的设定条目原样抄入推荐
-- 所有字段值为空时用空字符串
+- tension 只看这一段本身的冲突和危险程度，不看主角有多强；赶路、翻书、打听、闲聊这种没有对立、没有危险的段落给 0～2；出现明确的阻拦、欺骗、威胁或动手才给 3～5；生死、决裂、摊牌才到 7 以上。不要因为主角身份特殊或背景宏大就抬高分数
+- cast 最多 6 个人，只写这一段真的开口或动手的人；toward 是他们这一段对主角的姿态：
+  yield = 顺着主角、附和他、夸他；hold = 坚持自己的打算、拒绝、提条件；none = 和主角没有直接来往
+- arcResolved 只在「这一段已经把本卷的主要冲突解决掉」时才给 true，普通推进一律 false
+- 所有字段值为空时用空字符串（cast 用空数组、arcResolved 用 false）
+- 整个 JSON 控制在 800 token 以内，不要解释
 
 【故事正文】
 ${body}`;
@@ -116,7 +139,7 @@ async function analyzeSceneOnce(params: {
       messages,
       thinking: false,
       signal: controller.signal,
-      params: { temperature: 0.3, max_tokens: 6000 },
+      params: { temperature: 0.3, max_tokens: 2000 },
       // 显式关闭思考：部分 Gemini 中转默认开思考，会把 3000 token 预算全用在 reasoning 上
       options: { thinkingParam: "send" },
     })) {
@@ -197,6 +220,25 @@ function parseSceneAnalysisUncached(text: string): SceneAnalysis | null {
         .filter((s) => Boolean(s) && !isMetaSuggestion(s))
         .slice(0, 5)
     : [];
+  // 紧张度：容错（缺字段 / 字符串数字 / 越界都降级为 undefined，调用方沿用上一轮）
+  let tension: number | undefined;
+  const rawTension = typeof d.tension === "string" ? Number(d.tension) : d.tension;
+  if (typeof rawTension === "number" && Number.isFinite(rawTension)) {
+    tension = Math.min(10, Math.max(0, Math.round(rawTension)));
+  }
+  // 出场人物：名字清洗、toward 非法值按 none、最多 6 个
+  const cast: CastMember[] = Array.isArray(d.cast)
+    ? d.cast
+        .map((c) => (c && typeof c === "object" ? (c as Record<string, unknown>) : null))
+        .filter((c): c is Record<string, unknown> => !!c)
+        .map((c): CastMember => {
+          const name = cleanPersonName(typeof c.name === "string" ? c.name : "");
+          const toward: CastToward = c.toward === "yield" || c.toward === "hold" ? c.toward : "none";
+          return { name, toward };
+        })
+        .filter((c) => Boolean(c.name))
+        .slice(0, 6)
+    : [];
   return {
     chapterTitle: str(d.chapterTitle) || undefined,
     storyTitle: str(d.storyTitle) || undefined,
@@ -206,6 +248,9 @@ function parseSceneAnalysisUncached(text: string): SceneAnalysis | null {
     cause: str(d.cause) || undefined,
     suggestions,
     hiddenProgress: str(d.hiddenProgress) || undefined,
+    tension,
+    cast: cast.length > 0 ? cast : undefined,
+    arcResolved: d.arcResolved === true ? true : undefined,
   };
 }
 

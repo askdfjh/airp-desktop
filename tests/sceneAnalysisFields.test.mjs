@@ -1,0 +1,62 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { buildAnalyzePrompt, parseSceneAnalysis } from "../src/lib/sceneAnalyzer.ts";
+
+const json = (o) => JSON.stringify(o);
+
+test("场景分析新增 tension / cast / arcResolved", () => {
+  const a = parseSceneAnalysis(json({
+    location: "坊市东口",
+    characters: "柳三、沈嬷嬷",
+    tension: 3,
+    cast: [
+      { name: "柳三", toward: "yield" },
+      { name: "沈嬷嬷（府里老人）", toward: "hold" },
+    ],
+    arcResolved: false,
+    suggestions: ["去茶棚坐坐"],
+  }));
+  assert.equal(a.tension, 3);
+  assert.deepEqual(a.cast, [
+    { name: "柳三", toward: "yield" },
+    { name: "沈嬷嬷", toward: "hold" },
+  ]);
+  assert.equal(a.arcResolved, undefined);
+});
+
+test("tension 缺失 / 字符串数字 / 越界", () => {
+  assert.equal(parseSceneAnalysis(json({ suggestions: [] })).tension, undefined);
+  assert.equal(parseSceneAnalysis(json({ tension: "7" })).tension, 7);
+  assert.equal(parseSceneAnalysis(json({ tension: 12 })).tension, 10);
+  assert.equal(parseSceneAnalysis(json({ tension: -3 })).tension, 0);
+  assert.equal(parseSceneAnalysis(json({ tension: "高" })).tension, undefined);
+});
+
+test("cast 容错：toward 非法值按 none，空名字丢掉，最多 6 个", () => {
+  const a = parseSceneAnalysis(json({
+    cast: [
+      { name: "柳三", toward: "发火" },
+      { name: "  " },
+      { name: "甲" }, { name: "乙" }, { name: "丙" }, { name: "丁" }, { name: "戊" }, { name: "己" },
+    ],
+  }));
+  assert.equal(a.cast.length, 6);
+  assert.deepEqual(a.cast[0], { name: "柳三", toward: "none" });
+  assert.ok(a.cast.every((c) => c.name));
+});
+
+test("arcResolved 只有显式 true 才算", () => {
+  assert.equal(parseSceneAnalysis(json({ arcResolved: true })).arcResolved, true);
+  assert.equal(parseSceneAnalysis(json({ arcResolved: "true" })).arcResolved, undefined);
+  assert.equal(parseSceneAnalysis(json({ arcResolved: false })).arcResolved, undefined);
+});
+
+test("分析提示词里带 tension 刻度、cast 说明与 800 token 上限", () => {
+  const p = buildAnalyzePrompt("正文", undefined, true, false);
+  assert.match(p, /"tension"/);
+  assert.match(p, /0 日常、3 小麻烦、5 明确冲突、7 生死或决裂、10 决战/);
+  assert.match(p, /"cast"/);
+  assert.match(p, /yield = 顺着主角/);
+  assert.match(p, /"arcResolved"/);
+  assert.match(p, /800 token/);
+});

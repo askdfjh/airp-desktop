@@ -117,9 +117,9 @@ test("回复长度：只在“短”设 1024 上限，适中/长不设上限", (
 });
 
 test("剧情助手：全开=开，全关=关，单独关掉一个=部分开启", () => {
-  assert.equal(storyAssistStateOf({ storyAssistOn: true, narrativeGuardOn: true, progressionGuardOn: true, hiddenProgressOn: true }), "on");
-  assert.equal(storyAssistStateOf({ storyAssistOn: false, narrativeGuardOn: false, progressionGuardOn: false, hiddenProgressOn: false }), "off");
-  assert.equal(storyAssistStateOf({ storyAssistOn: true, narrativeGuardOn: true, progressionGuardOn: true, hiddenProgressOn: false }), "partial");
+  assert.equal(storyAssistStateOf({ storyAssistOn: true, pacingOn: true, hiddenProgressOn: true }), "on");
+  assert.equal(storyAssistStateOf({ storyAssistOn: false, pacingOn: false, hiddenProgressOn: false }), "off");
+  assert.equal(storyAssistStateOf({ storyAssistOn: true, pacingOn: true, hiddenProgressOn: false }), "partial");
 });
 
 test("正文字体：默认跟随系统，宋体/楷体才换字体栈", () => {

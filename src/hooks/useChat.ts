@@ -33,10 +33,14 @@ import type { LoadedExtractedCard } from "@/lib/characterExtract";
 
 // 场景分析失败提示节流（模型服务不可用时避免每次回复都弹 toast）
 let lastSceneFailNotifyAt = 0;
-import { maybePromptCompress, isPostCompress, runCompression, consumePendingAutoCompress } from "@/lib/contextCompress";
+import { maybePromptCompress, isPostCompress, runCompression, consumePendingAutoCompress, estimateOccupancyTokens } from "@/lib/contextCompress";
 import { classifyChatError } from "@/lib/friendlyError";
 import { generationParamsOf } from "@/lib/simpleSettingsMap";
 import { buildApiMessageList, toolsOnForSession } from "@/lib/apiMessageBuilder";
+import { modelCaps } from "@/lib/modelCaps";
+import { normalizePacing, volumeBudget } from "@/lib/pacing";
+import { beginTurn, finishTurn } from "@/lib/director";
+import { splitCastNames } from "@/lib/castWatch";
 
 const MAX_TOOL_ROUNDS = 3;
 
@@ -179,6 +183,8 @@ export function useChat() {
   const randomEventStateRef = useRef<Map<string, { lastTurn: number; pickedIds: string[] }>>(new Map());
   // 本次请求待注入的随机事件行（sendMessage 抽卡一次，buildApiMessages 消费；重试复用同一条）
   const pendingRandomEventRef = useRef<{ sessionId: string; line: string } | null>(null);
+  // 本轮节拍卡（叙事节奏 N1）：发送时算好一次，buildApiMessages 消费；重试复用同一张
+  const pendingBeatRef = useRef<{ sessionId: string; card?: string } | null>(null);
   // 限流自动重试记账：key = 本轮最后一条用户消息 id（同一轮只自动重试一次，再失败等用户手动点）
   const rateRetryRef = useRef<Set<string>>(new Set());
 
@@ -360,6 +366,8 @@ export function useChat() {
       const sessionBook = bookForSession(profile, worldBooks, activeWorldBook);
       const pendingEvent = pendingRandomEventRef.current;
       const randomEventLine = profile.baseId !== null && pendingEvent && pendingEvent.sessionId === current?.id ? pendingEvent.line : undefined;
+      const pendingBeat = pendingBeatRef.current;
+      const pacingHint = pendingBeat && pendingBeat.sessionId === current?.id ? pendingBeat.card : undefined;
       const antiRepeat = antiRepeatRef.current;
       return buildApiMessageList({
         sessionId,
@@ -378,9 +386,63 @@ export function useChat() {
         parentMessages: parentMessagesRef.current,
         randomEventLine,
         antiRepeat,
+        pacingHint,
       });
     },
     [activeSession, activeWorldBook, worldBooks, activeGenPreset, activeInjections, sessionCards, sessionStates, sessionStage],
+  );
+
+  /**
+   * 叙事节奏（N1）：本轮开场先算阶段/目标/节拍卡。
+   * 只读已经回来的场景分析（不等后台），发送不被阻塞；节奏状态写库在后台。
+   */
+  const runPacingTurn = useCallback(
+    (sessionId: string) => {
+      pendingBeatRef.current = null;
+      const ui = useUIStore.getState();
+      const session = useSessionStore.getState().sessions.find((s) => s.id === sessionId);
+      if (!session || !ui.pacingOn) return;
+      const profile = sessionProfile(session, activeWorldBook?.id ?? null);
+      // 节奏靠场景分析的报告，排版关掉 / 执行模型关掉时没有紧张度可用
+      if (!profile.format || ui.formatModel.mode === "off") return;
+      if (!activeProvider || !activeModel) return;
+      const budget = volumeBudget(modelCaps(activeProvider, activeModel).contextWindow);
+      const used = estimateOccupancyTokens(session, messagesRef.current);
+      const p = budget > 0 ? used / budget : 0;
+      const state = normalizePacing(session.pacing, { volume: session.chainIndex ?? 1 });
+      // 轮次以节奏状态自己记的为准：不受 messagesRef 是否已同步到最新一条的影响
+      const turn = Math.max(1, (state.rounds[state.rounds.length - 1]?.turn ?? 0) + 1);
+      // 上一条场景分析的出场人数：判断「同屏太多人」（第 1 轮不看开局那一堆人）
+      let lastCastCount = 0;
+      if (state.rounds.length > 0) {
+        for (let i = messagesRef.current.length - 1; i >= 0; i--) {
+          const sa = messagesRef.current[i]?.sceneAnalysis;
+          if (!sa) continue;
+          const parsed = parseSceneAnalysis(sa);
+          lastCastCount = splitCastNames(parsed?.characters).length;
+          break;
+        }
+      }
+      const book = bookForSession(profile, worldBooks, activeWorldBook);
+      const entries = (book?.entries ?? [])
+        .filter((e) => !e.disable)
+        .map((e) => ({ id: e.id, title: e.title }));
+      const result = beginTurn(state, {
+        p,
+        turn,
+        budget,
+        antiRepeat: antiRepeatRef.current,
+        worldEntries: entries,
+        lastCastCount,
+      });
+      useSessionStore.getState().setSessionPacing(sessionId, result.state);
+      pendingBeatRef.current = { sessionId, card: result.card };
+      console.log(
+        `[pacing] 第 ${turn} 轮 · ${result.phase} · 目标 ${result.target} / 实际 ${result.actual} · ` +
+          `${result.card ? `节拍卡「${result.card}」` : "无节拍卡"}（${result.reason}）`,
+      );
+    },
+    [activeProvider, activeModel, activeWorldBook, worldBooks],
   );
 
   // 格式分析（独立请求）：按设置解析执行模型 → analyzeScene → 更新消息内存 + 入库。
@@ -488,6 +550,24 @@ export function useChat() {
         updateMessagesForSession(sessionId, (prev) => prev.map((m) => m.id === msgId ? { ...m, sceneAnalysis: json, tokenUsage: usage } : m));
         await persistMessageWrite(`message:${msgId}`, () => updateMessageSceneAnalysis(msgId, json), "useChat:saveSceneAnalysis");
         await persistMessageWrite(`message:${msgId}`, () => updateMessageTokenUsage(msgId, JSON.stringify(usage)), "useChat:saveTokenUsage");
+        // 叙事节奏：把这一段的报告写进状态（紧张度 / 地点 / 出场人物 / 主线是否解决）
+        // 只认「刚发出去那一轮」的报告：开局、重生分析、重复分析都不再改动节奏
+        if (useUIStore.getState().pacingOn) {
+          const ss = useSessionStore.getState();
+          const cur = ss.sessions.find((s) => s.id === sessionId);
+          if (cur) {
+            const pacing = normalizePacing(cur.pacing, { volume: cur.chainIndex ?? 1 });
+            const last = pacing.rounds[pacing.rounds.length - 1];
+            if (last && last.tension === undefined) {
+              ss.setSessionPacing(sessionId, finishTurn(pacing, {
+                tension: result.tension,
+                arcResolved: result.arcResolved,
+                location: result.location,
+                castNames: (result.cast ?? []).map((c) => c.name),
+              }));
+            }
+          }
+        }
       } else if (!result) {
         const now = Date.now();
         logError("useChat.runSceneAnalysis", "场景分析未产出结果", {
@@ -1026,6 +1106,11 @@ export function useChat() {
         if (profile.format && maybePromptCompress(sessionId, messagesRef.current)) return;
       if (useUIStore.getState().compressing) return;
 
+      // 叙事节奏（N1）：本轮节拍卡（本地纯函数，不增加请求；关闭时清掉上一次的卡）
+      // 开局那一轮不算玩家轮次：开局的「按初次见面写」已经写在开局简报里
+      if (!opts?.opening) runPacingTurn(sessionId);
+      else pendingBeatRef.current = null;
+
       // 随机世界事件（插件开关，默认关闭）：每经过 4 条 user 消息尝试一次。
       // 尝试后无论是否抽中，间隔都重置（抽中→冷却 4 轮；未抽中→4 轮后重新尝试新事件）。
       // 每轮只抽一次（存 ref），buildApiMessages 消费注入；重试复用同一条
@@ -1101,7 +1186,7 @@ export function useChat() {
         if (!handedOff) releaseClaim(sessionId);
       }
     },
-    [activeProvider, activeModel, activeSession, activeWorldBook, worldBooks, buildApiMessages, runTurn, claimTurn, releaseClaim, isCurrentSession, updateMessagesForSession],
+    [activeProvider, activeModel, activeSession, activeWorldBook, worldBooks, buildApiMessages, runTurn, claimTurn, releaseClaim, isCurrentSession, updateMessagesForSession, runPacingTurn],
   );
 
   // 开局自动发送：OnboardingFlow 设置 pendingOpeningMessage 后，等消息加载完成再发

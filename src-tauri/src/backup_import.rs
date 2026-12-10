@@ -363,7 +363,10 @@ const TABLE_SPECS: &[TableSpec] = &[
             "webSearchOn",
             "stylePresetId",
             "worldBookId",
-            "genre"
+            "genre",
+            "pacing",
+            "storyArc",
+            "people"
         ],
         [
             "title",
@@ -417,6 +420,12 @@ const TABLE_SPECS: &[TableSpec] = &[
             "worldBookId",
             Null,
             "genre",
+            Null,
+            "pacing",
+            Null,
+            "storyArc",
+            Null,
+            "people",
             Null
         ]
     ),
@@ -1222,7 +1231,7 @@ mod tests {
             .execute(&pool).await.unwrap();
         sqlx::query("CREATE TABLE session_character_cards (id TEXT PRIMARY KEY, sessionId TEXT NOT NULL, characterCardId TEXT NOT NULL, worldBookId TEXT, createdAt INTEGER NOT NULL, FOREIGN KEY(characterCardId) REFERENCES character_cards(id) ON DELETE CASCADE);")
             .execute(&pool).await.unwrap();
-        sqlx::query("CREATE TABLE sessions (id TEXT PRIMARY KEY, title TEXT NOT NULL, systemPrompt TEXT NOT NULL DEFAULT '', providerId TEXT NOT NULL DEFAULT '', model TEXT NOT NULL DEFAULT '', thinkingEnabled INTEGER NOT NULL DEFAULT 0, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL, deleted INTEGER NOT NULL DEFAULT 0, deletedAt INTEGER, kind TEXT NOT NULL DEFAULT 'adventure', contextSummary TEXT, summaryUpdatedAt INTEGER, summaryCount INTEGER DEFAULT 0, lastSummarizedMessageId TEXT, chainId TEXT, chainIndex INTEGER, parentId TEXT, locked INTEGER NOT NULL DEFAULT 0, archive TEXT, contextIndex TEXT, formatEnabled INTEGER NOT NULL DEFAULT 0, sessionEntries TEXT DEFAULT '[]', webSearchOn INTEGER, stylePresetId TEXT, genre TEXT);")
+        sqlx::query("CREATE TABLE sessions (id TEXT PRIMARY KEY, title TEXT NOT NULL, systemPrompt TEXT NOT NULL DEFAULT '', providerId TEXT NOT NULL DEFAULT '', model TEXT NOT NULL DEFAULT '', thinkingEnabled INTEGER NOT NULL DEFAULT 0, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL, deleted INTEGER NOT NULL DEFAULT 0, deletedAt INTEGER, kind TEXT NOT NULL DEFAULT 'adventure', contextSummary TEXT, summaryUpdatedAt INTEGER, summaryCount INTEGER DEFAULT 0, lastSummarizedMessageId TEXT, chainId TEXT, chainIndex INTEGER, parentId TEXT, locked INTEGER NOT NULL DEFAULT 0, archive TEXT, contextIndex TEXT, formatEnabled INTEGER NOT NULL DEFAULT 0, sessionEntries TEXT DEFAULT '[]', webSearchOn INTEGER, stylePresetId TEXT, genre TEXT, pacing TEXT, storyArc TEXT, people TEXT);")
             .execute(&pool).await.unwrap();
         sqlx::query("CREATE TABLE messages (id TEXT PRIMARY KEY, sessionId TEXT NOT NULL, role TEXT NOT NULL, content TEXT NOT NULL DEFAULT '', thinking TEXT, images TEXT, opening INTEGER NOT NULL DEFAULT 0, tools TEXT, sceneAnalysis TEXT, tokenUsage TEXT, createdAt INTEGER NOT NULL, updatedAt INTEGER, FOREIGN KEY(sessionId) REFERENCES sessions(id) ON DELETE CASCADE);")
             .execute(&pool).await.unwrap();

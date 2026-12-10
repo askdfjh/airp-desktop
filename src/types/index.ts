@@ -127,6 +127,75 @@ export interface SessionEntry {
   createdAt: number;
 }
 
+/* ---------- 叙事导演（0.3.6）：卷纲 / 人物关系 ---------- */
+
+export interface VolumePlan {
+  goal: string;
+  newPlace: string;
+  newPeople: Array<{ name: string; role: string }>;
+  antagonist: { name: string; goal: string; steps: string[] };
+  beats: { familiar: string; rise: string[]; climax: string; resolve: string };
+  avoid: string[];
+}
+
+export interface StoryArcVolume {
+  no: number;
+  goal: string;
+  antagonists: string[];
+  places: string[];
+  climax: string;
+  ending: string;
+}
+
+export interface StoryArc {
+  volumes: StoryArcVolume[];
+  current?: VolumePlan;
+}
+
+export type PersonTier = "敌对" | "厌恶" | "戒备" | "中立" | "松动" | "信任" | "亲密";
+
+export interface PersonEdge {
+  a: string;
+  b: string;
+  label: string;
+  note: string;
+  turn: number;
+}
+
+export interface PersonAgenda {
+  goal: string;
+  steps: string[];
+  filled: number;
+  lastMove: string;
+  lastMoveTurn: number;
+  quiet: boolean;
+  surfaced?: boolean;
+}
+
+export interface Person {
+  name: string;
+  aliases: string[];
+  identity: string;
+  firstTurn: number;
+  lastSeenTurn: number;
+  want: string;
+  redLine: string;
+  refusal: string;
+  temper: "easy" | "normal" | "hard";
+  agenda?: PersonAgenda;
+  mods: Array<{ turn: number; delta: number; reason: string; quote: string; expireTurn?: number }>;
+  lastRiseTurn: number;
+  keyMoments: string[];
+  locked?: Array<"identity" | "tier" | "edges">;
+  manualTier?: PersonTier;
+}
+
+export interface PeopleState {
+  people: Person[];
+  edges: PersonEdge[];
+  log: Array<{ turn: number; volume: number; who: string; what: string }>;
+}
+
 export interface Session {
   id: string;
   title: string;
@@ -166,6 +235,12 @@ export interface Session {
   worldBookId?: string | null;
   /** 开局题材名（规范 UR5：书架显示「题材 · N 卷 · 时间」；旧数据为空） */
   genre?: string | null;
+  /** 叙事节奏（0.3.6 N1）：每卷一份，续集新建 */
+  pacing?: import("@/lib/pacing").PacingState;
+  /** 卷纲（N4）：整条故事链共享，续集继承并追加 */
+  storyArc?: StoryArc;
+  /** 人物关系（N2）：整条故事链共享，续集继承 */
+  people?: PeopleState;
 }
 
 export interface Message {

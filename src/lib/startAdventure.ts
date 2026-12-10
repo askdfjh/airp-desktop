@@ -24,6 +24,7 @@ import {
   type WorldAudience,
 } from "@/lib/worldAudience";
 import { buildOpeningBrief, formatOpeningBrief, openingBriefDirective, pickRandom, randomAudience } from "@/lib/openingRandomizer";
+import { defaultPacing } from "@/lib/pacing";
 import { resolveAutoStylePresetId } from "@/lib/styleMatcher";
 import { autoGenerateCast } from "@/lib/randomness/autoCast";
 import type { SessionDraw } from "@/lib/randomness/draw";
@@ -302,6 +303,8 @@ export async function startAdventure(opts: StartAdventureOptions): Promise<strin
     formatEnabled: true,
     // 规范 UR5：写入本次实际题材名（"随便来一个"时就是抽中的那个）
     genre: topic?.label ?? selectedPresetWorld?.name ?? null,
+    // 叙事节奏（0.3.6）：第 1 卷从「熟悉」开始，叠加设定（重生 / 穿越 / 系统）记在 hooks 里
+    pacing: defaultPacing(1, allowedHooks),
     createdAt: now,
     updatedAt: now,
   };

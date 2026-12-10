@@ -506,6 +506,10 @@ body {
   /* 轨道 46 - 圆点 21 - 左右各 3 = 19px */
   transform: translateX(19px);
 }
+.nx-switch:disabled { opacity: 0.4; cursor: default; }
+
+/* 增强功能里整张卡置灰（场景分析关闭时，三个剧情开关都用不上） */
+.nx-set-card--off .nx-set-t { opacity: 0.5; }
 
 /* ---------- 5. 书架 ---------- */
 .nx-shelf { background: var(--seed-bg); }

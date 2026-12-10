@@ -3,6 +3,7 @@ import type { Session, SessionEntry, ThinkingLevel } from "@/types";
 import { normalizeThinkingLevel } from "@/lib/thinkingParams";
 import { storyGroupKey, storyVolumeNo } from "@/lib/storyGroups";
 import { branchSessionFields, findDuplicateVolumeFixes, inheritWorldBookIdOf } from "@/lib/branchSession";
+import { defaultPacing, normalizePacing, type PacingState } from "@/lib/pacing";
 import { sessionProfile } from "@/lib/sessionProfile";
 import { useUIStore } from "./uiStore";
 import { useProviderStore } from "./providerStore";
@@ -101,6 +102,8 @@ interface SessionState {
   setSessionStylePreset: (id: string, presetId: string | null) => void;
   /** 按会话保存底座（0.3.5）：规则书 id，或 "blank" 表示空白 */
   setSessionWorldBook: (id: string, bookId: string) => void;
+  /** 叙事节奏状态（0.3.6）：内存立即更新，写库在后台做 */
+  setSessionPacing: (id: string, pacing: PacingState) => void;
   branchFromMessage: (sourceId: string, messageId: string) => Promise<boolean>;
   /** 创建续集会话（继承设定 + 复制前卷基线卡 + 写入档案/索引 + 继承临时条目），返回新会话 id */
   /** 创建续集会话（压缩后新卷）。返回新会话 id 与「旧卡 id → 新卡 id」映射（供角色状态迁移） */
@@ -470,6 +473,11 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       sessionEntries: opts.sessionEntries && opts.sessionEntries.length > 0
         ? opts.sessionEntries
         : source.sessionEntries,
+      // 叙事节奏：每卷一份，新卷从「熟悉」重新开始，开局叠加设定（重生 / 穿越 / 系统）继承下来
+      pacing: defaultPacing((source.chainIndex ?? 1) + 1, normalizePacing(source.pacing).hooks),
+      // 卷纲与人物关系整条故事链共享，续集继承
+      storyArc: source.storyArc,
+      people: source.people,
     };
     // 先落库会话再复制基线卡：insertSession 失败时不会留下指向不存在会话的复制卡（回滚也无需清理）
     await insertSession(session);
@@ -669,9 +677,18 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     );
   },
 
+  /** 叙事节奏（0.3.6）：内存先更新，写库交给后台；只写这一列，不动 updatedAt（不把书顶到最前） */
+  setSessionPacing: (id, pacing) => {
+    set((st) => ({
+      sessions: st.sessions.map((s) => (s.id === id ? { ...s, pacing } : s)),
+    }));
+    updateSession(id, { pacing }).catch((e) =>
+      console.error("[db] setSessionPacing failed:", e)
+    );
+  },
+
   // ===== 按“书”操作（规范 UI3-3）：内部逐卷调用现有方法，不改动原有语义 =====
-  renameGroup: (key, title) => {
-    const vols = volumesOfGroup(get().sessions, key);
+  renameGroup: (key, title) => {    const vols = volumesOfGroup(get().sessions, key);
     for (const v of vols) get().rename(v.id, title);
   },
 
