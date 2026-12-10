@@ -93,13 +93,13 @@ Tauri 2 · React 19 · TypeScript · Vite · Zustand · SQLite（tauri-plugin-sq
 - **夸克网盘（镜像）**：https://pan.quark.cn/s/ccdb7412c4f3
 
 > [!WARNING]
-> 请仅从上述渠道获取安装包，警惕第三方转发、修改打包的山寨版本。下载后建议核对以下 SHA-256 校验值（与文件实际哈希一致即为官方原包）。下表对应 0.3.4 发布包，新版本发布后同步更新：
+> 请仅从上述渠道获取安装包，警惕第三方转发、修改打包的山寨版本。下载后建议核对以下 SHA-256 校验值（与文件实际哈希一致即为官方原包）。下表对应 0.3.5 发布包，新版本发布后同步更新：
 
 | 文件 | SHA-256 |
 |---|---|
-| Narra_0.3.4_x64-setup.exe | `23563ECC8F75DA37C6B1B128C6E450A97FA4FE4936D3584E2F9EC54EC5C485DA` |
-| Narra_0.3.4_x64_zh-CN.msi | `B3CCCA9168E392F14E3E929E7A8B0FA84AC04BE1FF4BF55A12A8D730B6932AA5` |
-| Narra_0.3.4_android-arm64-release.apk | `5433569ABFA75AAE104B1ED31FB1FF7CD0AA9A430E0A8FA0AFAF5EDEFDCCB0AD` |
+| Narra_0.3.5_x64-setup.exe | `7990208ED808AFE41030B8D2BDE9BB6112604CBA88E38E824B22BCC50C336F07` |
+| Narra_0.3.5_x64_zh-CN.msi | `E8D89592886B1300FFF548C350DF436F464C683AEFDF6AB9715FEFB0637B4A0B` |
+| Narra_0.3.5_android-arm64-release.apk | `F779550DDAB952192BEA44147821C0CAD7AAA42B306BDAA86951A1541E8B824E` |
 
 Windows 校验命令：`certutil -hashfile "文件路径" SHA256`
 
