@@ -1099,7 +1099,6 @@ body {
 .nx-lib .nx-tab.on {
   background: transparent;
   color: var(--nr-ink);
-  border-bottom-color: var(--nr-accent);
   font-weight: 600;
 }
 .nx-tabs {

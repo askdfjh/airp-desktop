@@ -102,8 +102,12 @@ export function TabIndicator({
     return () => ro.disconnect();
   }, [listRef]);
 
+  // 下划线型只有 2px，贴在标签底边；pill 型铺满整个标签
+  const UNDERLINE_H = 2;
   const style: CSSProperties = box
-    ? { left: box.left, top: box.top, width: box.width, height: box.height }
+    ? variant === "underline"
+      ? { left: box.left, top: box.top + box.height - UNDERLINE_H, width: box.width, height: UNDERLINE_H }
+      : { left: box.left, top: box.top, width: box.width, height: box.height }
     : { opacity: 0 };
 
   return (

@@ -45,7 +45,7 @@ export function Library() {
       </header>
       <div className="nx-page-scroll">
         <div className="nx-tabs" ref={tabsRef} data-tabind>
-          <TabIndicator listRef={tabsRef} activeKey={tab} />
+          <TabIndicator listRef={tabsRef} activeKey={tab} variant="underline" />
           <button className={`nx-tab ${tab === "character" ? "on" : ""}`} data-tab-key="character" onClick={() => setTab("character")}>
             角色 · {characters.length}
           </button>
