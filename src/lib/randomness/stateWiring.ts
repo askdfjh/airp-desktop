@@ -3,7 +3,7 @@
 
 import { loadCharacterStates, loadStageState, saveCharacterStates, saveStageState } from "@/lib/db";
 import { streamChat } from "@/providers";
-import { refreshCharacterStates, type RefreshResult } from "./stateService.ts";
+import { refreshCharacterStates, type BondRequest, type RefreshResult } from "./stateService.ts";
 import { refreshStageState, type StageState } from "./stageState.ts";
 import type { PeopleState } from "@/types";
 
@@ -16,13 +16,20 @@ export async function refreshStatesForTurn(params: {
   people?: PeopleState;
   /** 可升格的泛称（3 轮里反复出现、有台词） */
   promote?: readonly string[];
+  /** N2 第 2 节：这一段出场的人 + 最近 6 轮正文（关系提议与 quote 校验） */
+  bond?: BondRequest;
   turn?: number;
   /** 人物表落库：由调用方写 sessions.people */
   savePeople?: (people: PeopleState) => Promise<void>;
 }): Promise<RefreshResult> {
   const states = await loadCharacterStates(params.sessionId);
   const pendingFill = (params.people?.people ?? []).some((p) => !p.identity || !p.want || !p.refusal);
-  if (states.length === 0 && !pendingFill && (params.promote?.length ?? 0) === 0) {
+  if (
+    states.length === 0 &&
+    !pendingFill &&
+    (params.promote?.length ?? 0) === 0 &&
+    (params.bond?.castNames.length ?? 0) === 0
+  ) {
     return { states: [], changed: [], errors: [] };
   }
 
@@ -31,6 +38,7 @@ export async function refreshStatesForTurn(params: {
     recentText: params.recentText,
     people: params.people,
     promote: params.promote,
+    bond: params.bond,
     turn: params.turn,
     save: (changed) => saveCharacterStates(params.sessionId, changed),
     savePeople: params.savePeople,

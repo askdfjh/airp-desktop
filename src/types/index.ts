@@ -192,6 +192,14 @@ export interface Person {
   address?: string;
   known?: string[];
   pending?: string[];
+  /** 最近 5 次出场对主角的姿态（N2 第 3 节让步检测用） */
+  recentToward?: Array<"yield" | "hold" | "none">;
+  /** 连续被点「按自己打算行事」的次数（概率累加，出中清零） */
+  complianceHits?: number;
+  /** 上一次出「顺从」节拍卡的轮次（至少隔 5 轮） */
+  lastComplyTurn?: number;
+  /** 已经用掉的关键事次数（跨进「信任 / 亲密」各消耗一次） */
+  crossings?: number;
 }
 
 export interface PeopleState {
@@ -202,6 +210,8 @@ export interface PeopleState {
   extraWatch?: Record<string, number[]>;
   /** 本卷删掉的名字（含其别称），不再自动收人 */
   dropped?: string[];
+  /** 被程序拒收的关系提议（调试导出用，界面上不显示） */
+  rejected?: Array<{ turn: number; name: string; delta: number; reason: string; why: string }>;
 }
 
 export interface Session {

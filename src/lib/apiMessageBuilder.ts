@@ -1,4 +1,4 @@
-import type { Message, Session, GenerationPreset } from "@/types";
+import type { Message, PeopleState, Session, GenerationPreset } from "@/types";
 import type { ApiMessage } from "@/providers/openai";
 import type { InjectionBlock } from "@/lib/promptInjectionEngine";
 import type { LoadedExtractedCard } from "@/lib/characterExtract";
@@ -11,6 +11,8 @@ import { applyAbsolutePromptInjections, buildRelativePromptMessages, presetInjec
 import { useSessionStore } from "@/stores/sessionStore";
 import { useUIStore } from "@/stores/uiStore";
 import { buildAnchorBlock } from "@/lib/randomness/characterState";
+import { buildOnstageBlock, normalizePeople } from "@/lib/people";
+import { splitCastPersons } from "@/lib/castWatch";
 import { buildStageAnchor, type StageState } from "@/lib/randomness/stageState";
 import { buildWorldContextSplit } from "@/lib/worldBookEngine";
 import { useGenerationStore } from "@/stores/generationStore";
@@ -56,6 +58,8 @@ export interface ApiMessageInput {
   activeInjections: string[];
   sessionCards: LoadedExtractedCard[];
   sessionStates: CharacterState[];
+  /** 人物表（N2）：有它就用【在场人物】取代旧的「角色状态」锚点 */
+  people?: PeopleState;
   /** 当前会话的舞台局势（只有随机开局有）；每轮注入一段薄锚点 */
   stageState?: StageState | null;
   /** 上一卷（locked 原卷）的消息，用于生成「故事脉络摘要」 */
@@ -298,8 +302,11 @@ export function buildApiMessageList(input: ApiMessageInput): ApiMessage[] {
     const stageAnchor = buildStageAnchor(input.stageState);
     if (stageAnchor) turnBlocks.push({ source: "局势状态", text: stageAnchor });
   }
-  // 角色状态锚点：只注入最近在场的最多两人，避免六人齐上
-  if (input.sessionStates.length > 0) {
+  // 人物（N2 第 5 节）：【在场人物】挂在「本轮提示」里（见 hintItems 的 cast 项），
+  // 这里只在人物表还没建起来 / 开关关掉时，退回旧的「角色状态」锚点
+  const peopleState = input.people ? normalizePeople(input.people) : null;
+  const useOnstage = !!peopleState && peopleState.people.length > 0 && useUIStore.getState().peopleOn;
+  if (!useOnstage && input.sessionStates.length > 0) {
     const recentBlob = [...hist.slice(-6).map((m) => m.content), input.lastUserContent].join("\n");
     let present = input.sessionStates.filter((s) => recentBlob.includes(s.name));
     if (present.length === 0) present = input.sessionStates.slice(0, 2);
@@ -333,6 +340,25 @@ export function buildApiMessageList(input: ApiMessageInput): ApiMessage[] {
           priority: 4,
           text: `【幕后动向·正文不要直接写出】${prevAnalysis.hiddenProgress}`,
         });
+      }
+      // N2 第 5 节：【在场人物】只写这一段 cast 里的人（第三人称、处境与利益，不给分数）
+      if (useOnstage && peopleState && ui.peopleOn) {
+        const whitelist = [
+          ...peopleState.people.map((p) => p.name),
+          ...peopleState.people.flatMap((p) => p.aliases),
+          ...input.sessionCards.map((c) => c.name),
+        ];
+        const split = splitCastPersons(
+          (prevAnalysis.cast ?? []).map((c) => c.name),
+          prevAnalysis.extras ?? [],
+          { whitelist },
+        );
+        const block = buildOnstageBlock(
+          peopleState,
+          split.names,
+          input.sessionStates.map((s) => ({ name: s.name, address: s.address, known: s.known, pending: s.pending })),
+        );
+        if (block) hintItems.push({ key: "cast", priority: 3, text: block });
       }
     }
   }

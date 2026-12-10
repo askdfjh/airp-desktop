@@ -41,9 +41,15 @@ import { modelCaps } from "@/lib/modelCaps";
 import { normalizePacing, volumeBudget, volumeProgress } from "@/lib/pacing";
 import { beginTurn, finishTurn } from "@/lib/director";
 import { splitCastNames, splitCastPersons, isGenericName } from "@/lib/castWatch";
-import { collectPeople, emptyPeople, migrateCharacterStates, normalizePeople, trackExtras } from "@/lib/people";
+import { decayBonds } from "@/lib/bond";
+import { collectPeople, emptyPeople, migrateCharacterStates, normalizePeople, pickComplianceCard, trackExtras, updateToward } from "@/lib/people";
 
 const MAX_TOOL_ROUNDS = 3;
+
+/** 人名兜底身份：角色卡描述的第一句（人物表里当 identity 用） */
+function cardIdentity(card: LoadedExtractedCard): string {
+  return (card.description || "").split(/[。！？!?\n]/)[0]?.trim().slice(0, 30) ?? "";
+}
 
 /**
  * 流式正文提交间隔（ms）。原来 20ms：一帧一次 setMessages，整页跟着重渲染；
@@ -399,6 +405,7 @@ export function useChat() {
         activeInjections,
         sessionCards,
         sessionStates,
+        people: current?.people,
         stageState: sessionStage,
         parentMessages: parentMessagesRef.current,
         randomEventLine,
@@ -409,17 +416,18 @@ export function useChat() {
     [activeSession, activeWorldBook, worldBooks, activeGenPreset, activeInjections, sessionCards, sessionStates, sessionStage],
   );
 
-  /** 人名兜底身份：角色卡描述的第一句（人物表里当 identity 用） */
-  const cardIdentity = (card: LoadedExtractedCard): string =>
-    (card.description || "").split(/[。！？!?\n]/)[0]?.trim().slice(0, 30) ?? "";
-
   /**
    * 人物表（N2 第 1 节）：从这一轮的 cast 收人。
    * cast 里漏网的泛称由 castWatch 移进 extras（不进人物表、不参与让步统计）；
    * 泛称连续 3 轮出现才进升格候选，等补全请求里让模型给起称呼。
    */
   const collectScenePeople = useCallback(
-    (sessionId: string, castNames: string[], extrasNames: string[]) => {
+    (
+      sessionId: string,
+      castNames: string[],
+      extrasNames: string[],
+      toward: Record<string, "yield" | "hold" | "none"> = {},
+    ) => {
       if (!useUIStore.getState().peopleOn) return;
       const ss = useSessionStore.getState();
       const session = ss.sessions.find((s) => s.id === sessionId);
@@ -436,14 +444,16 @@ export function useChat() {
       const split = splitCastPersons(castNames, extrasNames, { whitelist });
       const tracked = trackExtras(state.extraWatch, split.extras, turn);
       const collected = collectPeople(state.people, split.names, turn, { cards, dropped: state.dropped });
+      // N2 第 3 节：记下每个人这一段的姿态（让步检测用）
+      const withToward = collected.people.map((p) => updateToward(p, toward[p.name]));
       const watchChanged = JSON.stringify(tracked.watch) !== JSON.stringify(state.extraWatch ?? {});
-      if (collected.added.length === 0 && !watchChanged) return;
-      ss.setSessionPeople(sessionId, { ...state, people: collected.people, extraWatch: tracked.watch });
+      if (collected.added.length === 0 && !watchChanged && JSON.stringify(withToward) === JSON.stringify(state.people)) return;
+      ss.setSessionPeople(sessionId, { ...state, people: withToward, extraWatch: tracked.watch });
       if (collected.added.length > 0) {
         console.log(`[people] 第 ${turn} 轮收人：${collected.added.map((p) => p.name).join("、")}`);
       }
     },
-    [sessionCards],
+    [sessionCards, cardIdentity],
   );
 
   /**
@@ -469,6 +479,7 @@ export function useChat() {
       const turn = Math.max(1, (state.rounds[state.rounds.length - 1]?.turn ?? 0) + 1);
       // 上一条场景分析的出场人数：判断「同屏太多人」（第 1 轮不看开局那一堆人）
       let lastCastCount = 0;
+      let lastCastNames: string[] = [];
       if (state.rounds.length > 0) {
         for (let i = messagesRef.current.length - 1; i >= 0; i--) {
           const sa = messagesRef.current[i]?.sceneAnalysis;
@@ -488,7 +499,20 @@ export function useChat() {
             .filter((n) => n && n !== "你" && n !== "我" && n !== "主角")
             .filter((n) => !isGenericName(n, whitelist));
           lastCastCount = castNames.length > 0 ? castNames.length : splitCastNames(parsed?.characters).length;
+          lastCastNames = castNames;
           break;
+        }
+      }
+      // N2 第 3 节：上一段一直在顺着主角的人，按概率点他一次「按自己的打算行事」
+      let compliance: { name: string; card: string } | undefined;
+      if (ui.peopleOn) {
+        const peopleState = normalizePeople(session.people);
+        if (peopleState.people.length > 0 && lastCastNames.length > 0) {
+          const picked = pickComplianceCard(peopleState.people, lastCastNames, turn);
+          if (JSON.stringify(picked.people) !== JSON.stringify(peopleState.people)) {
+            useSessionStore.getState().setSessionPeople(sessionId, { ...peopleState, people: picked.people });
+          }
+          if (picked.card && picked.target) compliance = { name: picked.target, card: picked.card };
         }
       }
       const book = bookForSession(profile, worldBooks, activeWorldBook);
@@ -502,6 +526,7 @@ export function useChat() {
         antiRepeat: antiRepeatRef.current,
         worldEntries: entries,
         lastCastCount,
+        compliance,
       });
       useSessionStore.getState().setSessionPacing(sessionId, result.state);
       pendingBeatRef.current = { sessionId, card: result.card };
@@ -632,7 +657,13 @@ export function useChat() {
           result.extras ?? [],
           { whitelist },
         );
-        collectScenePeople(sessionId, split.names, split.extras);
+        // 这一段的姿态（yield / hold / none）跟着名字一起记进人物（N2 第 3 节）
+        const toward: Record<string, "yield" | "hold" | "none"> = {};
+        for (const c of result.cast ?? []) {
+          const name = (c?.name ?? "").trim();
+          if (name && split.names.includes(name)) toward[name] = c.toward ?? "none";
+        }
+        collectScenePeople(sessionId, split.names, split.extras, toward);
         // 叙事节奏：把这一段的报告写进状态（紧张度 / 地点 / 出场人物 / 主线是否解决）
         // 只认「刚发出去那一轮」的报告：开局、重生分析、重复分析都不再改动节奏
         if (useUIStore.getState().pacingOn) {
@@ -898,13 +929,48 @@ export function useChat() {
                 )
                 .map(([name]) => name)
                 .slice(0, 2);
+              // N2 第 2 节：这一段出场的人（上一条场景分析的 cast）+ 最近 6 轮正文（校验 quote）
+              let bondCast: string[] = [];
+              for (let i = messagesRef.current.length - 1; i >= 0; i--) {
+                const sa = messagesRef.current[i]?.sceneAnalysis;
+                if (!sa) continue;
+                const parsed = parseSceneAnalysis(sa);
+                const whitelist = [
+                  ...peopleState.people.map((p) => p.name),
+                  ...peopleState.people.flatMap((p) => p.aliases),
+                  ...sessionCards.map((c) => c.name),
+                ];
+                bondCast = (parsed?.cast ?? [])
+                  .map((c) => (c?.name ?? "").trim())
+                  .filter((n) => n && n !== "你" && n !== "我" && n !== "主角")
+                  .filter((n) => !isGenericName(n, whitelist));
+                break;
+              }
+              const bondText = [
+                ...apiMessages
+                  .filter((m) => m.role !== "system")
+                  .slice(-12)
+                  .map((m) => (typeof m.content === "string" ? m.content : "")),
+                finalContent,
+              ]
+                .filter(Boolean)
+                .join("\n");
+              // 关系自然淡化（20 / 40 轮过期）在这里顺手做掉
+              const decayed = decayBonds(peopleState, turn3);
+              if (decayed !== peopleState) {
+                useSessionStore.getState().setSessionPeople(sessionId, decayed);
+              }
               void refreshStatesForTurn({
                 sessionId,
                 recentText: finalContent,
                 model: activeModel,
                 provider: { baseUrl: activeProvider.baseUrl, apiKey: activeProvider.apiKey },
-                people: peopleState,
+                people: decayed,
                 promote,
+                bond:
+                  decayed.people.length > 0 && bondCast.length > 0
+                    ? { castNames: bondCast, text: bondText, turn: turn3 }
+                    : undefined,
                 turn: turn3,
                 savePeople: async (nextPeople) => {
                   useSessionStore.getState().setSessionPeople(sessionId, nextPeople);
@@ -917,6 +983,20 @@ export function useChat() {
                   }
                   if (refreshed.promoted?.length) {
                     console.log(`[people] 泛称升格：${refreshed.promoted.join("、")}`);
+                  }
+                  if (refreshed.bonds?.accepted.length) {
+                    console.log(
+                      `[bond] 收：${refreshed.bonds.accepted
+                        .map((b) => `${b.name} ${b.delta > 0 ? "+" : ""}${b.delta}（${b.reason}）`)
+                        .join("；")}`,
+                    );
+                  }
+                  if (refreshed.bonds?.rejected.length) {
+                    console.log(
+                      `[bond] 拒：${refreshed.bonds.rejected
+                        .map((b) => `${b.name}${b.delta > 0 ? "+" : ""}${b.delta}（${b.why}）`)
+                        .join("；")}`,
+                    );
                   }
                   if (refreshed.changed.length === 0) return;
                   setSessionStates((prev) => {

@@ -19,7 +19,7 @@ import { castVerdict } from "@/lib/castWatch";
 const MAX_ROUNDS = 40;
 
 /** 没有需要说话时的默认理由 */
-export type DirectorReason = "太激烈" | "人物过多" | "原地打转" | "太平淡" | "熟悉阶段" | "合适";
+export type DirectorReason = "太激烈" | "人物过多" | "原地打转" | "太平淡" | "熟悉阶段" | "顺从" | "合适";
 
 export interface DirectorWorldEntry {
   id: string;
@@ -39,6 +39,8 @@ export interface BeginTurnInput {
   worldEntries?: DirectorWorldEntry[];
   /** 上一段场景分析的人数（判断同屏过多） */
   lastCastCount?: number;
+  /** N2 第 3 节：这一轮被判定「一直顺着」的那个人（由调用方按概率挑好） */
+  compliance?: { name: string; card: string };
 }
 
 export interface BeginTurnResult {
@@ -124,6 +126,12 @@ export function beginTurn(prev: PacingState, input: BeginTurnInput): BeginTurnRe
     reason = "原地打转";
     card = "让时间往后跳一点，或者换个地方。";
     markCard(state, "stuck", turn);
+  } else if (input.compliance && input.compliance.card) {
+    // N2 第 3 节：有人最近 5 次里 4 次都顺着主角 → 点他一次「按自己的打算行事」。
+    // 和 1.5 的节拍卡冲突时让位给「太激烈 / 人物过多 / 原地打转」。
+    reason = "顺从";
+    card = input.compliance.card;
+    state.flatRounds = 0;
   } else if (actual <= target - 2) {
     // N1 不出世界事件，只累计平淡轮数（N3 起按概率出事件）
     reason = "太平淡";

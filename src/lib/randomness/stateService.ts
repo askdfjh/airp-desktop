@@ -1,9 +1,10 @@
-// 角色状态 + 人物心思：每 3 轮让模型输出一份 JSON（states 的地址/已知/未决 + people 的心思），
-// 代码合并后交给调用方落库。只记录"变的东西"，不写口癖、外貌、说话方式；
-// stance（自由文字态度）不再由模型写，人物档位由程序记账（N2 第 2 节）。
+// 角色状态 + 人物心思 + 关系提议：每 3 轮让模型输出一份 JSON
+// （states 的地址/已知/未决 + people 的心思 + bonds 的关系提议），代码合并后交给调用方落库。
+// 只记录"变的东西"；stance 不再由模型写；关系由程序按规则记账（N2 第 2 节）。
 
 import { applyStateDiff, parseStateDiff, type CharacterState } from "./characterState.ts";
-import { applyMindFill, parseMindFill, type MindFill } from "@/lib/people";
+import { applyMindFill, parseMindFill, resetCompliance, tierOf, type MindFill } from "@/lib/people";
+import { applyBondProposals, parseBondProposals } from "@/lib/bond";
 import type { PeopleState, Person } from "@/types";
 
 export interface StatePrompt {
@@ -16,25 +17,51 @@ export function peopleNeedingMind(people: readonly Person[]): Person[] {
   return people.filter((p) => !p.identity || !p.want || !p.refusal);
 }
 
+export interface StatePromptOptions {
+  /** 可升格成人的泛称 */
+  promote?: readonly string[];
+  /** 要评关系的人（这一段出场的人） */
+  bondNames?: readonly string[];
+}
+
 export function buildStatePrompt(
   states: readonly CharacterState[],
   recentText: string,
   people: readonly Person[] = [],
-  opts: { promote?: readonly string[] } = {},
+  opts: StatePromptOptions = {},
 ): StatePrompt {
   const mind = peopleNeedingMind(people);
   const promote = opts.promote ?? [];
-  const system = `你是角色状态记录器。只输出一个 JSON 对象，不要任何解释。
-规则：
-1. states 的 key 必须是给定的角色 id，不得新增角色；只记录本轮之后发生变化的字段，没变化就不要写。
-2. states 字段只能是：address（对 {{user}} 的称呼）、known（已知事实数组）、pending（未决之事数组）。不许写「态度」。
-3. known 最多 3 条、pending 最多 2 条，每条不超过 40 字。
-4. people 只写给定人物名单里缺字段的人，只补缺的，已有的不要重写：
-   {"people":[{"name":"…","identity":"…","want":"…","redLine":"…","refusal":"…","temper":"easy/normal/hard"}]}
-   身份一句话（职业 / 位置 / 靠什么活，30 字内）；want 是他自己想要的（保住位置、还清债、找到人），不是「想和主角好」；
-   redLine 是他不会越过的底线；refusal 是意见不同时怎么拒绝（拒答 / 反问 / 提条件 / 冷处理）；temper 是好亲近程度。
-   必须从这个人自己的言行和身份推，不准从他和主角的关系推，不准写他对主角的感情；拿不准就留空。
-5. 禁止记录口癖、外貌、说话风格、比喻。`;
+  const bondPeople = (opts.bondNames ?? [])
+    .map((name) => people.find((p) => p.name === name || p.aliases.includes(name)))
+    .filter((p): p is Person => !!p)
+    .slice(0, 5);
+
+  const rules: string[] = [
+    "1. states 的 key 必须是给定的角色 id，不得新增角色；只记录本轮之后发生变化的字段，没变化就不要写。",
+    "2. states 字段只能是：address（对 {{user}} 的称呼）、known（已知事实数组）、pending（未决之事数组）。不许写「态度」。",
+    "3. known 最多 3 条、pending 最多 2 条，每条不超过 40 字。",
+  ];
+  if (mind.length > 0 || promote.length > 0) {
+    rules.push(
+      "4. people 只写给定人物名单里缺字段的人，只补缺的，已有的不要重写：" +
+        '{"people":[{"name":"…","identity":"…","want":"…","redLine":"…","refusal":"…","temper":"easy/normal/hard"}]}；' +
+        "身份一句话（职业 / 位置 / 靠什么活，30 字内）；want 是他自己想要的（保住位置、还清债、找到人），不是「想和主角好」；" +
+        "redLine 是他不会越过的底线；refusal 是意见不同时怎么拒绝（拒答 / 反问 / 提条件 / 冷处理）；temper 是好亲近程度。" +
+        "必须从这个人自己的言行和身份推，不准从他和主角的关系推，不准写他对主角的感情；拿不准就留空。",
+    );
+  }
+  if (bondPeople.length > 0) {
+    rules.push(
+      "5. bonds 只评给定关系名单里、这一段真的和 {{user}} 有来往的人，没来往就不要写：" +
+        '{"bonds":[{"name":"…","delta":整数,"reason":"不超过 12 字","quote":"正文原句","kind":"act/words"}]}；' +
+        "delta 为 −25～+8 的整数：明确帮忙 / 让步 / 交底记 +2～+5；只是说好话、恭维记 +1 并标 kind=\"words\"；" +
+        "被冒犯 / 被拒绝 / 被欺骗记 −5～−25。quote 必须从下面的正文里原样摘一句（能对得上），不许改写或编造；" +
+        "只记这一段发生的变化，不重复上一段已经记过的事。",
+    );
+  }
+  rules.push(`${bondPeople.length > 0 ? 6 : 5}. 禁止记录口癖、外貌、说话风格、比喻。`);
+  const system = `你是角色状态记录器。只输出一个 JSON 对象，不要任何解释。\n规则：\n${rules.join("\n")}`;
 
   const roster = states
     .map((state) => {
@@ -58,17 +85,29 @@ export function buildStatePrompt(
     })
     .join("\n");
 
+  const bondRoster = bondPeople
+    .map((p) => {
+      const bits = [`名字=${p.name}`, `档位=${tierOf(p)}`];
+      if (p.want) bits.push(`想要=${p.want}`);
+      if (p.redLine) bits.push(`底线=${p.redLine}`);
+      if (p.refusal) bits.push(`拒绝方式=${p.refusal}`);
+      return `- ${bits.join("；")}`;
+    })
+    .join("\n");
+
   const promoteLine =
     promote.length > 0
       ? `\n这些是没有名字的常客，请给他起一个符合身份的称呼（如「保温杯大姐」→「刘姐」），并在 from 里写回原描述：${promote.join("、")}`
       : "";
 
-  const user = `【角色现状】\n${roster || "（无）"}\n\n【人物名单】\n${mindRoster || "（无）"}${promoteLine}\n\n【最近对话】\n${recentText}\n\n只输出形如 {"角色id":{"known":["…"]},"people":[{"name":"…","want":"…"}]} 的 JSON。`;
-  // 名单为空时把 people 的要求收掉，省 token
-  const systemOut = mind.length === 0 && promote.length === 0
-    ? system.split("4. people")[0] + "4. 不要输出 people 字段。\n5. 禁止记录口癖、外貌、说话风格、比喻。"
-    : system;
-  return { system: systemOut, user };
+  const parts = [
+    `【角色现状】\n${roster || "（无）"}`,
+    `【人物名单】\n${mindRoster || "（无）"}${promoteLine}`,
+  ];
+  if (bondPeople.length > 0) parts.push(`【关系名单】\n${bondRoster || "（无）"}`);
+  parts.push(`【最近正文】\n${recentText}`);
+  parts.push('只输出形如 {"角色id":{"known":["…"]},"people":[{"name":"…"}],"bonds":[{"name":"…","delta":3,"reason":"…","quote":"…"}]} 的 JSON（用不到的部分可以不写）。');
+  return { system, user: parts.join("\n\n") };
 }
 
 export interface RefreshResult {
@@ -79,16 +118,28 @@ export interface RefreshResult {
   people?: PeopleState;
   filled?: string[];
   promoted?: string[];
+  /** 关系提议的处理结果（N2 第 2 节；不合格的进 rejected） */
+  bonds?: {
+    accepted: Array<{ name: string; delta: number; reason: string }>;
+    rejected: Array<{ name: string; delta: number; reason: string; why: string }>;
+  };
+}
+
+/** 关系提议需要的上下文：这一段出场的人 + 最近 6 轮正文（校验 quote）+ 轮次 */
+export interface BondRequest {
+  castNames: readonly string[];
+  text: string;
+  turn: number;
 }
 
 export async function refreshCharacterStates(params: {
   states: readonly CharacterState[];
   recentText: string;
-  /** 人物表：有缺心思的人 / 有升格候选时，顺带要一份补全 */
   people?: PeopleState;
   /** 可升格成人的泛称（3 轮里反复出现、有台词），由调用方按 extraWatch 算好 */
   promote?: readonly string[];
-  /** 补全时按这一轮记 lastSeen 之外的用途留白（当前只用于日志） */
+  /** N2 第 2 节：每 3 轮顺带要一份关系提议 */
+  bond?: BondRequest;
   turn?: number;
   complete: (system: string, user: string) => Promise<string>;
   save: (changed: CharacterState[]) => Promise<void>;
@@ -97,11 +148,17 @@ export async function refreshCharacterStates(params: {
   const peopleState = params.people;
   const fills = peopleState ? peopleNeedingMind(peopleState.people) : [];
   const promote = params.promote ?? [];
-  if (params.states.length === 0 && fills.length === 0 && promote.length === 0) {
+  const bondNames = (params.bond?.castNames ?? []).filter((name) =>
+    (peopleState?.people ?? []).some((p) => p.name === name || p.aliases.includes(name)),
+  );
+  if (params.states.length === 0 && fills.length === 0 && promote.length === 0 && bondNames.length === 0) {
     return { states: [], changed: [], errors: [] };
   }
 
-  const prompt = buildStatePrompt(params.states, params.recentText, peopleState?.people ?? [], { promote });
+  const prompt = buildStatePrompt(params.states, params.recentText, peopleState?.people ?? [], {
+    promote,
+    bondNames,
+  });
   let raw = "";
   try {
     raw = await params.complete(prompt.system, prompt.user);
@@ -148,5 +205,26 @@ export async function refreshCharacterStates(params: {
     parsed.errors.push(...mind.errors);
   }
 
-  return { states: next, changed, errors: parsed.errors, people: nextPeople, filled, promoted };
+  // 关系提议：程序逐条校验（幅度 / 证据 / 频率 / 跨档 / 名额），不合格的进 rejected
+  let bonds: RefreshResult["bonds"];
+  if (nextPeople && params.bond && bondNames.length > 0) {
+    const parsedBonds = parseBondProposals(raw, nextPeople.people.map((p) => p.name));
+    parsed.errors.push(...parsedBonds.errors);
+    if (parsedBonds.proposals.length > 0) {
+      const applied = applyBondProposals(nextPeople, parsedBonds.proposals, {
+        turn: params.bond.turn,
+        recentText: params.bond.text,
+      });
+      // 关系正常变好的人：这一段的让步不算「顺从」
+      let people = applied.state.people;
+      for (const a of applied.accepted) {
+        if (a.delta > 0) people = people.map((p) => (p.name === a.name ? resetCompliance(p) : p));
+      }
+      nextPeople = { ...applied.state, people };
+      bonds = { accepted: applied.accepted, rejected: applied.rejected };
+      if (applied.accepted.length > 0 || applied.rejected.length > 0) await params.savePeople?.(nextPeople);
+    }
+  }
+
+  return { states: next, changed, errors: parsed.errors, people: nextPeople, filled, promoted, bonds };
 }

@@ -101,6 +101,13 @@ export function normalizePeople(raw: unknown): PeopleState {
       address: str(p.address, 40),
       known: strList(p.known, 3, 40),
       pending: strList(p.pending, 2, 40),
+      // 让步检测（N2 第 3 节）
+      recentToward: Array.isArray(p.recentToward)
+        ? (p.recentToward.filter((x) => x === "yield" || x === "hold" || x === "none") as Person["recentToward"])
+        : undefined,
+      complianceHits: typeof p.complianceHits === "number" ? Math.max(0, p.complianceHits) : undefined,
+      lastComplyTurn: typeof p.lastComplyTurn === "number" ? p.lastComplyTurn : undefined,
+      crossings: typeof p.crossings === "number" ? p.crossings : undefined,
     });
   }
   return {
@@ -109,6 +116,7 @@ export function normalizePeople(raw: unknown): PeopleState {
     log: Array.isArray(d.log) ? (d.log as PeopleState["log"]) : [],
     extraWatch: d.extraWatch && typeof d.extraWatch === "object" ? (d.extraWatch as Record<string, number[]>) : undefined,
     dropped: strList(d.dropped, 40, 20),
+    rejected: Array.isArray(d.rejected) ? (d.rejected as PeopleState["rejected"]) : undefined,
   };
 }
 
@@ -502,7 +510,7 @@ function tierIndex(tier: PersonTier): number {
   return Math.max(0, TIERS.indexOf(tier));
 }
 
-/** 把分数推到目标档位的中间值附近所需的最小 delta */
+/** 把分数推到目标档位所需的最小 delta（手动改档用） */
 function tierDelta(score: number, targetIndex: number): number {
   const bounds: Array<[number, number]> = [
     [-100, -61],
@@ -517,4 +525,128 @@ function tierDelta(score: number, targetIndex: number): number {
   if (score >= lo && score <= hi) return 0;
   const mid = Math.round((lo + hi) / 2);
   return Math.max(-100, Math.min(100, mid - score));
+}
+
+// ===== 让步检测（N2 第 3 节） =====
+
+/** 记一次出场姿态：只留最近 5 次 */
+export function updateToward(person: Person, toward: "yield" | "hold" | "none" | undefined): Person {
+  if (!toward) return person;
+  const recentToward = [...(person.recentToward ?? []), toward].slice(-5);
+  return { ...person, recentToward };
+}
+
+/** 最近 5 次出场里 ≥4 次 yield：记一次「顺从」候选 */
+export function isCompliant(person: Person): boolean {
+  const list = person.recentToward ?? [];
+  return list.filter((t) => t === "yield").length >= 4;
+}
+
+/** 第一次 0.2，之后每次没中 +0.15，封顶 0.8 */
+export function complianceChance(person: Person): number {
+  const hits = Math.max(0, person.complianceHits ?? 0);
+  return Math.min(0.8, 0.2 + 0.15 * hits);
+}
+
+export interface CompliancePick {
+  people: Person[];
+  /** 这一轮点的那个人的节拍卡（没有就是 undefined） */
+  card?: string;
+  target?: string;
+}
+
+/**
+ * 挑一个人出「按自己打算行事」的节拍卡（一轮最多一个）：
+ * 只看这一轮出场的人；最近 5 次里 4 次让步才算；出中后清零并至少隔 5 轮。
+ * 关系正常变好（这一轮有合格升档）的人先由调用方 resetCompliance，再进这里。
+ */
+export function pickComplianceCard(
+  people: readonly Person[],
+  castNames: readonly string[],
+  turn: number,
+  rand: () => number = Math.random,
+): CompliancePick {
+  const next = people.map((p) => ({ ...p }));
+  for (const name of castNames) {
+    const p = next.find((x) => x.name === name);
+    if (!p || !isCompliant(p)) continue;
+    if (p.lastComplyTurn && turn - p.lastComplyTurn < 5) continue;
+    const chance = complianceChance(p);
+    if (rand() <= chance) {
+      p.complianceHits = 0;
+      p.lastComplyTurn = turn;
+      const want = p.want || "他有自己的盘算";
+      const card = `这一段${p.name}按自己的打算行事——${want}，主角的话不一定合他的意。`;
+      return { people: next, card, target: p.name };
+    }
+    p.complianceHits = (p.complianceHits ?? 0) + 1;
+  }
+  return { people: next };
+}
+
+/** 这一轮关系有合格升档：不算顺从（让步记录清空、概率清零） */
+export function resetCompliance(person: Person): Person {
+  return { ...person, recentToward: [], complianceHits: 0 };
+}
+
+// ===== 注入：在场人物（N2 第 5 节） =====
+
+export interface OnstageStateRow {
+  name: string;
+  address?: string;
+  known?: string[];
+  pending?: string[];
+}
+
+/**
+ * 【在场人物】块：只写这一轮 cast 里的人（最多 5 个），第三人称，写处境和利益。
+ * 不写 temper / 议程、不给分数；称呼 / 已知 / 未决照旧带上（合并原「角色状态」锚点）。
+ */
+export function buildOnstageBlock(
+  state: PeopleState,
+  castNames: readonly string[],
+  states: readonly OnstageStateRow[] = [],
+  maxPeople = 5,
+): string {
+  const chosen: Person[] = [];
+  for (const raw of castNames) {
+    const name = (raw ?? "").trim();
+    if (!name || chosen.some((p) => p.name === name)) continue;
+    const person = state.people.find((p) => p.name === name || p.aliases.includes(name));
+    if (!person || chosen.some((p) => p.name === person.name)) continue;
+    chosen.push(person);
+    if (chosen.length >= maxPeople) break;
+  }
+  if (chosen.length === 0) return "";
+
+  const lines = chosen.map((p) => {
+    const tier = tierOf(p);
+    const parts: string[] = [];
+    parts.push(p.want ? `想的是${p.want}` : "有自己的盘算");
+    if (p.redLine) parts.push(`底线是${p.redLine}`);
+    if (p.refusal) parts.push(`分歧时会${p.refusal}`);
+    // 敌对 / 厌恶：写「他会拒绝、提条件」，另外附一句他要什么，留一条挽回的路
+    if (tier === "敌对" || tier === "厌恶") {
+      parts.push(p.want ? `他要的是${p.want}` : "他要的是自己的活路");
+    }
+    const st = states.find((s) => s.name === p.name);
+    const address = st?.address || p.address;
+    const known = (st?.known?.length ? st.known : p.known) ?? [];
+    const pending = (st?.pending?.length ? st.pending : p.pending) ?? [];
+    if (address && address !== "你") parts.push(`称主角为「${address}」`);
+    if (known.length > 0) parts.push(`已知：${known.join("；")}`);
+    if (pending.length > 0) parts.push(`未决：${pending.join("；")}`);
+    return `- ${p.name}（${tier}）：${parts.join("；")}。`;
+  });
+
+  // 在场的人之间的关系（只写两人都在场的）
+  const names = new Set(chosen.map((p) => p.name));
+  const edgeLines: string[] = [];
+  for (const e of state.edges) {
+    if (!names.has(e.a) || !names.has(e.b)) continue;
+    edgeLines.push(`${e.a} 与 ${e.b}：${e.label}${e.note ? `（${e.note}）` : ""}`);
+    if (edgeLines.length >= 2) break;
+  }
+  const rel = edgeLines.length > 0 ? `\n- ${edgeLines.join("；")}` : "";
+  return `【在场人物】\n${lines.join("\n")}${rel}`;
 }

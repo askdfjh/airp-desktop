@@ -43,7 +43,7 @@ const SYSTEM = `你是角色卡合成器。只能把用户给出的硬参数写�
 硬性要求：
 1. 每个角色必须有一个与 {{user}} 无关的独立目标，写清他/她要什么、为此愿意付出什么。
 2. 必须给出不可退让的底线，以及遇到分歧时的具体拒绝方式（拒答、反问、冷处理、转开话题都行，但不能妥协）。
-3. 每个角色写两组示范：{{user}} 试图说服或套近乎，角色明确拒绝或冷处理。禁止写"你说得对""我理解你"这类顺从句。
+3. 每个角色写两组示范：{{user}} 试图说服或套近乎，角色按自己的底线回应（拒绝 / 反问 / 提条件 / 冷处理）。分歧时按自己的底线回应，不要写成附和的应声虫。
 4. 角色个人逻辑优先于世界观常规风气；不许所有人都变成同一种"慕强"腔调。
 5. 开场白 60~160 字，只写当下这一瞬间，不回顾前情、不总结、不替 {{user}} 行动。
 6. 禁止使用：${BANNED_PHRASES.join("、")}。
@@ -176,7 +176,7 @@ export function toCharacterCard(draft: CardDraft, draw: SessionDraw, worldBookId
     id: newId(),
     name: draft.name,
     description: `${draft.identity}。目标：${draft.goal}`,
-    systemPrompt: `底线：${draft.redLine}\n面对分歧：${draft.refusalStyle}\n角色个人逻辑优先于世界观常规风气，不因 {{user}} 的劝说而妥协。`,
+    systemPrompt: `底线：${draft.redLine}\n面对分歧：${draft.refusalStyle}\n角色个人逻辑优先于世界观常规风气；分歧时按自己的底线回应。`,
     emoji: "📖",
     tags: [draw.stage.label],
     isBuiltin: false,
