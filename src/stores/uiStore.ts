@@ -28,7 +28,7 @@ export interface ConnectRequest {
 export type SimpleRoute = "connect" | "home" | "quickstart" | "chat" | "settings" | "library";
 
 /** 简洁设置内部页面（规范 UI5-1/5-4/5-5/5-6）：main=四组简洁设置 / advanced=高级设置 / help=使用指南 / sync=云同步向导 */
-export type SettingsView = "main" | "advanced" | "help" | "sync" | "sillyTavern";
+export type SettingsView = "main" | "advanced" | "help" | "sync";
 
 /** 格式分析（章节/场景/对话推荐）执行模型设置：自动（用快速模型）/ 跟随当前模型 / 指定模型 / 关闭 */
 export interface FormatModelConfig {
