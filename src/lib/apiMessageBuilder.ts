@@ -12,7 +12,7 @@ import { useSessionStore } from "@/stores/sessionStore";
 import { useUIStore } from "@/stores/uiStore";
 import { buildAnchorBlock } from "@/lib/randomness/characterState";
 import { buildStageAnchor, type StageState } from "@/lib/randomness/stageState";
-import { buildWorldContext } from "@/lib/worldBookEngine";
+import { buildWorldContextSplit } from "@/lib/worldBookEngine";
 import { useGenerationStore } from "@/stores/generationStore";
 import { resolveGenerationPreset } from "@/lib/generationPreset";
 import { sessionProfile } from "@/lib/sessionProfile";
@@ -51,7 +51,7 @@ export interface ApiMessageInput {
   forceCharacterCards?: boolean;
   /** 当前会话在 store 里找不到时的兜底（通常是 activeSession） */
   fallbackSession: Session | null | undefined;
-  activeWorldBook: Parameters<typeof buildWorldContext>[0];
+  activeWorldBook: Parameters<typeof buildWorldContextSplit>[0];
   activeGenPreset: GenerationPreset | undefined;
   activeInjections: string[];
   sessionCards: LoadedExtractedCard[];
@@ -233,14 +233,19 @@ export function buildApiMessageList(input: ApiMessageInput): ApiMessage[] {
     }
     pushSystem("剧情档案与旧卷片段", joined);
   }
+  /** 每轮可能变、但要放在历史之后的设定块（前缀缓存友好，见「本轮设定」） */
+  const turnBlocks: { source: string; text: string }[] = [];
   if (profile.baseId !== null && input.activeWorldBook) {
     const recentContext = [
       ...hist.slice(-2).map((m) => m.content),
       input.lastUserContent,
     ].join("\n");
-    const world = buildWorldContext(input.activeWorldBook, recentContext);
-    if (world.text) {
-      pushSystem("世界设定", world.text);
+    const world = buildWorldContextSplit(input.activeWorldBook, recentContext);
+    if (world.constantText) {
+      pushSystem("世界设定", world.constantText);
+    }
+    if (world.matchedText) {
+      turnBlocks.push({ source: "世界设定·本轮命中", text: world.matchedText });
     }
     absoluteInjections.push(...world.injections);
   }
@@ -267,8 +272,12 @@ export function buildApiMessageList(input: ApiMessageInput): ApiMessage[] {
         used += line.length + 1;
       }
       if (lines.length > 0) {
-        pushSystem("会话临时设定", "【会话临时设定】以下设定仅在本次故事会话及续集中生效（不写入规则书），用于保持本卷新增设定的连贯；可继续发展，但不得与规则书基础设定冲突：\n" +
-            lines.join("\n"));
+        turnBlocks.push({
+          source: "会话临时设定",
+          text:
+            "【会话临时设定】以下设定仅在本次故事会话及续集中生效（不写入规则书），用于保持本卷新增设定的连贯；可继续发展，但不得与规则书基础设定冲突：\n" +
+            lines.join("\n"),
+        });
       }
     }
   }
@@ -281,13 +290,13 @@ export function buildApiMessageList(input: ApiMessageInput): ApiMessage[] {
     ].join("\n");
     const charCtx = buildCharacterContext(input.sessionCards, charRecent, { forceAll: input.forceCharacterCards });
     if (charCtx) {
-      pushSystem("提取角色卡", charCtx);
+      turnBlocks.push({ source: "提取角色卡", text: charCtx });
     }
   }
   // 舞台局势锚点：资源存量 / 压力档位 / 场上筹码（代码抽取 + 辅助模型刷新的产物）
   if (input.stageState) {
     const stageAnchor = buildStageAnchor(input.stageState);
-    if (stageAnchor) pushSystem("局势状态", stageAnchor);
+    if (stageAnchor) turnBlocks.push({ source: "局势状态", text: stageAnchor });
   }
   // 角色状态锚点：只注入最近在场的最多两人，避免六人齐上
   if (input.sessionStates.length > 0) {
@@ -295,7 +304,7 @@ export function buildApiMessageList(input: ApiMessageInput): ApiMessage[] {
     let present = input.sessionStates.filter((s) => recentBlob.includes(s.name));
     if (present.length === 0) present = input.sessionStates.slice(0, 2);
     const anchor = buildAnchorBlock(present.slice(0, 2));
-    if (anchor) pushSystem("角色状态", anchor);
+    if (anchor) turnBlocks.push({ source: "角色状态", text: anchor });
   }
   // 本轮提示的素材：当前场景 / 幕后进展 / 防重复（位置在最后一条 user 之前，见循环之后）
   const hintItems: Array<{ key: string; text: string; priority: number }> = [];
@@ -398,6 +407,13 @@ export function buildApiMessageList(input: ApiMessageInput): ApiMessage[] {
       }
     }
   }
+  // 本轮设定：每轮可能变（关键词命中的世界条目、临时设定、出场角色卡、局势 / 角色状态），
+  // 统一放到历史之后、最后一条 user 之前。它们排在历史前面会让整段历史每轮都命中不了缓存。
+  // 不做「本轮提示」那种 600 字裁剪：各自原来的长度限制已经在生成时生效。
+  if (turnBlocks.length > 0) {
+    for (const b of turnBlocks) input.onSystem?.(b.source, b.text);
+    result.push({ role: "system", content: turnBlocks.map((b) => b.text).join("\n\n") });
+  }
   // 本轮提示：放在历史之后、最后一条 user 之前（原生协议里会落到最后一条 user 消息里，
   // 不会被并进开头的 system，前缀因此逐字不变，缓存能命中）。整块不超过 600 字，
   // 超出按「节拍卡 > 世界事件 > 在场人物 > 幕后动向 > 当前场景」的顺序保留。
@@ -434,3 +450,4 @@ export function buildApiMessageList(input: ApiMessageInput): ApiMessage[] {
   }
   return applyAbsolutePromptInjections(result, absoluteInjections);
 }
+

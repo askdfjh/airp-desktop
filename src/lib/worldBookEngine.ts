@@ -21,6 +21,14 @@ export interface WorldContextResult {
   injections: WorldInjectionMessage[];
 }
 
+/** 拆开的世界设定：常驻条目（每轮不变）与关键词命中条目（每轮可能变） */
+export interface SplitWorldContextResult extends WorldContextResult {
+  /** 常驻条目块（含表头），没有就是空串 */
+  constantText: string;
+  /** 关键词命中块（含表头），没有就是空串 */
+  matchedText: string;
+}
+
 const DEFAULT_OPTIONS = {
   maxChars: 8000,
   maxMatchedEntries: 20,
@@ -71,7 +79,32 @@ export function buildWorldContext(
   recentText: string,
   options?: WorldContextOptions,
 ): WorldContextResult {
-  const empty: WorldContextResult = { text: "", matchedEntryIds: [], constantCount: 0, injections: [] };
+  const split = buildWorldContextSplit(book, recentText, options);
+  return {
+    text: split.text,
+    matchedEntryIds: split.matchedEntryIds,
+    constantCount: split.constantCount,
+    injections: split.injections,
+  };
+}
+
+/**
+ * 同 `buildWorldContext`，额外把「常驻条目」和「关键词命中条目」分成两段文本。
+ * 正文请求把命中那段挪到历史之后，前缀才能逐字不变、吃到缓存。
+ */
+export function buildWorldContextSplit(
+  book: WorldBook | null,
+  recentText: string,
+  options?: WorldContextOptions,
+): SplitWorldContextResult {
+  const empty: SplitWorldContextResult = {
+    text: "",
+    matchedEntryIds: [],
+    constantCount: 0,
+    injections: [],
+    constantText: "",
+    matchedText: "",
+  };
   if (!book || !book.entries || book.entries.length === 0) return empty;
 
   const opts = { ...DEFAULT_OPTIONS, ...options };
@@ -109,9 +142,12 @@ export function buildWorldContext(
   const header = `【世界规则·${book.name}】（世界基础规则：仅定义舞台与底层设定；若与题材规则冲突，以题材规则为准）`;
   let consumed = header.length;
   const textLines: string[] = [];
+  const constantLines: string[] = [];
+  const matchedLines: string[] = [];
   const matchedEntryIds: string[] = [];
   const injections: WorldInjectionMessage[] = [];
   const matchedIds = new Set(matched.map((entry) => entry.id));
+  const constantIds = new Set(constants.map((entry) => entry.id));
 
   for (const entry of candidates) {
     const line = `【${entry.category}·${entry.title}】${entry.content}`;
@@ -129,6 +165,8 @@ export function buildWorldContext(
       });
     } else {
       textLines.push(line);
+      if (constantIds.has(entry.id)) constantLines.push(line);
+      else matchedLines.push(line);
     }
   }
 
@@ -137,5 +175,10 @@ export function buildWorldContext(
     matchedEntryIds,
     constantCount: constants.length,
     injections,
+    constantText: constantLines.length > 0 ? header + "\n" + constantLines.join("\n") : "",
+    matchedText:
+      matchedLines.length > 0
+        ? `【世界规则·${book.name}·本轮相关】（按当前剧情命中的设定，不要整段复述）\n${matchedLines.join("\n")}`
+        : "",
   };
 }
