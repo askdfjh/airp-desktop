@@ -1,0 +1,22 @@
+[
+  {
+    "role": "system",
+    "content": "上一段回复与前文措辞重复过多。本轮换一种表达，避免复用相同的句式、比喻和开场方式。"
+  },
+  {
+    "role": "user",
+    "content": "我去青云山找师父。"
+  },
+  {
+    "role": "assistant",
+    "content": "山门在云海之上，你踏上石阶。"
+  },
+  {
+    "role": "user",
+    "content": "守门弟子让我等着。"
+  },
+  {
+    "role": "user",
+    "content": "我抬头看山门。"
+  }
+]
