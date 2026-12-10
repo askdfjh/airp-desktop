@@ -95,6 +95,23 @@ test("上行：目标按进度 2→6，超了停在 6；每 8 轮第 7、8 轮�
   assert.equal(targetTension(s, { p: 0.80, turn: 40 }), 6 - 1.5);
 });
 
+test("上行回落按「进入上行后的轮数」算，回落后不低于 2（R8）", () => {
+  const s = { ...defaultPacing(1), phase: "rise", phaseStartTurn: 9 };
+  // 刚进上行的第 1、2 轮不回落（旧写法按绝对轮数算，第 15、16 轮正好落进 7、8 格）
+  assert.ok(targetTension(s, { p: 0.60, turn: 9 }) > 4);
+  assert.ok(targetTension(s, { p: 0.60, turn: 10 }) > 4);
+  assert.equal(targetTension(s, { p: 0.60, turn: 15 }), 3.8); // elapsed 6 → 第 7 格，5.3 − 1.5
+  // 目标本来就在 2 附近时，回落不能压到 0.5
+  const low = { ...defaultPacing(1), phase: "rise", phaseStartTurn: 15 };
+  assert.equal(targetTension(low, { p: 0.10, turn: 21 }), 2);
+});
+
+test("上行目标也吃轮数：p 涨不动时 60 轮也能从 2 推到 6（R9）", () => {
+  const s = { ...defaultPacing(1), phase: "rise", phaseStartTurn: 9 };
+  assert.equal(targetTension(s, { p: 0.10, turn: 9 + 28 }), 3.9); // elapsed 28（第 5 格）→ ratio 0.467
+  assert.equal(targetTension(s, { p: 0.10, turn: 9 + 60 }), 6); // elapsed 60（第 5 格）→ ratio 1
+});
+
 test("高潮 7→9、收束 9→4，各按进入阶段的轮数走", () => {
   const c = { ...defaultPacing(1), phase: "climax", phaseStartTurn: 50 };
   assert.equal(targetTension(c, { p: 0.75, turn: 50 }), 7);

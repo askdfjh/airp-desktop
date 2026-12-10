@@ -420,7 +420,12 @@ export function useChat() {
           const sa = messagesRef.current[i]?.sceneAnalysis;
           if (!sa) continue;
           const parsed = parseSceneAnalysis(sa);
-          lastCastCount = splitCastNames(parsed?.characters).length;
+          // R11：人数按 cast[]（有名字的人）算；characters 里混着「窗口工作人员」这类路人描述，
+          // 只在没有 cast 的旧数据上兜底。
+          const castNames = (parsed?.cast ?? [])
+            .map((c) => (c?.name ?? "").trim())
+            .filter((n) => n && n !== "你" && n !== "我" && n !== "主角");
+          lastCastCount = castNames.length > 0 ? castNames.length : splitCastNames(parsed?.characters).length;
           break;
         }
       }
@@ -564,7 +569,9 @@ export function useChat() {
                 tension: result.tension,
                 arcResolved: result.arcResolved,
                 location: result.location,
-                castNames: (result.cast ?? []).map((c) => c.name),
+                castNames: (result.cast ?? [])
+                  .map((c) => (c?.name ?? "").trim())
+                  .filter((n) => n && n !== "你" && n !== "我" && n !== "主角"),
               }));
             }
           }

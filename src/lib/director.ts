@@ -51,6 +51,21 @@ export interface BeginTurnResult {
   actual: number;
 }
 
+/** 节拍卡种类：同一种卡出过之后 3 轮内不再出（R9） */
+type CardKind = "hot" | "cast" | "stuck";
+
+const CARD_COOLDOWN = 3;
+
+/** 这张卡现在能不能出（冷却中就不出，让位给下一优先级） */
+function cardAllowed(state: PacingState, kind: CardKind, turn: number): boolean {
+  const last = state.lastCardTurns[kind] ?? 0;
+  return !last || turn - last > CARD_COOLDOWN;
+}
+
+function markCard(state: PacingState, kind: CardKind, turn: number): void {
+  state.lastCardTurns = { ...state.lastCardTurns, [kind]: turn };
+}
+
 /** 重生（hook id = rebirth）：主角记得前世的人，和「按初次见面写」是同一件事的两面 */
 function strangerLine(state: PacingState): string {
   return state.hooks.includes("rebirth")
@@ -88,18 +103,27 @@ export function beginTurn(prev: PacingState, input: BeginTurnInput): BeginTurnRe
 
   // 熟悉阶段的「太激烈」只在明确冲突（≥5）时出：日常探索被模型打到 2～4 是常态，
   // 按「目标 +2」压会把熟悉阶段锁死，还挡住「连续两轮 ≥4 提前进上行」的出口。
-  const hot = state.phase === "familiar" ? actual >= 5 : actual >= target + 2;
+  // 上行（R9）：模型给有冲突的段落打 4～5 是正常的，只有 ≥ max(目标 + 2, 6) 才算「太激烈」。
+  const hot =
+    state.phase === "familiar"
+      ? actual >= 5
+      : state.phase === "rise"
+        ? actual >= Math.max(target + 2, 6)
+        : actual >= target + 2;
 
-  if (hot) {
+  if (hot && cardAllowed(state, "hot", turn)) {
     reason = "太激烈";
     card = "这一段把眼前的事收个尾，给人物喘口气。";
+    markCard(state, "hot", turn);
     state.flatRounds = 0;
-  } else if (cast.overload) {
+  } else if (cast.overload && cardAllowed(state, "cast", turn)) {
     reason = "人物过多";
     card = "这一段先不要再引入新人物。";
-  } else if (stuck) {
+    markCard(state, "cast", turn);
+  } else if (stuck && cardAllowed(state, "stuck", turn)) {
     reason = "原地打转";
     card = "让时间往后跳一点，或者换个地方。";
+    markCard(state, "stuck", turn);
   } else if (actual <= target - 2) {
     // N1 不出世界事件，只累计平淡轮数（N3 起按概率出事件）
     reason = "太平淡";
@@ -108,10 +132,12 @@ export function beginTurn(prev: PacingState, input: BeginTurnInput): BeginTurnRe
     state.flatRounds = 0;
   }
 
-  // 3. 熟悉阶段：每轮固定一句「按陌生人写」，每 2 轮顺带铺一条规则书设定
+  // 3. 熟悉阶段（R10）：「按陌生人写」只在前 3 轮、或上一轮真的出现了新人才说；
+  //    规则书条目照旧每 2 轮铺一条。两样都没有就不出卡，别拿同一句话占满每轮。
   if (!card && state.phase === "familiar") {
-    reason = "熟悉阶段";
-    const parts = [strangerLine(state)];
+    const freshCast = (state.recentNewCast[state.recentNewCast.length - 1] ?? 0) > 0;
+    const parts: string[] = [];
+    if (turn <= 3 || freshCast) parts.push(strangerLine(state));
     if (turn % 2 === 0 && input.worldEntries && input.worldEntries.length > 0) {
       const unused = input.worldEntries.find((e) => !state.usedWorldEntryIds.includes(e.id));
       if (unused) {
@@ -119,7 +145,10 @@ export function beginTurn(prev: PacingState, input: BeginTurnInput): BeginTurnRe
         state.usedWorldEntryIds = [...state.usedWorldEntryIds, unused.id].slice(-200);
       }
     }
-    card = parts.join("");
+    if (parts.length > 0) {
+      reason = "熟悉阶段";
+      card = parts.join("");
+    }
   }
 
   // 4. 记录本轮（实际紧张度等场景分析回来再补）

@@ -15,12 +15,36 @@ test("太激烈：实际 ≥ 目标+2 时收尾，且优先于其他节拍卡", 
 test("熟悉阶段的太激烈只在明确冲突（实际 ≥5）时出，4 分不压", () => {
   const four = { ...defaultPacing(1), tensions: [4] };
   const r4 = beginTurn(four, { p: 0.02, turn: 5, budget: 300_000 });
-  assert.equal(r4.reason, "熟悉阶段");
-  assert.doesNotMatch(r4.card, /收个尾/);
+  assert.doesNotMatch(r4.card ?? "", /收个尾/);
   const five = { ...defaultPacing(1), tensions: [5] };
   const r5 = beginTurn(five, { p: 0.02, turn: 5, budget: 300_000 });
   assert.equal(r5.reason, "太激烈");
   assert.match(r5.card, /收个尾/);
+});
+
+test("上行：5 分的冲突是正常的，6 分才判太激烈（R9）", () => {
+  // 目标 3 附近、实际 5 → 不出收尾卡
+  const five = { ...defaultPacing(1), phase: "rise", phaseStartTurn: 1, tensions: [5, 5] };
+  const r5 = beginTurn(five, { p: 0.3, turn: 10, budget: 300_000 });
+  assert.notEqual(r5.reason, "太激烈");
+  // 目标 3、实际 6 → 出
+  const six = { ...defaultPacing(1), phase: "rise", phaseStartTurn: 1, tensions: [6, 6] };
+  const r6 = beginTurn(six, { p: 0.3, turn: 10, budget: 300_000 });
+  assert.equal(r6.reason, "太激烈");
+  assert.match(r6.card, /收个尾/);
+});
+
+test("节拍卡冷却：同一种卡 3 轮内不重复出（R9）", () => {
+  const base = { ...defaultPacing(1), phase: "rise", phaseStartTurn: 1, tensions: [9, 9] };
+  const r1 = beginTurn(base, { p: 0.3, turn: 10, budget: 24_000 });
+  assert.equal(r1.reason, "太激烈");
+  const r2 = beginTurn(r1.state, { p: 0.3, turn: 11, budget: 24_000 });
+  assert.notEqual(r2.reason, "太激烈");
+  assert.equal(r2.card, undefined);
+  const r3 = beginTurn(r2.state, { p: 0.3, turn: 12, budget: 24_000 });
+  assert.notEqual(r3.reason, "太激烈");
+  const r4 = beginTurn(r3.state, { p: 0.3, turn: 14, budget: 24_000 });
+  assert.equal(r4.reason, "太激烈");
 });
 
 test("人物过多：连续两轮各新增 >1 人时先不加人", () => {
@@ -63,7 +87,7 @@ test("太平淡：实际 ≤ 目标−2 时平淡计数 +1，N1 不出事件也�
   assert.equal(ok.state.flatRounds, 0);
 });
 
-test("熟悉阶段：每轮都说「按初次见面写」，每 2 轮铺一条没用过的规则书条目", () => {
+test("熟悉阶段：前 3 轮说「按初次见面写」，每 2 轮铺一条没用过的规则书条目", () => {
   const entries = [{ id: "e1", title: "青云山" }, { id: "e2", title: "坊市" }];
   const s = defaultPacing(1);
   const r1 = beginTurn(s, { p: 0, turn: 1, budget: 24_000, worldEntries: entries });
@@ -74,9 +98,25 @@ test("熟悉阶段：每轮都说「按初次见面写」，每 2 轮铺一条�
   assert.match(r2.card, /青云山/);
   const r3 = beginTurn(r2.state, { p: 0.02, turn: 3, budget: 24_000, worldEntries: entries });
   assert.doesNotMatch(r3.card, /青云山/);
+  // 第 4 轮：不在前 3 轮、也没有新人，只剩铺条目那半句
   const r4 = beginTurn(r3.state, { p: 0.03, turn: 4, budget: 24_000, worldEntries: entries });
   assert.match(r4.card, /坊市/);
+  assert.doesNotMatch(r4.card, /初次见面/);
   assert.deepEqual(r4.state.usedWorldEntryIds, ["e1", "e2"]);
+});
+
+test("熟悉阶段：第 4 轮起没有新人、也不是铺条目的轮 → 不出卡（R10）", () => {
+  const s = { ...defaultPacing(1), recentNewCast: [0] };
+  const r = beginTurn(s, { p: 0.02, turn: 5, budget: 24_000, worldEntries: [{ id: "e1", title: "青云山" }] });
+  assert.equal(r.card, undefined);
+  assert.equal(r.reason, "合适");
+});
+
+test("熟悉阶段：上一轮真出现了新人，就再说一次「按初次见面写」（R10）", () => {
+  const s = { ...defaultPacing(1), recentNewCast: [0, 2] };
+  const r = beginTurn(s, { p: 0.02, turn: 6, budget: 24_000 });
+  assert.equal(r.reason, "熟悉阶段");
+  assert.match(r.card, /初次见面/);
 });
 
 test("重生：露头那句换成「主角认得的人，对方未必认得主角」", () => {

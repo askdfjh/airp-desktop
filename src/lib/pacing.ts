@@ -64,6 +64,8 @@ export interface PacingState {
   recentNewCast: number[];
   /** 已经见过的人名（判断「新增」用） */
   seenNames: string[];
+  /** 各类节拍卡上次出现的轮数（同一种卡 3 轮内不重复，R9） */
+  lastCardTurns: Record<string, number>;
   /** 最近的每轮记录，最多 40 条 */
   rounds: PacingRoundRecord[];
 }
@@ -108,6 +110,7 @@ export function defaultPacing(volume = 1, hooks: string[] = []): PacingState {
     recentLocations: [],
     recentNewCast: [],
     seenNames: [],
+    lastCardTurns: {},
     rounds: [],
   };
 }
@@ -151,6 +154,13 @@ export function normalizePacing(raw: unknown, fallback?: { volume?: number; hook
     recentLocations: strs(d.recentLocations).slice(-4),
     recentNewCast: nums(d.recentNewCast).slice(-4),
     seenNames: strs(d.seenNames).slice(-60),
+    lastCardTurns: Object.fromEntries(
+      Object.entries(
+        d.lastCardTurns && typeof d.lastCardTurns === "object" ? (d.lastCardTurns as Record<string, unknown>) : {},
+      )
+        .map(([k, v]) => [k, num(v, 0)] as const)
+        .filter(([, v]) => v > 0),
+    ),
     rounds,
   };
 }
@@ -212,10 +222,14 @@ export function targetTension(state: PacingState, ctx: { p: number; turn: number
     t = 2 + Math.min(1, elapsed / 8);
   } else if (state.phase === "rise") {
     const enter = state.volume <= 1 ? 0.10 : 0.05;
-    const ratio = clamp((p - enter) / Math.max(0.01, 0.70 - enter), 0, 1);
+    const byProgress = clamp((p - enter) / Math.max(0.01, 0.70 - enter), 0, 1);
+    // R9：光看 p 会让目标长期贴在 2（300k 预算下 p 涨得极慢），轮数也要能把目标推上去
+    const byTurns = clamp(elapsed / 60, 0, 1);
+    const ratio = Math.max(byProgress, byTurns);
     t = 2 + 4 * ratio;
-    const slot = ((Math.max(1, turn) - 1) % 8) + 1;
-    if (slot === 7 || slot === 8) t -= 1.5;
+    // R8：回落按「进入上行后的轮数」算，且不低于上行起点 2
+    const slot = (elapsed % 8) + 1;
+    if (slot === 7 || slot === 8) t = Math.max(2, t - 1.5);
   } else if (state.phase === "climax") {
     t = Math.min(9, 7 + 0.5 * elapsed);
   } else {
