@@ -1,4 +1,4 @@
-import type { Session } from "@/types";
+import type { Session, WorldBook } from "@/types";
 
 /** 底座 / 文风 的「空白」保留值：不新建记录，只作为会话字段的取值 */
 export const BLANK_ID = "blank";
@@ -23,33 +23,45 @@ export interface SessionProfile {
   webSearchDefault: boolean;
 }
 
-// U1 阶段 Session 上还没有 worldBookId（U2 加字段），先按可选读，避免提前改类型
 type ProfileSource = Pick<Session, "kind" | "stylePresetId" | "formatEnabled"> & { worldBookId?: string | null };
 
 /**
- * 会话设置换算。U1 阶段还没有 worldBookId，按旧数据换算：
- * - 冒险：底座跟随全局启用的规则书，文风可自动匹配，排版开
- * - 空白：底座空白、文风空白；排版看 formatEnabled
+ * 会话设置换算：
+ * - 底座：会话存了就用自己的（"blank" = 空白）；没存的旧数据，冒险跟随全局启用的规则书、空白按空白
+ * - 文风：kind=blank 或 stylePresetId="blank" 都算空白；没绑定时自动匹配
+ * - 排版：kind=blank 看 formatEnabled（旧数据），其余恒开
  * 会话为空（找不到）按冒险处理，和以前 `kind ?? "adventure"` 等价。
  */
 export function sessionProfile(s: ProfileSource | null | undefined, globalActiveBookId: string | null): SessionProfile {
   const kind = s?.kind ?? "adventure";
-  if (kind === "adventure") {
-    return {
-      baseId: s?.worldBookId ?? globalActiveBookId,
-      baseFollowsGlobal: !s?.worldBookId,
-      styleId: s?.stylePresetId ?? null,
-      styleBlank: false,
-      format: true,
-      webSearchDefault: false,
-    };
-  }
+  const styleId = s?.stylePresetId ?? null;
+  const styleBlank = kind === "blank" || styleId === BLANK_ID;
+  const ownBase = s?.worldBookId ?? null;
+  const legacyNoBase = ownBase === null;
+  // 底座：旧数据（没存）里冒险跟随全局、空白按空白；存了就用自己的值（"blank" = 空白）
+  const baseId = legacyNoBase
+    ? (kind === "adventure" ? globalActiveBookId : null)
+    : ownBase === BLANK_ID ? null : ownBase;
   return {
-    baseId: null,
-    baseFollowsGlobal: false,
-    styleId: s?.stylePresetId ?? null,
-    styleBlank: true,
-    format: !!s?.formatEnabled,
-    webSearchDefault: true,
+    baseId,
+    baseFollowsGlobal: legacyNoBase && kind === "adventure",
+    styleId,
+    styleBlank,
+    format: kind === "adventure" ? true : !!s?.formatEnabled,
+    webSearchDefault: baseId === null,
   };
+}
+
+/**
+ * 会话实际使用的规则书：底座空白返回 null；旧数据（跟随全局）用当前全局规则书；
+ * 自己绑定的在 books 里按 id 找。找不到当空白处理（被打过补丁的规则书被删了）。
+ */
+export function bookForSession(
+  profile: SessionProfile,
+  books: readonly WorldBook[],
+  activeBook: WorldBook | null | undefined,
+): WorldBook | null {
+  if (profile.baseId === null) return null;
+  if (profile.baseFollowsGlobal) return activeBook ?? null;
+  return books.find((b) => b.id === profile.baseId) ?? null;
 }

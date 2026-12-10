@@ -296,6 +296,8 @@ export async function startAdventure(opts: StartAdventureOptions): Promise<strin
     kind: "adventure" as const,
     // 文风/视角随故事保存（简洁与经典一致）；自动匹配已解析为具体预设
     stylePresetId: storyStylePresetId,
+    // 底座随故事写死：开了 B 故事再回 A 故事不会串用 B 的规则书；没有规则书就是空白
+    worldBookId: resolvedBookId ?? "blank",
     // 规范 UR5：写入本次实际题材名（"随便来一个"时就是抽中的那个）
     genre: topic?.label ?? selectedPresetWorld?.name ?? null,
     createdAt: now,

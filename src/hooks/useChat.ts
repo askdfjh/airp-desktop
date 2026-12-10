@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect, useCallback, useMemo } from "react";
 import type { Message, AttachedFile, ToolDefinition, ToolCall, ProviderConfig, ChatStreamChunk } from "@/types";
 import { streamChat } from "@/providers";
-import { sessionProfile } from "@/lib/sessionProfile";
+import { bookForSession, sessionProfile } from "@/lib/sessionProfile";
 import type { ApiMessage } from "@/providers/openai";
 import { analyzeScene, parseSceneAnalysis, buildAnalyzePrompt } from "@/lib/sceneAnalyzer";
 import { estimateTokens } from "@/lib/characterExtract";
@@ -214,6 +214,7 @@ export function useChat() {
   );
   const activeProvider = providers.find((p) => p.id === activeProviderId);
   const activeWorldBook = useWorldStore((s) => s.activeBook);
+  const worldBooks = useWorldStore((s) => s.books);
   const [sessionCards, setSessionCards] = useState<LoadedExtractedCard[]>([]);
   const [sessionStates, setSessionStates] = useState<CharacterState[]>([]);
   // 舞台局势（只有随机开局有）：每轮作为【局势】锚点注入正文
@@ -349,6 +350,8 @@ export function useChat() {
       // 组装逻辑在 lib/apiMessageBuilder（诊断导出复用同一份）；这里只负责把 ref 里的一次性状态交出去
       const current = useSessionStore.getState().sessions.find((s) => s.id === sessionId) ?? activeSession;
       const profile = sessionProfile(current, activeWorldBook?.id ?? null);
+      // 底座按会话取：每个故事用自己的规则书，空白会话不注入
+      const sessionBook = bookForSession(profile, worldBooks, activeWorldBook);
       const pendingEvent = pendingRandomEventRef.current;
       const randomEventLine = profile.baseId !== null && pendingEvent && pendingEvent.sessionId === current?.id ? pendingEvent.line : undefined;
       const antiRepeat = antiRepeatRef.current;
@@ -360,7 +363,7 @@ export function useChat() {
         toolHint,
         forceCharacterCards,
         fallbackSession: activeSession,
-        activeWorldBook,
+        activeWorldBook: sessionBook,
         activeGenPreset,
         activeInjections,
         sessionCards,
@@ -371,7 +374,7 @@ export function useChat() {
         antiRepeat,
       });
     },
-    [activeSession, activeWorldBook, activeGenPreset, activeInjections, sessionCards, sessionStates, sessionStage],
+    [activeSession, activeWorldBook, worldBooks, activeGenPreset, activeInjections, sessionCards, sessionStates, sessionStage],
   );
 
   // 格式分析（独立请求）：按设置解析执行模型 → analyzeScene → 更新消息内存 + 入库。
@@ -1011,6 +1014,7 @@ export function useChat() {
 
         const session = useSessionStore.getState().sessions.find((s) => s.id === sessionId);
         const profile = sessionProfile(session, activeWorldBook?.id ?? null);
+        const sessionBook = bookForSession(profile, worldBooks, activeWorldBook);
         // 长故事检查（不拦截发送）：提示阈值起挂提示条，自动阈值记一笔"本轮结束后自动整理"；只有正在整理时才放弃本次发送
         if (profile.baseId !== null && maybePromptCompress(sessionId, messagesRef.current)) return;
       if (useUIStore.getState().compressing) return;
@@ -1020,7 +1024,7 @@ export function useChat() {
       // 每轮只抽一次（存 ref），buildApiMessages 消费注入；重试复用同一条
       pendingRandomEventRef.current = null;
       const uiState = useUIStore.getState();
-      if (uiState.randomWorldEventOn && profile.baseId !== null && (stageStateRef.current || (activeWorldBook && activeWorldBook.entries.length > 0))) {
+      if (uiState.randomWorldEventOn && profile.baseId !== null && (stageStateRef.current || (sessionBook && sessionBook.entries.length > 0))) {
         // user 消息计数（含本次正要发送的一条）：4 条 user 消息为一个节奏周期
         const userCount = messagesRef.current.filter((m) => m.role === "user").length + 1;
         const state = randomEventStateRef.current.get(sessionId) || { lastTurn: 0, pickedIds: [] };
@@ -1031,9 +1035,9 @@ export function useChat() {
           const stageLine = stageStateRef.current ? buildStageEventLine(stageStateRef.current) : "";
           if (stageLine) {
             pendingRandomEventRef.current = { sessionId, line: stageLine };
-          } else if (activeWorldBook && activeWorldBook.entries.length > 0) {
-            const matchedIds = findMatchingEntries(activeWorldBook.entries, recentText).map((e) => e.id);
-            const entry = pickRandomEventEntry(activeWorldBook.entries, matchedIds, state.pickedIds);
+          } else if (sessionBook && sessionBook.entries.length > 0) {
+            const matchedIds = findMatchingEntries(sessionBook.entries, recentText).map((e) => e.id);
+            const entry = pickRandomEventEntry(sessionBook.entries, matchedIds, state.pickedIds);
             if (entry) {
               const line = `【世界事件·${entry.title}】${entry.content}（可将此设定自然引入本段剧情，作为新进展、转折或悬念；不必强行出现）`;
               pendingRandomEventRef.current = { sessionId, line };
@@ -1090,7 +1094,7 @@ export function useChat() {
         if (!handedOff) releaseClaim(sessionId);
       }
     },
-    [activeProvider, activeModel, activeSession, activeWorldBook, buildApiMessages, runTurn, claimTurn, releaseClaim, isCurrentSession, updateMessagesForSession],
+    [activeProvider, activeModel, activeSession, activeWorldBook, worldBooks, buildApiMessages, runTurn, claimTurn, releaseClaim, isCurrentSession, updateMessagesForSession],
   );
 
   // 开局自动发送：OnboardingFlow 设置 pendingOpeningMessage 后，等消息加载完成再发

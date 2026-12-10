@@ -362,6 +362,7 @@ const TABLE_SPECS: &[TableSpec] = &[
             "sessionEntries",
             "webSearchOn",
             "stylePresetId",
+            "worldBookId",
             "genre"
         ],
         [
@@ -412,6 +413,8 @@ const TABLE_SPECS: &[TableSpec] = &[
             "webSearchOn",
             Null,
             "stylePresetId",
+            Null,
+            "worldBookId",
             Null,
             "genre",
             Null

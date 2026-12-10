@@ -2,6 +2,8 @@ import { useRef, useState, type RefObject } from "react";
 import { ChevronDown, ChevronUp } from "lucide-react";
 import { useWorldStore } from "@/stores/worldStore";
 import { useUIStore } from "@/stores/uiStore";
+import { useSessionStore } from "@/stores/sessionStore";
+import { bookForSession, sessionProfile } from "@/lib/sessionProfile";
 import { Popover } from "@/components/motion";
 
 interface WorldInfoPanelProps {
@@ -16,7 +18,11 @@ interface WorldInfoPanelProps {
  * 点击外部 / Esc / 返回键关闭（由 Popover 统一处理）。
  */
 export function WorldInfoPanel({ anchorRef, open, onClose }: WorldInfoPanelProps) {
-  const activeBook = useWorldStore((s) => s.activeBook);
+  // 世界信息展示会话自己的底座（和请求里注入的是同一本）
+  const books = useWorldStore((s) => s.books);
+  const globalBook = useWorldStore((s) => s.activeBook);
+  const session = useSessionStore((s) => (s.activeId ? s.sessions.find((x) => x.id === s.activeId) ?? null : null));
+  const activeBook = bookForSession(sessionProfile(session, globalBook?.id ?? null), books, globalBook);
   const selectedWorldName = useUIStore((s) => s.selectedWorldName);
   const [entriesOpen, setEntriesOpen] = useState(false);
   const panelRef = useRef<HTMLDivElement>(null);

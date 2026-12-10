@@ -2,7 +2,7 @@ import { create } from "zustand";
 import type { Session, SessionEntry, ThinkingLevel } from "@/types";
 import { normalizeThinkingLevel } from "@/lib/thinkingParams";
 import { storyGroupKey, storyVolumeNo } from "@/lib/storyGroups";
-import { branchSessionFields, findDuplicateVolumeFixes } from "@/lib/branchSession";
+import { branchSessionFields, findDuplicateVolumeFixes, inheritWorldBookIdOf } from "@/lib/branchSession";
 import { sessionProfile } from "@/lib/sessionProfile";
 import { useUIStore } from "./uiStore";
 import { useProviderStore } from "./providerStore";
@@ -427,6 +427,10 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       thinkingEnabled: true,
       thinkingLevel: 'auto' as const,
       kind: 'blank' as const,
+      // 自由会话 = 三个设置全空白（0.3.5 会话合一）
+      worldBookId: 'blank',
+      stylePresetId: 'blank',
+      formatEnabled: false,
       createdAt: now,
       updatedAt: now,
     };
@@ -447,6 +451,10 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       thinkingEnabled: source.thinkingEnabled ?? true,
       thinkingLevel: source.thinkingLevel ?? (source.thinkingEnabled === false ? 'off' : 'auto'),
       kind: source.kind ?? "adventure",
+      // 续集继承来源会话的三个设置（底座 / 文风 / 排版）
+      worldBookId: inheritWorldBookIdOf(source),
+      stylePresetId: source.stylePresetId ?? null,
+      formatEnabled: source.formatEnabled,
       // 规范 UR5：续集继承题材名
       genre: source.genre ?? null,
       createdAt: now,
@@ -531,6 +539,9 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       thinkingEnabled: true,
       thinkingLevel: "auto" as const,
       kind: "blank",
+      worldBookId: "blank",
+      stylePresetId: "blank",
+      formatEnabled: false,
       createdAt: now,
       updatedAt: now,
     };

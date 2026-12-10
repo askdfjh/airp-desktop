@@ -17,6 +17,7 @@ import { buildWorldContext } from "@/lib/worldBookEngine";
 import { useGenerationStore } from "@/stores/generationStore";
 import { resolveGenerationPreset } from "@/lib/generationPreset";
 import { sessionProfile } from "@/lib/sessionProfile";
+import { useWorldStore } from "@/stores/worldStore";
 import { estimateOccupancyTokens, getContextWindowTokens } from "@/lib/contextCompress";
 import { pickCollapsibleToolIds, toolPlaceholder, dedupeParagraphs } from "@/lib/contextPrune";
 
@@ -35,7 +36,7 @@ export function toolsOnForSession(sessionId: string): boolean {
   const st = useSessionStore.getState();
   const s = st.sessions.find((x) => x.id === sessionId);
   if (!s) return useUIStore.getState().webSearchOn;
-  if (s.webSearchOn === undefined || s.webSearchOn === null) return sessionProfile(s, null).webSearchDefault;
+  if (s.webSearchOn === undefined || s.webSearchOn === null) return sessionProfile(s, useWorldStore.getState().activeBook?.id ?? null).webSearchDefault;
   return !!s.webSearchOn;
 }
 
@@ -131,7 +132,7 @@ export function buildApiMessageList(input: ApiMessageInput): ApiMessage[] {
   }
   absoluteInjections.push(...presetBlocks.filter((block) => block.injection?.position === "absolute"));
   // 长对话压缩：故事脉络摘要注入 + 历史截断（旧压缩会话兼容；摘要点之后的消息才进入上下文）
-  if (profile.baseId !== null && session?.contextSummary) {
+  if (session?.contextSummary) {
     pushSystem("故事脉络摘要", `【故事脉络摘要】以下为早前对话的自动摘要（摘要之前的细节已省略，角色设定以角色卡为准，剧情以摘要为最新依据）：\n${session.contextSummary}`);
     const lastSummarizedId = session.lastSummarizedMessageId;
     if (lastSummarizedId) {
@@ -251,7 +252,7 @@ export function buildApiMessageList(input: ApiMessageInput): ApiMessage[] {
     absoluteInjections.push(...world.injections);
   }
   // 会话临时世界条目（压缩提取，仅本会话及续集生效）：≤3 条全量注入；超过按触发词匹配最近文本
-  if (profile.baseId !== null && session?.sessionEntries && session.sessionEntries.length > 0) {
+  if (session?.sessionEntries && session.sessionEntries.length > 0) {
     const entries = session.sessionEntries;
     const recentText = [
       ...hist.slice(-2).map((m) => m.content),
@@ -283,7 +284,7 @@ export function buildApiMessageList(input: ApiMessageInput): ApiMessage[] {
     pushSystem("随机世界事件", `【随机世界事件】以下设定来自当前世界规则书，可作为本段剧情的新进展、转折或悬念自然引出（不必强行出现，未引出也不算失败）：\n${input.randomEventLine}`);
   }
   // 提取角色卡注入（规则书同机制）：角色出场触发词命中 → 注入；压缩后首条 forceAll 全量
-  if (profile.baseId !== null && input.sessionCards.length > 0) {
+  if (input.sessionCards.length > 0) {
     const charRecent = [
       ...hist.slice(-2).map((m) => m.content),
       input.lastUserContent,
@@ -294,12 +295,12 @@ export function buildApiMessageList(input: ApiMessageInput): ApiMessage[] {
     }
   }
   // 舞台局势锚点：资源存量 / 压力档位 / 场上筹码（代码抽取 + 辅助模型刷新的产物）
-  if (profile.baseId !== null && input.stageState) {
+  if (input.stageState) {
     const stageAnchor = buildStageAnchor(input.stageState);
     if (stageAnchor) pushSystem("局势状态", stageAnchor);
   }
   // 角色状态锚点：只注入最近在场的最多两人，避免六人齐上
-  if (profile.baseId !== null && input.sessionStates.length > 0) {
+  if (input.sessionStates.length > 0) {
     const recentBlob = [...hist.slice(-6).map((m) => m.content), input.lastUserContent].join("\n");
     let present = input.sessionStates.filter((s) => recentBlob.includes(s.name));
     if (present.length === 0) present = input.sessionStates.slice(0, 2);

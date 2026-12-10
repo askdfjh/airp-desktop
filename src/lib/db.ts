@@ -335,6 +335,7 @@ const MIGRATIONS: Migration[] = [
     up: async (d) => {
       await tryAlter(d, `ALTER TABLE sessions ADD COLUMN webSearchOn INTEGER;`);
       await tryAlter(d, `ALTER TABLE sessions ADD COLUMN stylePresetId TEXT;`);
+      await tryAlter(d, `ALTER TABLE sessions ADD COLUMN worldBookId TEXT;`);
     },
   },
   {
@@ -461,6 +462,7 @@ interface SessionRow {
   sessionEntries?: string | null;
   webSearchOn?: number | null;
   stylePresetId?: string | null;
+  worldBookId?: string | null;
   genre?: string | null;
 }
 
@@ -506,6 +508,7 @@ function rowToSession(r: SessionRow): Session {
     sessionEntries: parseSessionEntries(r.sessionEntries),
     webSearchOn: r.webSearchOn === null || r.webSearchOn === undefined ? undefined : Number(r.webSearchOn) === 1,
     stylePresetId: r.stylePresetId ?? null,
+    worldBookId: r.worldBookId ?? null,
     genre: r.genre ?? null,
   };
 }
@@ -573,7 +576,7 @@ function rowToMessage(r: MessageRow): Message {
 export async function loadSessions(): Promise<Session[]> {
   console.log("[db] loadSessions...");
   const rows = await getDb().select<SessionRow[]>(
-    "SELECT id, title, systemPrompt, providerId, model, thinkingEnabled, thinkingLevel, createdAt, updatedAt, deleted, deletedAt, kind, summaryUpdatedAt, summaryCount, lastSummarizedMessageId, chainId, chainIndex, parentId, locked, formatEnabled, webSearchOn, stylePresetId, genre FROM sessions WHERE deleted = 0 ORDER BY updatedAt DESC;"
+    "SELECT id, title, systemPrompt, providerId, model, thinkingEnabled, thinkingLevel, createdAt, updatedAt, deleted, deletedAt, kind, summaryUpdatedAt, summaryCount, lastSummarizedMessageId, chainId, chainIndex, parentId, locked, formatEnabled, webSearchOn, stylePresetId, worldBookId, genre FROM sessions WHERE deleted = 0 ORDER BY updatedAt DESC;"
   );
   console.log("[db] loadSessions returned", rows.length, "rows");
   return rows.map(rowToSession);
@@ -607,8 +610,8 @@ export async function loadSessionHeavyFields(id: string): Promise<SessionHeavyFi
 export async function insertSession(s: Session): Promise<void> {
   console.log("[db] insertSession", s.id, s.title);
   await getDb().execute(
-    "INSERT INTO sessions (id, title, systemPrompt, providerId, model, thinkingEnabled, thinkingLevel, createdAt, updatedAt, kind, contextSummary, summaryUpdatedAt, summaryCount, lastSummarizedMessageId, chainId, chainIndex, parentId, locked, archive, contextIndex, formatEnabled, sessionEntries, webSearchOn, stylePresetId, genre) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25);",
-    [s.id, s.title, s.systemPrompt, s.providerId, s.model, s.thinkingEnabled ? 1 : 0, s.thinkingLevel ?? (s.thinkingEnabled ? "auto" : "off"), s.createdAt, s.updatedAt, s.kind === "blank" ? "blank" : "adventure", s.contextSummary ?? "", s.summaryUpdatedAt ?? null, s.summaryCount ?? 0, s.lastSummarizedMessageId ?? null, s.chainId ?? null, s.chainIndex ?? null, s.parentId ?? null, s.locked ? 1 : 0, s.archive ?? null, s.contextIndex ?? null, s.formatEnabled ? 1 : 0, s.sessionEntries ? JSON.stringify(s.sessionEntries) : "[]", s.webSearchOn === undefined ? null : s.webSearchOn ? 1 : 0, s.stylePresetId ?? null, s.genre ?? null]
+    "INSERT INTO sessions (id, title, systemPrompt, providerId, model, thinkingEnabled, thinkingLevel, createdAt, updatedAt, kind, contextSummary, summaryUpdatedAt, summaryCount, lastSummarizedMessageId, chainId, chainIndex, parentId, locked, archive, contextIndex, formatEnabled, sessionEntries, webSearchOn, stylePresetId, worldBookId, genre) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26);",
+    [s.id, s.title, s.systemPrompt, s.providerId, s.model, s.thinkingEnabled ? 1 : 0, s.thinkingLevel ?? (s.thinkingEnabled ? "auto" : "off"), s.createdAt, s.updatedAt, s.kind === "blank" ? "blank" : "adventure", s.contextSummary ?? "", s.summaryUpdatedAt ?? null, s.summaryCount ?? 0, s.lastSummarizedMessageId ?? null, s.chainId ?? null, s.chainIndex ?? null, s.parentId ?? null, s.locked ? 1 : 0, s.archive ?? null, s.contextIndex ?? null, s.formatEnabled ? 1 : 0, s.sessionEntries ? JSON.stringify(s.sessionEntries) : "[]", s.webSearchOn === undefined ? null : s.webSearchOn ? 1 : 0, s.stylePresetId ?? null, s.worldBookId ?? null, s.genre ?? null]
   );
 }
 
@@ -685,7 +688,7 @@ export async function hardDeleteSession(id: string): Promise<void> {
   await deleteSessionCascade(id);
 }
 
-const SESSION_FIELDS = ["title", "systemPrompt", "providerId", "model", "thinkingEnabled", "thinkingLevel", "kind", "updatedAt", "contextSummary", "summaryUpdatedAt", "summaryCount", "lastSummarizedMessageId", "chainId", "chainIndex", "parentId", "locked", "archive", "contextIndex", "formatEnabled", "sessionEntries", "webSearchOn", "stylePresetId", "genre"] as const;
+const SESSION_FIELDS = ["title", "systemPrompt", "providerId", "model", "thinkingEnabled", "thinkingLevel", "kind", "updatedAt", "contextSummary", "summaryUpdatedAt", "summaryCount", "lastSummarizedMessageId", "chainId", "chainIndex", "parentId", "locked", "archive", "contextIndex", "formatEnabled", "sessionEntries", "webSearchOn", "stylePresetId", "worldBookId", "genre"] as const;
 type SessionUpdateField = (typeof SESSION_FIELDS)[number];
 
 const SESSION_BOOL_FIELDS = new Set(["locked", "thinkingEnabled", "formatEnabled"]);

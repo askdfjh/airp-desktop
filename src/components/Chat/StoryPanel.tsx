@@ -7,6 +7,7 @@ import { useWorldStore } from "@/stores/worldStore";
 import { useGenerationStore } from "@/stores/generationStore";
 import { useSessionStore, ensureSessionHydrated } from "@/stores/sessionStore";
 import { useUIStore } from "@/stores/uiStore";
+import { bookForSession, sessionProfile } from "@/lib/sessionProfile";
 import { Drawer, TabIndicator } from "@/components/motion";
 import { resolveAutoStyleForSession } from "@/lib/styleMatcher";
 
@@ -38,7 +39,10 @@ export function StoryPanel({
   const tabsRef = useRef<HTMLDivElement | null>(null);
   const [cast, setCast] = useState<CastItem[]>([]);
   const [castOpen, setCastOpen] = useState<string | null>(null);
-  const activeBook = useWorldStore((s) => s.activeBook);
+  // 显示会话自己的规则书（0.3.5：每个故事一套底座，不再跟随全局）
+  const books = useWorldStore((s) => s.books);
+  const globalBook = useWorldStore((s) => s.activeBook);
+  const activeBook = bookForSession(sessionProfile(session, globalBook?.id ?? null), books, globalBook);
   const selectedWorldName = useUIStore((s) => s.selectedWorldName);
   const playerName = useUIStore((s) => s.playerName);
   const presets = useGenerationStore((s) => s.presets);

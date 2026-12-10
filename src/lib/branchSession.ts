@@ -1,6 +1,17 @@
 import type { Session } from "@/types";
 
 /**
+ * 复制会话时底座怎么带：
+ * - 新数据有 worldBookId → 原样继承（"blank" 也继承）
+ * - 旧冒险会话没存底座 → 也保持“没存”，继续跟随全局规则书（否则会被钉死在当时那本书上）
+ * - 旧空白会话 → "blank"
+ */
+export function inheritWorldBookIdOf(source: Session): string | null | undefined {
+  if (source.worldBookId !== undefined) return source.worldBookId;
+  return (source.kind ?? "adventure") === "blank" ? "blank" : undefined;
+}
+
+/**
  * 分支会话的字段规则（规范 UR1）。
  *
  * 从某一卷分支出来的故事线是"另一本书"，不是原书的下一卷：
@@ -19,8 +30,11 @@ export function branchSessionFields(source: Session, newId: string, now: number)
     thinkingEnabled: source.thinkingEnabled,
     thinkingLevel: source.thinkingLevel ?? (source.thinkingEnabled ? "auto" : "off"),
     kind: source.kind,
-    // 规范 UR5：分支继承原故事的题材名，书架仍能显示
+    // 分支继承原故事的题材名，书架仍能显示
     genre: source.genre ?? null,
+    // 三个设置跟着会话走（0.3.5：不再依赖全局）
+    worldBookId: inheritWorldBookIdOf(source),
+    stylePresetId: source.stylePresetId ?? null,
     contextSummary: source.contextSummary,
     summaryUpdatedAt: source.summaryUpdatedAt,
     summaryCount: source.summaryCount,

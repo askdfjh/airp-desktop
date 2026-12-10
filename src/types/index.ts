@@ -162,6 +162,8 @@ export interface Session {
   webSearchOn?: boolean;
   /** 本会话文风预设 id（规范 UI4-1）；null/undefined 表示"自动匹配"，用全局 preset */
   stylePresetId?: string | null;
+  /** 本会话底座规则书 id（0.3.5 会话合一）：null/undefined = 旧数据（冒险跟随全局、空白按 blank）；"blank" = 空白 */
+  worldBookId?: string | null;
   /** 开局题材名（规范 UR5：书架显示「题材 · N 卷 · 时间」；旧数据为空） */
   genre?: string | null;
 }

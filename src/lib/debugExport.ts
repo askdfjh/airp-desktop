@@ -2,7 +2,7 @@ import { useSessionStore } from "@/stores/sessionStore";
 import { useProviderStore } from "@/stores/providerStore";
 import { useWorldStore } from "@/stores/worldStore";
 import { useGenerationStore } from "@/stores/generationStore";
-import { sessionProfile } from "@/lib/sessionProfile";
+import { bookForSession, sessionProfile } from "@/lib/sessionProfile";
 import { useUIStore } from "@/stores/uiStore";
 import { usePromptInjectionStore } from "@/stores/promptInjectionStore";
 import { loadMessages, loadSessionCharacterCards, loadCharacterStates, loadStageState } from "@/lib/db";
@@ -59,7 +59,7 @@ export async function buildRequestPreview(): Promise<{
   const resend = hist.length > 0 && hist[hist.length - 1].role === "user";
   const historySource = resend ? hist.slice(0, -1) : hist;
   const lastUserContent = resend ? String(hist[hist.length - 1].content ?? "") : "(用户最新消息)";
-  const profile = sessionProfile(session, null);
+  const profile = sessionProfile(session, useWorldStore.getState().activeBook?.id ?? null);
 
   const labeled: { source: string; content: string }[] = [];
   let messages: ApiMessage[] = [];
@@ -81,7 +81,8 @@ export async function buildRequestPreview(): Promise<{
       lastUserContent,
       toolHint: toolsOnForSession(session.id),
       fallbackSession: session,
-      activeWorldBook: useWorldStore.getState().activeBook,
+      activeWorldBook: bookForSession(profile,
+        useWorldStore.getState().books, useWorldStore.getState().activeBook),
       activeGenPreset: gen.activePresetId === "none" ? undefined : gen.presets.find((p) => p.id === gen.activePresetId) || gen.presets[0],
       activeInjections: injections,
       sessionCards: cardRows.map((r) => ({

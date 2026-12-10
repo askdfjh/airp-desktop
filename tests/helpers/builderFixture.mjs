@@ -150,6 +150,36 @@ const SESSIONS = {
     kind: "blank",
     formatEnabled: true,
   },
+  // 0.3.5 起的新形态：故事带底座、文风设成空白
+  adventureBlankStyle: {
+    id: "sess-adventure-blank-style",
+    title: "冒险·文风空白",
+    systemPrompt: "你是故事叙述者。",
+    providerId: "p",
+    model: "m",
+    thinkingEnabled: false,
+    createdAt: 1,
+    updatedAt: 2,
+    kind: "adventure",
+    worldBookId: "book-fixture",
+    stylePresetId: "blank",
+    genre: "仙侠",
+  },
+  // 聊天挂上底座（U4 入口；这里先验请求）
+  chatWithBase: {
+    id: "sess-chat-with-base",
+    title: "聊天·挂底座",
+    systemPrompt: "",
+    providerId: "p",
+    model: "m",
+    thinkingEnabled: false,
+    createdAt: 1,
+    updatedAt: 2,
+    kind: "blank",
+    worldBookId: "book-fixture",
+    stylePresetId: "blank",
+    formatEnabled: false,
+  },
 };
 
 const CASES = ["adventure", "blank", "blankFormat"];
