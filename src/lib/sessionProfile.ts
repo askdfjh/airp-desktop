@@ -36,7 +36,8 @@ type ProfileSource = Pick<Session, "kind" | "stylePresetId" | "formatEnabled"> &
 export function sessionProfile(s: ProfileSource | null | undefined, globalActiveBookId: string | null): SessionProfile {
   const kind = s?.kind ?? "adventure";
   const styleId = s?.stylePresetId ?? null;
-  const styleBlank = kind === "blank" || styleId === BLANK_ID;
+  // 文风空白只由文风字段决定（聊天也能挂文风）；字段缺失的旧聊天（没跑 v12 迁移的数据）仍按空白兜底
+  const styleBlank = styleId === BLANK_ID || (kind === "blank" && styleId === null);
   const ownBase = s?.worldBookId ?? null;
   const legacyNoBase = ownBase === null;
   const formatFlag = s?.formatEnabled;

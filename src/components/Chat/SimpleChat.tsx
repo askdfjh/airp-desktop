@@ -126,9 +126,9 @@ export function SimpleChat() {
     };
   }, [commitDeleteMessages, activeSession?.id]);
 
-  // 会话设置统一走 profile（U1/U3）：isBlank 只影响文案与建议，排版由 format 决定
+  // 会话身份（分类展示）只看 kind：isChat 决定文案、改名范围、新手提示；排版由 format 决定
   const profile = sessionProfile(activeSession, null);
-  const isBlank = profile.styleBlank;
+  const isChat = (activeSession?.kind ?? "adventure") === "blank";
   const hasFormat = profile.format;
   // 正文基础字号：novel 原样、chat 由 MessageBody 自己 −2
   const baseFontSize = FONT_SIZE_MAP[messageFontSize] || 15;
@@ -178,13 +178,13 @@ export function SimpleChat() {
   // UI6-2：AI 写完开局后，首次进入时依次提示推荐 / 故事设定 / 重写
   useEffect(() => {
     if (chatTipsSeen || tipStep >= 0) return;
-    if (!onChatRoute || isBlank || loadingMessages || openingPending || streaming) return;
+    if (!onChatRoute || isChat || loadingMessages || openingPending || streaming) return;
     if (!hasVisibleWriting) return;
     // 没有推荐可指向时，从“故事设定”开始
     const first = suggestions.length > 0 ? 0 : 1;
     const t = window.setTimeout(() => setTipStep(first), 700);
     return () => window.clearTimeout(t);
-  }, [chatTipsSeen, tipStep, onChatRoute, isBlank, loadingMessages, openingPending, streaming, hasVisibleWriting, suggestions.length]);
+  }, [chatTipsSeen, tipStep, onChatRoute, isChat, loadingMessages, openingPending, streaming, hasVisibleWriting, suggestions.length]);
 
   const finishChatTips = () => {
     setTipStep(-1);
@@ -253,7 +253,7 @@ export function SimpleChat() {
   const thinkingLevel = normalizeThinkingLevel(activeSession?.thinkingLevel ?? activeSession?.thinkingEnabled ?? true);
   const webSearchOn = activeSession
     ? activeSession.webSearchOn === undefined || activeSession.webSearchOn === null
-      ? isBlank
+      ? isChat
       : !!activeSession.webSearchOn
     : ui.webSearchOn;
 
@@ -461,7 +461,7 @@ export function SimpleChat() {
     const files = attachments.filter((a) => a.type === "file").map((a) => ({ name: a.name, content: a.dataUrl }));
     if (!text && images.length === 0 && files.length === 0) return;
     // 自由聊天自动标题（规范 UI4-8）：第一条用户消息发出后，把默认标题改成前 16 个字
-    if (isBlank && messages.filter((m) => m.role === "user").length === 0) {
+    if (isChat && messages.filter((m) => m.role === "user").length === 0) {
       const t = activeSession.title.trim();
       if (!t || t === "新的聊天" || t === "新聊天" || t === "空白会话") {
         const next = (text || "带附件的一次聊天").slice(0, 16);
@@ -486,7 +486,7 @@ export function SimpleChat() {
     if (!activeSession) return;
     const v = renameValue.trim();
     if (!v) return;
-    if (!isBlank && group && group.volumes.length > 1) renameGroup(group.key, v);
+    if (!isChat && group && group.volumes.length > 1) renameGroup(group.key, v);
     else rename(activeSession.id, v);
     setRenameOpen(false);
   };
@@ -616,7 +616,7 @@ export function SimpleChat() {
       <ChatHeader
         session={activeSession}
         volumes={volumes}
-        isBlank={isBlank}
+        isChat={isChat}
         onBack={() => setSimpleRoute("home")}
         onRenameRequest={() => {
           setRenameValue(activeSession.title);
@@ -636,7 +636,7 @@ export function SimpleChat() {
         onRename={() => { setReadingOpen(false); setRenameValue(activeSession.title); setRenameOpen(true); }}
         onExport={() => { setReadingOpen(false); void handleExport(); }}
         onDelete={() => { setReadingOpen(false); setDeleting(true); }}
-        isBlank={isBlank}
+        isChat={isChat}
       />
 
       {compressing && (
@@ -657,7 +657,7 @@ export function SimpleChat() {
 
           {!loadingMessages && visible.length === 0 && !openingActive && (
             <div className="nx-chat-empty">
-              {isBlank ? (
+              {isChat ? (
                 <>
                   <h2>{FREE_CHAT_EMPTY_TITLE}</h2>
                   <p>{FREE_CHAT_EMPTY_SUB}</p>
@@ -899,7 +899,7 @@ export function SimpleChat() {
         </div>
       </div>
 
-      {longStoryHint && longStoryHint.sessionId === activeSession.id && !isBlank && !compressing && (
+      {longStoryHint && longStoryHint.sessionId === activeSession.id && hasFormat && !compressing && (
         <div className="nx-longtip">
           <span>故事很长了，要不要把前面的剧情整理成新的一卷？（整理时会记住剧情，原来的这一卷会变成只读）</span>
           <div className="nx-longtip-ops">
@@ -945,7 +945,7 @@ export function SimpleChat() {
       )}
 
       <Composer
-        isBlank={isBlank}
+        isChat={isChat}
         value={input}
         onChange={setInput}
         onSend={handleSend}

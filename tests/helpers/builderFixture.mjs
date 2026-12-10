@@ -182,7 +182,7 @@ const SESSIONS = {
   },
 };
 
-const CASES = ["adventure", "blank", "blankFormat"];
+const CASES = ["adventure", "blank", "blankFormat", "adventureBlankStyle", "chatWithBase"];
 
 async function seedStores(caseName) {
   const { useSessionStore } = await import("../../src/stores/sessionStore.ts");

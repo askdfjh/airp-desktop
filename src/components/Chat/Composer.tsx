@@ -21,7 +21,7 @@ const THINKING_LABEL: Record<ThinkingLevel, string> = {
  * 图片/文件/联网收进「+」菜单；图片与文件复用 AttachmentPicker 的选择与压缩逻辑。
  */
 export function Composer({
-  isBlank,
+  isChat,
   value,
   onChange,
   onSend,
@@ -41,7 +41,7 @@ export function Composer({
   readOnlyVolume,
   onGoLatest,
 }: {
-  isBlank: boolean;
+  isChat: boolean;
   value: string;
   onChange: (v: string) => void;
   onSend: () => void;
@@ -190,7 +190,7 @@ export function Composer({
             <span className="nx-plusitem-note">当前模型不支持工具调用</span>
           ) : (
             <span className="nx-plusitem-note">
-              {isBlank ? "回答最新的问题时会用到" : "写故事时一般不需要"}
+              {isChat ? "回答最新的问题时会用到" : "写故事时一般不需要"}
             </span>
           )}
         </span>

@@ -95,7 +95,8 @@ export function FunctionBar({ mode = "adventure", historyTokens = 0, messageCoun
   );
   const brainWrapRef = useRef<HTMLDivElement>(null);
   const profile = sessionProfile(activeSession, activeWorldBookId);
-  const isBlank = mode === "blank" || profile.styleBlank;
+  // 会话身份只看 kind（mode 由父组件按 kind 传入），文风空白不再代表「是聊天」
+  const isChat = mode === "blank";
   // 文本格式开启：由会话的「排版」决定（旧数据里冒险会话恒开，空白会话看 formatEnabled）
   const hasFormat = profile.format;
   // 上下文占用百分比（按当前模型的上下文窗口计算）
@@ -152,7 +153,7 @@ export function FunctionBar({ mode = "adventure", historyTokens = 0, messageCoun
 
   // 文风预设切换（与设置面板同源，实时生效）
   const handleStyleSelect = (id: string) => {
-    if (isBlank) return;
+    if (isChat) return;
     setActivePreset(activePresetId === id ? "none" : id);
     const next = presets.find((p) => p.id === id);
     showToast(activePresetId === id ? "文风已关闭" : `已切换文风：${next?.name ?? ""}`);
@@ -239,7 +240,7 @@ export function FunctionBar({ mode = "adventure", historyTokens = 0, messageCoun
         </div>
 
         {/* 文风切换：空白会话保持纯对话，不显示/注入文风预设 */}
-        {!isBlank && (
+        {!isChat && (
           <div ref={chipRefs.style} style={{ position: "relative" }}>
             <button
               className={"seed-func-chip" + (activePreset ? "" : " seed-func-chip--muted")}
@@ -300,7 +301,7 @@ export function FunctionBar({ mode = "adventure", historyTokens = 0, messageCoun
         </button>
 
         {/* 章节排版开关：仅空白会话显示（开启后仅启用章节分隔线）；冒险会话固定格式排版，不显示 */}
-        {isBlank && (
+        {isChat && (
           <button
             className={"seed-func-btn" + (hasFormat ? " seed-func-btn--active" : "")}
             disabled={compressing}
@@ -314,7 +315,7 @@ export function FunctionBar({ mode = "adventure", historyTokens = 0, messageCoun
         )}
 
         {/* World info：空白会话不显示世界规则入口 */}
-        {!isBlank && (
+        {!isChat && (
           <button ref={worldBtnRef} className={"seed-func-btn" + (showWorldInfo ? " seed-func-btn--active" : "")} disabled={compressing} data-tooltip="世界信息" onClick={() => { setOpenMenu(null); setShowWorldInfo((v) => !v); }}>
             <NarraWorldInfo size={16} />
           </button>
@@ -376,7 +377,7 @@ export function FunctionBar({ mode = "adventure", historyTokens = 0, messageCoun
                 ))}
               </>
             )}
-            {renderMenuType === "style" && !isBlank && (
+            {renderMenuType === "style" && !isChat && (
               <>
                 {presets.map((p) => {
                   const act = p.id === activePresetId;
@@ -466,7 +467,7 @@ export function FunctionBar({ mode = "adventure", historyTokens = 0, messageCoun
       <SearchPanel open={showSearch} onClose={() => setShowSearch(false)} />
 
       {/* World info panel (read-only) */}
-      {!isBlank && (
+      {!isChat && (
         <WorldInfoPanel open={showWorldInfo} anchorRef={worldBtnRef} onClose={() => setShowWorldInfo(false)} />
       )}
     </>

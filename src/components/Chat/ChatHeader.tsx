@@ -16,7 +16,7 @@ export interface HeaderVolume {
 export function ChatHeader({
   session,
   volumes,
-  isBlank,
+  isChat,
   onBack,
   onRenameRequest,
   onSwitchVolume,
@@ -25,7 +25,7 @@ export function ChatHeader({
 }: {
   session: Session;
   volumes: HeaderVolume[];
-  isBlank: boolean;
+  isChat: boolean;
   onBack: () => void;
   onRenameRequest: () => void;
   onSwitchVolume: (id: string) => void;
@@ -36,7 +36,7 @@ export function ChatHeader({
   const [volOpen, setVolOpen] = useState(false);
   const volBtnRef = useRef<HTMLButtonElement>(null);
   const volumeNo = session.chainIndex && session.chainIndex > 0 ? session.chainIndex : 1;
-  const hasVolumes = !isBlank && volumes.length > 1;
+  const hasVolumes = !isChat && volumes.length > 1;
 
   return (
     <div className="nx-chat-head">
@@ -56,11 +56,11 @@ export function ChatHeader({
         {/* 标题层绝对居中：左右两侧图标数量不同，用 flex 居中会整体偏左 */}
         <div className="nx-chat-head-title">
           <button type="button" className="nx-chat-title" data-vt-chat="title" onClick={onRenameRequest} title="点击重命名">
-            {session.title || (isBlank ? "新的聊天" : "未命名故事")}
+            {session.title || (isChat ? "新的聊天" : "未命名故事")}
           </button>
-          {(isBlank || hasVolumes) && (
+          {(isChat || hasVolumes) && (
             <div className="nx-chat-sub">
-              {isBlank ? (
+              {isChat ? (
                 <span>自由聊天</span>
               ) : (
                 <button

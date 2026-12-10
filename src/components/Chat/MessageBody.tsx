@@ -53,7 +53,8 @@ export function MessageBody({
     ? `nx-msg-text ${mode === "novel" ? "nx-msg-text--serif" : "nx-msg-text--sans"}`
     : undefined;
 
-  const blocks = useMemo(() => (streaming ? splitStreamBlocks(text) : []), [streaming, text]);
+  // 切块用原文：转义是渲染期的事，正在写的那一块显示原文才不会露出 `1\.`、`\---` 这类反斜杠
+  const blocks = useMemo(() => (streaming ? splitStreamBlocks(content) : []), [streaming, content]);
 
   if (!streaming) {
     return (
@@ -66,17 +67,23 @@ export function MessageBody({
   const liveIndex = blocks.length - 1;
   return (
     <div className={className} style={size ? { fontSize: size } : undefined}>
-      {blocks.map((block, i) =>
-        i === liveIndex ? (
-          // 正在写的那一块按纯文本显示：流式每帧都在变，不必每帧重新解析 Markdown，
-          // 顺带解决「代码围栏没闭合先闪成半截代码块」的问题
+      {blocks.map((block, i) => {
+        const raw = block.text;
+        const escaped = mode === "novel" ? escapeNovelMarkers(raw) : raw;
+        if (i !== liveIndex) {
+          return <FrozenChunk key={`frozen-${i}`} content={escaped} mode={mode} highlight={highlight} />;
+        }
+        // 正在写的那一块：novel 按纯文本显示（不转义，也不必每帧解析 Markdown，
+        // 顺带避免代码围栏没闭合时闪成半截代码块）；chat 按 Markdown 渲染，
+        // 否则会先看到一堆 `**`、`###` 再跳变
+        return mode === "novel" ? (
           <div key={`live-${i}`} className="nx-stream-plain">
-            {block.text}
+            {raw}
           </div>
         ) : (
-          <FrozenChunk key={`frozen-${i}`} content={block.text} mode={mode} highlight={highlight} />
-        )
-      )}
+          <MarkdownChunk key={`live-${i}`} content={raw} mode={mode} highlight={highlight} />
+        );
+      })}
     </div>
   );
 }

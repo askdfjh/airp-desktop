@@ -1016,7 +1016,8 @@ export function useChat() {
         const profile = sessionProfile(session, activeWorldBook?.id ?? null);
         const sessionBook = bookForSession(profile, worldBooks, activeWorldBook);
         // 长故事检查（不拦截发送）：提示阈值起挂提示条，自动阈值记一笔"本轮结束后自动整理"；只有正在整理时才放弃本次发送
-        if (profile.baseId !== null && maybePromptCompress(sessionId, messagesRef.current)) return;
+        // 跟提示条一样按「排版」判断（计划第 1 节）：故事把底座设成空白也要能整理成新卷
+        if (profile.format && maybePromptCompress(sessionId, messagesRef.current)) return;
       if (useUIStore.getState().compressing) return;
 
       // 随机世界事件（插件开关，默认关闭）：每经过 4 条 user 消息尝试一次。

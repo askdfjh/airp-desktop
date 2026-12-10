@@ -5,6 +5,7 @@ import { PRESET_WORLD_BOOKS } from "./preset_worldbooks";
 import { logError } from "./appLog";
 import { normalizePromptInjection } from "./promptInjectionConfig.ts";
 import { parseThinkingLevel } from "./thinkingParams";
+import { normalizeLegacySessionRow } from "./legacySessionRow";
 
 /** initDb 的可选挂载点：工具层不依赖 UI，通知由调用方注入 */
 export interface InitDbOptions {
@@ -415,6 +416,14 @@ const MIGRATIONS: Migration[] = [
     description: "0.3.5 会话合一：故事会话的排版开关写成开（以前这个列对故事不起作用）",
     up: async (d) => {
       await d.execute(`UPDATE sessions SET formatEnabled = 1 WHERE kind = 'adventure';`);
+    },
+  },
+  {
+    version: 12,
+    description: "0.3.5 会话合一：旧聊天会话的底座/文风写成显式空白（文风不再被聊天身份锁死）",
+    up: async (d) => {
+      await d.execute(`UPDATE sessions SET stylePresetId = 'blank' WHERE kind = 'blank' AND stylePresetId IS NULL;`);
+      await d.execute(`UPDATE sessions SET worldBookId = 'blank' WHERE kind = 'blank' AND worldBookId IS NULL;`);
     },
   },
 ];
@@ -2184,6 +2193,22 @@ function normalizeSettingValue(col: string, v: unknown): string | number | null 
 
 /* ---------- 兼容导入 helper ---------- */
 
+// 归一化函数本体在 lib/legacySessionRow（纯函数，单测直接跑）；这里转出去给老调用点用
+export { normalizeLegacySessionRow } from "./legacySessionRow";
+
+/** 交给 Rust 事务写入前，统一把旧格式的会话行补齐（备份恢复 / 会话导入 / WebDAV 合并三条路共用） */
+function normalizeRestorePayload<T extends { conversations?: ConversationsSnapshot }>(payload: T): T {
+  const sessions = payload.conversations?.sessions;
+  if (!sessions || sessions.length === 0) return payload;
+  return {
+    ...payload,
+    conversations: {
+      ...(payload.conversations as ConversationsSnapshot),
+      sessions: sessions.map(normalizeLegacySessionRow),
+    },
+  };
+}
+
 const SQL_QUOTED_COLS = new Set(["key", "order", "position", "value", "constant", "selective", "disable"]);
 function sqlColName(c: string): string {
   return SQL_QUOTED_COLS.has(c) ? `"${c}"` : c;
@@ -2360,7 +2385,7 @@ const MAX_SQL_VARS = 900;
 async function syncMerge(payload: BackupRestorePayload): Promise<Record<string, number>> {
   const summary = await invoke<{ affected_rows?: number; tables?: Record<string, number> }>(
     "backup_import_transaction",
-    { payload, mode: "sync" },
+    { payload: normalizeRestorePayload(payload), mode: "sync" },
   );
   return summary?.tables ?? {};
 }
@@ -2406,7 +2431,7 @@ export interface BackupRestorePayload {
 
 /** 备份恢复只调用专用 Rust 命令：表/列白名单、参数化写入和整库事务均由 Rust 实施。 */
 export async function restoreBackupData(payload: BackupRestorePayload): Promise<void> {
-  await invoke("backup_import_transaction", { payload });
+  await invoke("backup_import_transaction", { payload: normalizeRestorePayload(payload) });
 }
 
 /* ---------- 对话数据快照（全量备份用） ---------- */

@@ -1,7 +1,7 @@
 import type { Message, Session, SessionEntry } from "@/types";
 import { streamChat } from "@/providers";
 import { loadMessages, hardDeleteSession, copyCharacterStates } from "./db";
-import { sessionProfile } from "./sessionProfile";
+import { bookForSession, sessionProfile } from "./sessionProfile";
 import { extractCharacters, saveExtractedCharacters, estimateTokens, type ExtractedCharacterInfo } from "./characterExtract";
 import { extractSessionEntries, mergeSessionEntries } from "./sessionEntryExtract";
 import { useProviderStore } from "@/stores/providerStore";
@@ -560,7 +560,8 @@ export async function runCompression(targetSessionId?: string): Promise<Compress
       messages,
       playerCharacterName: useUIStore.getState().selectedCharacterName ?? undefined,
       worldBookName: useUIStore.getState().selectedWorldName ?? undefined,
-      worldBookId: ws.activeBook?.id ?? null,
+      worldBookId:
+        bookForSession(sessionProfile(session, ws.activeBook?.id ?? null), ws.books, ws.activeBook)?.id ?? null,
       provider: { model: ps.activeModel, baseUrl: provider.baseUrl, apiKey: provider.apiKey },
       signal: ac.signal,
       onStage: (stage) => useUIStore.getState().setCompressStage(stage),

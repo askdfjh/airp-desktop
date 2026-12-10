@@ -83,9 +83,9 @@ function ClassicDialogue() {
     return unregister;
   }, []);
 
-  // 会话设置统一走 profile（U1）：空白会话（文风空白）用普通对话排版，冒险会话用小说排版
+  // 会话身份（分类展示）只看 kind：聊天会话用对话文案，故事会话用小说文案；排版由 format 决定
   const profile = sessionProfile(activeSession, activeWorldBookId);
-  const isBlank = profile.styleBlank;
+  const isChat = (activeSession?.kind ?? "adventure") === "blank";
   // 格式可用：由会话的「排版」决定（旧数据里冒险会话恒开，空白会话看 formatEnabled）
   const hasFormat = profile.format;
 
@@ -429,7 +429,7 @@ function ClassicDialogue() {
       setOpeningDone(true);
     }
   }, [allVisible, streaming]);
-  const openingActive = !isBlank && !!openingMsg && !openingDone;
+  const openingActive = !isChat && !!openingMsg && !openingDone;
   const assistantStarted = openingActive && !!lastAssistantMsg?.content;
 
   // 回复等待计时：流式且尚无正文时点点点旁显示读秒（思考模式显示「规划中」）；完成/中断即停止
@@ -505,7 +505,7 @@ function ClassicDialogue() {
       ro.disconnect();
       window.removeEventListener("resize", check);
     };
-  }, [lastAssistantMsg?.content, lastAssistantMsg?.sceneAnalysis, isBlank]);
+  }, [lastAssistantMsg?.content, lastAssistantMsg?.sceneAnalysis, isChat]);
 
   // 新场景内容到来时，重新允许自动折叠判断
   useEffect(() => {
@@ -607,7 +607,7 @@ function ClassicDialogue() {
 
       {/* 场景信息条（顶部，一行自适应：放得下直接显示，放不下折叠；仅格式分析可用时显示） */}
       {/* 场景信息条（顶部，一行自适应：放得下直接显示，放不下折叠；仅冒险会话显示，空白格式会话不启用场景条） */}
-      {!isBlank && visibleMessages.length > 0 && (hasSceneAnalysis || analysisPending) && (
+      {!isChat && visibleMessages.length > 0 && (hasSceneAnalysis || analysisPending) && (
         <div className="seed-scene-bar">
           <div className="seed-scene-measure" aria-hidden="true">
             <SceneInfoBar innerRef={sceneMeasureRef} scene={sceneInfo} streaming={false} />
@@ -791,7 +791,7 @@ function ClassicDialogue() {
               }
               // Assistant message：首段加 drop-cap class
               const isStreaming = streaming && msg === lastMsg && msg.role === "assistant";
-              const isDropCap = !isBlank && msg.id === firstAssistantId;
+              const isDropCap = !isChat && msg.id === firstAssistantId;
               if (editingId === msg.id) {
                 return (
                   <div key={msg.id} className="seed-edit-block" style={{ animationDelay: `${Math.min(idx * 0.05, 0.5)}s` }}>
@@ -929,9 +929,9 @@ function ClassicDialogue() {
           {/* Empty state */}
           {!openingActive && visibleMessages.length === 0 && (
             <div style={{ textAlign: "center", padding: "80px 0", color: "var(--seed-muted)" }}>
-              <p style={{ fontSize: 16, marginBottom: 8 }}>{isBlank ? "开始对话" : "故事即将开始"}</p>
+              <p style={{ fontSize: 16, marginBottom: 8 }}>{isChat ? "开始对话" : "故事即将开始"}</p>
               <p style={{ fontSize: 14, opacity: 0.7 }}>
-                {isBlank ? "输入你的问题，开始交流" : "输入你的第一句话，开启冒险之旅"}
+                {isChat ? "输入你的问题，开始交流" : "输入你的第一句话，开启冒险之旅"}
               </p>
             </div>
           )}
@@ -950,7 +950,7 @@ function ClassicDialogue() {
         }}
       >
         {/* 长故事提示条（约 65% 起，不拦截发送）：整理成新的一卷 / 以后再说 */}
-        {longStoryHintForThis && !isBlank && !compressing && (
+        {longStoryHintForThis && hasFormat && !compressing && (
           <div className="nx-longtip">
             <span>故事很长了，要不要把前面的剧情整理成新的一卷？（整理时会记住剧情，原会话只读）</span>
             <div className="nx-longtip-ops">
@@ -980,7 +980,7 @@ function ClassicDialogue() {
 
         {/* 对话推荐条（输入框上方，可折叠）：与输入区同属底部浮层，一起隐藏/显示；
             仅格式分析可用时显示（无分析数据直接隐藏，不做兜底） */}
-        {!isBlank && (suggestions.length > 0 || analysisPending) && (
+        {!isChat && (suggestions.length > 0 || analysisPending) && (
           <div className="seed-suggest-bar">
             <div className="seed-suggest-head" onClick={() => setSuggestBarOpen((v) => !v)}>
               <span className="seed-suggest-head-title">
@@ -1068,7 +1068,7 @@ function ClassicDialogue() {
             </div>
           )}
           
-          <FunctionBar mode={isBlank ? "blank" : "adventure"} historyTokens={historyTokens} messageCount={visibleMessages.length} />
+          <FunctionBar mode={isChat ? "blank" : "adventure"} historyTokens={historyTokens} messageCount={visibleMessages.length} />
         </div>
       </div>
 

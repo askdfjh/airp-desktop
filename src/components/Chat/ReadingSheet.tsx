@@ -18,7 +18,7 @@ export function ReadingSheet({
   onRename,
   onExport,
   onDelete,
-  isBlank,
+  isChat,
 }: {
   open: boolean;
   onClose: () => void;
@@ -28,7 +28,7 @@ export function ReadingSheet({
   onRename: () => void;
   onExport: () => void;
   onDelete: () => void;
-  isBlank: boolean;
+  isChat: boolean;
 }) {
   const messageFontSize = useUIStore((s) => s.messageFontSize);
   const setMessageFontSize = useUIStore((s) => s.setMessageFontSize);
@@ -115,18 +115,18 @@ export function ReadingSheet({
         </div>
 
         <div className="nx-readsheet-ops">
-          {!isBlank && (
+          {!isChat && (
             <button type="button" onClick={onOpenSetup}>故事设定</button>
           )}
-          {!isBlank && (
+          {!isChat && (
             <button type="button" onClick={onNewVolume}>整理成新卷</button>
           )}
           <button type="button" onClick={onRename}>重命名</button>
-          {!isBlank && (
+          {!isChat && (
             <button type="button" onClick={onExport}>导出这个故事</button>
           )}
           <button type="button" className="nx-readsheet-danger" onClick={onDelete}>
-            {isBlank ? "删除这个聊天" : "删除这个故事"}
+            {isChat ? "删除这个聊天" : "删除这个故事"}
           </button>
         </div>
 

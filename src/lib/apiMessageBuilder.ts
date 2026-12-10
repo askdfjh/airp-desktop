@@ -92,7 +92,7 @@ export function buildApiMessageList(input: ApiMessageInput): ApiMessage[] {
     ? `\n\n【输出要求】直接输出故事正文本身。不要输出章节名、场景信息、对话推荐等任何区块标签，不要添加任何格式说明或前后缀。`
     : "";
   // 叙事约束（插件设置页开关，默认关闭）：叙事防护 + 剧情推进，可独立开启
-  if (profile.baseId !== null) {
+  if (profile.format) {
     const ui = useUIStore.getState();
     const guards: string[] = [];
     if (ui.narrativeGuardOn) guards.push(buildNarrativeGuard());
