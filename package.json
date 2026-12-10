@@ -23,6 +23,7 @@
         "@tauri-apps/plugin-clipboard-manager": "^2.5.0",
         "@tauri-apps/plugin-dialog": "^2",
         "@tauri-apps/plugin-fs": "^2",
+        "@tauri-apps/plugin-opener": "^2.7.3",
         "@tauri-apps/plugin-shell": "^2",
         "@tauri-apps/plugin-sql": "^2.4.0",
         "highlight.js": "^11.11.1",

@@ -1,4 +1,5 @@
 import type { ProviderType } from "@/types";
+import { isAndroid } from "./androidBack";
 import { parseCommandError } from "./commandError";
 import { PRESETS } from "./providerPresets";
 
@@ -204,14 +205,28 @@ export function topupUrlOf(providerType: ProviderType | undefined): string | und
 
 /** 用系统浏览器打开外部链接（充值页 / 官网）；失败返回 false，由调用方提示 */
 export async function openExternalUrl(url: string): Promise<boolean> {
+  const target = url?.trim();
+  if (!target) return false;
+
+  // opener 是 Tauri 官方跨平台实现：桌面交给默认浏览器，安卓用 ACTION_VIEW 唤起系统浏览器。
+  try {
+    const { openUrl } = await import("@tauri-apps/plugin-opener");
+    await openUrl(target);
+    return true;
+  } catch {
+    /* 落回下面的旧通道 */
+  }
+
+  // 安卓 WebView 不支持新窗口：window.open 会把进程卡死，这里必须止步，由调用方提示「复制链接」。
+  if (isAndroid) return false;
+
   try {
     const { open } = await import("@tauri-apps/plugin-shell");
-    await open(url);
+    await open(target);
     return true;
   } catch {
     try {
-      window.open(url, "_blank", "noopener,noreferrer");
-      return true;
+      return window.open(target, "_blank", "noopener,noreferrer") !== null;
     } catch {
       return false;
     }
