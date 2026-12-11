@@ -1,8 +1,9 @@
 import { create } from "zustand";
-import type { PeopleState, Session, SessionEntry, ThinkingLevel } from "@/types";
+import type { PeopleState, Session, SessionEntry, StoryArc, ThinkingLevel } from "@/types";
 import { normalizeThinkingLevel } from "@/lib/thinkingParams";
 import { storyGroupKey, storyVolumeNo } from "@/lib/storyGroups";
 import { branchSessionFields, findDuplicateVolumeFixes, inheritWorldBookIdOf } from "@/lib/branchSession";
+import { continuationStoryArc } from "@/lib/storyArc";
 import { defaultPacing, normalizePacing, type PacingState } from "@/lib/pacing";
 import { sessionProfile } from "@/lib/sessionProfile";
 import { useUIStore } from "./uiStore";
@@ -18,7 +19,7 @@ import {
   loadSessionCharacterCards, duplicateCharacterCard, insertMessage, copyStageState,
   type Favorite, type SearchResult,
 } from "@/lib/db";
-import { cleanGenericPeople, normalizePeople } from "@/lib/people";
+import { cleanGenericPeopleWithCards, normalizePeople } from "@/lib/people";
 
 /** 会话大字段加载任务缓存：同一会话并发/重复调用只发一次请求 */
 const hydrateTasks = new Map<string, Promise<void>>();
@@ -107,12 +108,14 @@ interface SessionState {
   setSessionPacing: (id: string, pacing: PacingState) => void;
   /** 人物表（N2）：内存立即更新，写库在后台做 */
   setSessionPeople: (id: string, people: PeopleState) => void;
+  /** 卷记录（N4b）：内存立即更新，写库在后台做 */
+  setSessionStoryArc: (id: string, storyArc: StoryArc) => void;
   branchFromMessage: (sourceId: string, messageId: string) => Promise<boolean>;
   /** 创建续集会话（继承设定 + 复制前卷基线卡 + 写入档案/索引 + 继承临时条目），返回新会话 id */
   /** 创建续集会话（压缩后新卷）。返回新会话 id 与「旧卡 id → 新卡 id」映射（供角色状态迁移） */
   createContinuationSession: (
     source: Session,
-    opts: { archive: string; contextIndex: string; sessionEntries?: SessionEntry[] },
+    opts: { archive: string; contextIndex: string; sessionEntries?: SessionEntry[]; storyArc?: StoryArc },
   ) => Promise<{ id: string; cardIdMap: Array<[string, string]> }>;
   /** 锁定会话（压缩后只读，可分支）；DB 写失败会还原内存并抛出，调用方按失败处理 */
   lockSession: (id: string) => Promise<void>;
@@ -332,10 +335,14 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       // 会话列表被整体替换（含导入备份后重新水合）：旧的大字段加载缓存全部失效，
       // 否则 ensureSessionHydrated 会误以为已加载，导致 archive/摘要/临时条目为空
       // N4a/A4：把「描述词 + 身份」留下的路人从人物表里清掉（玩家锁过的人不动）
+      // N4b/B0：角色卡上的名字永远不被清掉（仅在有可疑名字时读卡）
       for (let i = 0; i < sessions.length; i += 1) {
         const raw = sessions[i].people;
         if (!raw) continue;
-        const cleaned = cleanGenericPeople(normalizePeople(raw));
+        const sessionId = sessions[i].id;
+        const cleaned = await cleanGenericPeopleWithCards(normalizePeople(raw), () =>
+          loadSessionCharacterCards(sessionId).then((list) => list.map((c) => c.name)),
+        );
         if (cleaned.removed.length === 0) continue;
         sessions[i] = { ...sessions[i], people: cleaned.state };
         updateSession(sessions[i].id, { people: cleaned.state }).catch((e) =>
@@ -490,8 +497,8 @@ export const useSessionStore = create<SessionState>((set, get) => ({
         : source.sessionEntries,
       // 叙事节奏：每卷一份，新卷从「熟悉」重新开始，开局叠加设定（重生 / 穿越 / 系统）继承下来
       pacing: defaultPacing((source.chainIndex ?? 1) + 1, normalizePacing(source.pacing).hooks),
-      // 卷纲与人物关系整条故事链共享，续集继承
-      storyArc: source.storyArc,
+      // 卷纲与人物关系整条故事链共享，续集继承；卷记录（N4b）优先用本次整理写出的新记录
+      storyArc: continuationStoryArc(source.storyArc, opts.storyArc),
       people: source.people,
     };
     // 先落库会话再复制基线卡：insertSession 失败时不会留下指向不存在会话的复制卡（回滚也无需清理）
@@ -709,6 +716,16 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     }));
     updateSession(id, { people }).catch((e) =>
       console.error("[db] setSessionPeople failed:", e)
+    );
+  },
+
+  /** 卷记录（N4b）：写法同人物表，只写 storyArc 这一列 */
+  setSessionStoryArc: (id, storyArc) => {
+    set((st) => ({
+      sessions: st.sessions.map((s) => (s.id === id ? { ...s, storyArc } : s)),
+    }));
+    updateSession(id, { storyArc }).catch((e) =>
+      console.error("[db] setSessionStoryArc failed:", e)
     );
   },
 

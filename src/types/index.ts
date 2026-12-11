@@ -145,6 +145,8 @@ export interface StoryArcVolume {
   places: string[];
   climax: string;
   ending: string;
+  /** N4b：没到收束就整理时，本卷没解决的主线（一句话） */
+  unfinished?: string;
 }
 
 export interface StoryArc {

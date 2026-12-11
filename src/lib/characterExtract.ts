@@ -8,6 +8,7 @@ import {
   loadSessionCharacterCards,
 } from "./db";
 import { parseSceneReply } from "./sceneTemplate";
+import { isGenericName } from "./castWatch";
 
 /** 单次提取的角色上限 */
 export const MAX_EXTRACT_CHARACTERS = 5;
@@ -34,6 +35,12 @@ export interface ExtractedCharacterInfo {
   background: string;
   relationships: string;
   currentStatus: string;
+  /** N4b/B2：这个人自己想要什么（从他自己的言行提炼，不是「想和主角好」） */
+  want: string;
+  /** N4b/B2：他不会越过的底线 */
+  redLine: string;
+  /** N4b/B2：和主角意见不同时他怎么拒绝 */
+  refusal: string;
 }
 
 export interface ExtractParams {
@@ -43,6 +50,8 @@ export interface ExtractParams {
   playerCharacterName?: string;
   /** 当前规则书名称（写入 prompt 上下文） */
   worldBookName?: string;
+  /** 已知人物名（人物表 / 角色卡）：路人规则的豁免名单，提取时不建卡 */
+  whitelist?: readonly string[];
   /** 调用 LLM 所需的 Provider 信息 */
   provider: { model: string; baseUrl: string; apiKey: string };
   signal?: AbortSignal;
@@ -101,6 +110,9 @@ function mergeCharacterInfo(a: ExtractedCharacterInfo, b: ExtractedCharacterInfo
     background: pick(a.background, b.background),
     relationships: pick(a.relationships, b.relationships),
     currentStatus: b.currentStatus && b.currentStatus.trim() ? b.currentStatus : a.currentStatus,
+    want: pick(a.want, b.want),
+    redLine: pick(a.redLine, b.redLine),
+    refusal: pick(a.refusal, b.refusal),
   };
 }
 
@@ -126,6 +138,9 @@ function parseJsonArray(text: string): ExtractedCharacterInfo[] | null {
         background: String(x.background || "").trim(),
         relationships: String(x.relationships || "").trim(),
         currentStatus: String(x.currentStatus || "").trim(),
+        want: String(x.want || "").trim(),
+        redLine: String(x.redLine || x.red_line || "").trim(),
+        refusal: String(x.refusal || "").trim(),
       }));
   } catch {
     return null;
@@ -148,6 +163,7 @@ export function parseJsonObject<T>(text: string): T | null {
 function cleanCharacters(
   list: ExtractedCharacterInfo[],
   playerCharacterName?: string,
+  whitelist: readonly string[] = [],
 ): ExtractedCharacterInfo[] {
   const seen = new Set<string>();
   const out: ExtractedCharacterInfo[] = [];
@@ -155,10 +171,39 @@ function cleanCharacters(
     const key = normalizeName(c.name);
     if (!key) continue;
     if (playerCharacterName && key === normalizeName(playerCharacterName)) continue;
+    // N4b/B2：提取时也过 A4 路人规则——「灰袍人」「药堂老者」这类不建卡（已知人物除外）
+    if (isGenericName(c.name, whitelist)) continue;
     if (seen.has(key)) continue;
     seen.add(key);
     out.push(c);
     if (out.length >= MAX_EXTRACT_CHARACTERS) break;
+  }
+  return out;
+}
+
+/** 别名交叉的条目合并成一个人（同一角色的不同叫法被模型拆成两条） */
+function mergeByAliases(list: ExtractedCharacterInfo[]): ExtractedCharacterInfo[] {
+  const out: ExtractedCharacterInfo[] = [];
+  for (const item of list) {
+    const keys = new Set([normalizeName(item.name), ...item.aliases.map(normalizeName)]);
+    const hit = out.find(
+      (o) => keys.has(normalizeName(o.name)) || o.aliases.some((a) => keys.has(normalizeName(a))),
+    );
+    if (!hit) {
+      out.push(item);
+      continue;
+    }
+    const merged = mergeCharacterInfo(hit, item);
+    hit.appearance = merged.appearance;
+    hit.personality = merged.personality;
+    hit.speechStyle = merged.speechStyle;
+    hit.background = merged.background;
+    hit.relationships = merged.relationships;
+    hit.currentStatus = merged.currentStatus;
+    hit.want = merged.want;
+    hit.redLine = merged.redLine;
+    hit.refusal = merged.refusal;
+    hit.aliases = merged.aliases;
   }
   return out;
 }
@@ -170,6 +215,7 @@ function cleanCharacters(
 export function fallbackExtractBySceneFields(
   messages: Message[],
   playerCharacterName?: string,
+  whitelist: readonly string[] = [],
 ): ExtractedCharacterInfo[] {
   const counts = new Map<string, number>();
   for (const m of messages) {
@@ -180,6 +226,7 @@ export function fallbackExtractBySceneFields(
       const name = raw.trim();
       if (!name || name.length > 12) continue;
       if (playerCharacterName && normalizeName(name) === normalizeName(playerCharacterName)) continue;
+      if (isGenericName(name, whitelist)) continue;
       counts.set(name, (counts.get(name) || 0) + 1);
     }
   }
@@ -196,6 +243,9 @@ export function fallbackExtractBySceneFields(
       background: "",
       relationships: "",
       currentStatus: "",
+      want: "",
+      redLine: "",
+      refusal: "",
     }));
 }
 
@@ -212,6 +262,9 @@ export function buildCharacterCardContent(info: ExtractedCharacterInfo): string 
   push("背景", info.background);
   push("关系", info.relationships);
   push("近况", info.currentStatus);
+  push("想要的", info.want);
+  push("底线", info.redLine);
+  push("分歧时会", info.refusal);
   const body = parts.length > 0 ? parts.join("。") + "。" : "暂无详细信息。";
   return `【角色卡·${info.name}】${body}`;
 }
@@ -231,13 +284,17 @@ async function extractFromText(
   const userPrompt =
     "请从下面的对话记录中提取【出场的重要角色】（NPC）：\n" +
     "要求：\n" +
-    "1. 只提取对剧情重要、出场频繁（一般 3 次以上）的角色；" +
+    "1. 只提取对剧情重要、出场频繁（一般 3 次以上）的角色；只写有真名的具体人物，" +
+    "「灰袍人」「药堂老者」「瘦高个」这类称呼不算人物，不要提取；" +
     (playerCharacterName ? `当前玩家/主角「${playerCharacterName}」不提取；` : "") +
     "\n2. 最多输出 " + MAX_EXTRACT_CHARACTERS + " 个角色，按重要程度排序；\n" +
     "3. 严格输出 JSON 数组（不要 markdown 代码块、不要多余文字），每个元素格式：\n" +
-    '[{"name":"角色名","aliases":["别名","昵称"],"appearance":"外貌特征","personality":"性格特点","speechStyle":"说话风格","background":"背景来历","relationships":"与玩家及其他角色的关系","currentStatus":"当前状态与近况"}]\n' +
+    '[{"name":"角色名","aliases":["别名","昵称"],"appearance":"外貌特征","personality":"性格特点","speechStyle":"说话风格","background":"背景来历","relationships":"与玩家及其他角色的关系","currentStatus":"当前状态与近况","want":"他想要什么","redLine":"他不会越过的底线","refusal":"和主角意见不同时他怎么拒绝"}]\n' +
     "4. 所有信息必须来自对话记录，不得编造；没有的信息填空字符串；\n" +
-    "5. 对话发生在世界：" + (worldBookName || "未知世界") + "。\n" +
+    "5. want / redLine / refusal 必须从这个人自己的言行提炼（他说过要什么、在什么上不肯让、被反对时怎么回）；" +
+    "不要写成「想和主角好」「很信任主角」这类关系结论；\n" +
+    "6. relationships 只写发生过的事实（例：曾一起逃出山门、替他挡过一剑），不写好感判断（很信任主角、对主角有好感）；\n" +
+    "7. 对话发生在世界：" + (worldBookName || "未知世界") + "。\n" +
     "对话记录如下（==== 之间）：\n====\n" + windowText + "\n====";
 
   let raw = "";
@@ -261,7 +318,7 @@ async function extractFromText(
  * 避免只看到开头/末尾一小段。JSON 解析失败时回退到场景字段频率统计。
  */
 export async function extractCharacters(params: ExtractParams): Promise<ExtractedCharacterInfo[]> {
-  const { messages, playerCharacterName, worldBookName, provider, signal } = params;
+  const { messages, playerCharacterName, worldBookName, whitelist = [], provider, signal } = params;
   const chunks = buildWindowTextChunks(messages);
   const merged = new Map<string, ExtractedCharacterInfo>();
   let succeeded = false;
@@ -282,15 +339,17 @@ export async function extractCharacters(params: ExtractParams): Promise<Extracte
     // 用户停止 / 超时：继续向上抛，避免中止后仍用残缺窗口做兜底提取并写入数据
     if (signal?.aborted) throw e;
     console.warn("[characterExtract] LLM call failed, falling back to scene fields:", e);
-    if (!succeeded) return fallbackExtractBySceneFields(messages, playerCharacterName);
+    if (!succeeded) return fallbackExtractBySceneFields(messages, playerCharacterName, whitelist);
   }
 
   if (!succeeded) {
     console.warn("[characterExtract] JSON parse failed, falling back to scene fields");
-    return fallbackExtractBySceneFields(messages, playerCharacterName);
+    return fallbackExtractBySceneFields(messages, playerCharacterName, whitelist);
   }
-  const cleaned = cleanCharacters([...merged.values()], playerCharacterName);
-  return cleaned.length > 0 ? cleaned : fallbackExtractBySceneFields(messages, playerCharacterName);
+  // 同一角色被模型拆成两条（「阿箬」与别名「箬丫头」）时按别名合并成一个人
+  const deduped = mergeByAliases([...merged.values()]);
+  const cleaned = cleanCharacters(deduped, playerCharacterName, whitelist);
+  return cleaned.length > 0 ? cleaned : fallbackExtractBySceneFields(messages, playerCharacterName, whitelist);
 }
 
 /** 单次注入的角色卡上限 */

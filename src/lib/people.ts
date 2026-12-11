@@ -102,8 +102,29 @@ export function cleanGenericPeople(
   };
 }
 
-export function normalizePeople(raw: unknown): PeopleState {
-  if (!raw || typeof raw !== "object") return emptyPeople();
+/**
+ * N4b/B0：会话载入时的清理入口——先看有没有可疑的泛称名字，只有确实有才去读这个会话绑定的
+ * 角色卡名（避免每次启动给每本书都发一次 DB 查询）；卡上的名字永远不被清掉。
+ */
+export async function cleanGenericPeopleWithCards(
+  state: PeopleState,
+  loadCardNames: () => Promise<readonly string[]>,
+  opts: { turn?: number } = {},
+): Promise<{ state: PeopleState; removed: string[] }> {
+  const suspicious = state.people.some(
+    (p) => !(p.locked && p.locked.length > 0) && !p.manualTier && isGenericName(p.name),
+  );
+  if (!suspicious) return cleanGenericPeople(state, opts);
+  let cardNames: readonly string[] = [];
+  try {
+    cardNames = await loadCardNames();
+  } catch (e) {
+    console.warn("[people] load card names failed:", e);
+  }
+  return cleanGenericPeople(state, { ...opts, cardNames });
+}
+
+export function normalizePeople(raw: unknown): PeopleState {  if (!raw || typeof raw !== "object") return emptyPeople();
   const d = raw as Record<string, unknown>;
   const people: Person[] = [];
   for (const item of Array.isArray(d.people) ? d.people : []) {
@@ -398,6 +419,51 @@ export function applyMindFill(
     if (changed) filled.push(target.name);
   }
   return { people: next, filled, promoted };
+}
+
+/** N4b/B2：压缩提取卡带来的心思（从角色自己的言行提炼） */
+export interface CardThought {
+  name: string;
+  aliases?: readonly string[];
+  want?: string;
+  redLine?: string;
+  refusal?: string;
+}
+
+/**
+ * 把提取卡的心思并进人物表：同名（含别名）合并；玩家锁过身份的人不动；
+ * 人物表里已有的心思不被空值覆盖（只填空着的）。
+ */
+export function applyCardThoughts(
+  state: PeopleState,
+  cards: readonly CardThought[],
+): { state: PeopleState; filled: string[] } {
+  const next = state.people.map((p) => ({ ...p }));
+  const filled: string[] = [];
+  for (const c of cards) {
+    const keys = [c.name, ...(c.aliases ?? [])].map((s) => (s || "").trim()).filter(Boolean);
+    if (keys.length === 0) continue;
+    const target = next.find(
+      (p) => keys.includes(p.name) || p.aliases.some((a) => keys.includes(a)),
+    );
+    if (!target) continue;
+    if (target.locked?.includes("identity")) continue;
+    let changed = false;
+    if (!target.want && c.want) {
+      target.want = c.want;
+      changed = true;
+    }
+    if (!target.redLine && c.redLine) {
+      target.redLine = c.redLine;
+      changed = true;
+    }
+    if (!target.refusal && c.refusal) {
+      target.refusal = c.refusal;
+      changed = true;
+    }
+    if (changed) filled.push(target.name);
+  }
+  return { state: filled.length > 0 ? { ...state, people: next } : state, filled };
 }
 
 /** 补全请求：只问「空着的心思」，要求从他自己的言行推，不从与主角的关系推 */

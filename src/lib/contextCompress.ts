@@ -1,4 +1,4 @@
-import type { Message, Session, SessionEntry } from "@/types";
+import type { Message, Session, SessionEntry, StoryArcVolume } from "@/types";
 import { streamChat } from "@/providers";
 import { loadMessages, hardDeleteSession, copyCharacterStates } from "./db";
 import { bookForSession, sessionProfile } from "./sessionProfile";
@@ -9,6 +9,8 @@ import { useSessionStore } from "@/stores/sessionStore";
 import { useUIStore, surfaceAiBlocker, type CompressHintKind } from "@/stores/uiStore";
 import { useWorldStore } from "@/stores/worldStore";
 import { normalizePacing, volumeBudget, volumeProgress } from "./pacing";
+import { appendVolume, parseArchiveWithVolume } from "./storyArc";
+import { applyCardThoughts } from "./people";
 import { bg } from "./bg";
 import { modelCaps } from "./modelCaps";
 
@@ -180,14 +182,16 @@ async function summarizeChunk(
   return out.trim();
 }
 
-/** 生成剧情档案（结构化：局势/角色现状/关键事件/伏笔），注入父卷档案做衔接。 */
+/** 生成剧情档案（结构化：局势/角色现状/关键事件/伏笔），注入父卷档案做衔接。
+ *  N4b/B1：同一次请求顺带产出本卷卷记录（档案正文后另起一块 JSON），不再多发请求。 */
 async function generateArchive(
   chunks: string[],
   sessionTitle: string,
   parentArchive: string | undefined,
   provider: { model: string; baseUrl: string; apiKey: string },
+  opts: { no: number; resolved: boolean },
   signal?: AbortSignal,
-): Promise<string> {
+): Promise<{ archive: string; volume: StoryArcVolume; parsed: boolean }> {
   // map：窗口较大时先分块摘要，再合并成整段要点；reduce：由要点生成最终档案
   let windowText: string;
   if (chunks.length > 1) {
@@ -220,16 +224,21 @@ async function generateArchive(
   }
   const sys =
     "你是一位小说编辑。把对话记录整理成「剧情档案」，用于续集会话保持剧情一致性。" +
-    "只输出档案正文，不要任何解释。";
+    "只输出档案正文，正文结束后再输出一个卷记录 JSON 对象，不要任何解释。";
   const user =
     `会话标题：${sessionTitle}\n` +
-    "输出结构（简体中文要点式，总篇幅 500-800 字）：\n" +
+    "输出结构（简体中文要点式，档案正文总篇幅 500-800 字）：\n" +
     "【当前局势】各方势力与人物当前状态、矛盾焦点、主角处境\n" +
     "【角色现状】每个主要角色一行：位置、处境、目标、恩怨\n" +
     "【关键事件】按时间顺序的剧情要点\n" +
     "【未解伏笔】尚未揭晓的悬念清单\n" +
     "要求：只写事实不评价；不要对话原文；不要【场景信息】等标签模板；" +
     (parentArchive ? "必须衔接上卷档案——上卷的重大事件结果与伏笔去向要纳入本卷（上卷档案见下）。\n上卷档案：\n" + parentArchive + "\n" : "（无上卷档案）\n") +
+    "档案正文写完后，另起一块输出本卷卷记录（JSON 对象，不要 markdown 代码块），格式：\n" +
+    '{"goal":"本卷主线目标（一句话）","antagonists":["本卷主要对手"],"places":["本卷关键地点"],"climax":"本卷最高潮的一个场面","ending":"本卷结局（怎么结束的）","unfinished":"本卷没解决的主线（一句话）"}\n' +
+    (opts.resolved
+      ? "本卷已到收束阶段：ending 写清本卷是怎么收的，unfinished 留空。\n"
+      : "本卷还没到收束阶段：ending 写「未完」，unfinished 写清本卷还没解决的主线。\n") +
     "对话记录如下（==== 之间）：\n====\n" + windowText + "\n====";
   let out = "";
   for await (const chunk of streamChat({
@@ -244,7 +253,9 @@ async function generateArchive(
   })) {
     out += chunk.content;
   }
-  return out.trim() || "（档案为空）";
+  const { archive, volume, parsed } = parseArchiveWithVolume(out, opts);
+  if (!parsed) console.warn("[compress] 卷记录 JSON 解析失败，档案保留全文、写兜底卷记录");
+  return { archive: archive || "（档案为空）", volume, parsed };
 }
 
 /** 构建关键词索引：角色名/别名 → 窗口内包含该词的消息 id（触发式注入用）。 */
@@ -281,6 +292,8 @@ export async function compressSession(ctx: CompressContext): Promise<CompressRes
   }
 
   // 第 1 步：提取主要 NPC（底座空白就跳过：不提取角色、不关联规则书）
+  // N4b/B2：人物表里已有的名字进豁免名单——提取时路人规则不把这些真名当路人
+  const whitelist = (session.people?.people ?? []).flatMap((p) => [p.name, ...p.aliases]);
   let chars: ExtractedCharacterInfo[] = [];
   const baseId = sessionProfile(session, null).baseId;
   if (baseId !== null) {
@@ -290,6 +303,7 @@ export async function compressSession(ctx: CompressContext): Promise<CompressRes
         messages: window,
         playerCharacterName: ctx.playerCharacterName,
         worldBookName: ctx.worldBookName,
+        whitelist,
         provider,
         signal,
       });
@@ -310,9 +324,13 @@ export async function compressSession(ctx: CompressContext): Promise<CompressRes
     : undefined;
   let archive: string;
   let sessionEntries: SessionEntry[] | undefined;
+  // N4b/B1：卷号取当前卷；已到收束阶段（arcResolved 推进的 resolve）才写真实结局，否则「未完」
+  const volumeNo = session.chainIndex ?? 1;
+  const resolved = normalizePacing(session.pacing, { volume: volumeNo }).phase === "resolve";
+  let volumeRecord: StoryArcVolume = parseArchiveWithVolume("", { no: volumeNo, resolved }).volume;
   try {
     const [a, entries] = await Promise.all([
-      generateArchive(buildSummaryWindowChunks(window), session.title, parent?.archive, provider, signal),
+      generateArchive(buildSummaryWindowChunks(window), session.title, parent?.archive, provider, { no: volumeNo, resolved }, signal),
       baseId !== null
         ? extractSessionEntries({
             windowText,
@@ -326,7 +344,8 @@ export async function compressSession(ctx: CompressContext): Promise<CompressRes
           })
         : Promise.resolve([] as SessionEntry[]),
     ]);
-    archive = a;
+    archive = a.archive;
+    volumeRecord = a.volume;
     sessionEntries = mergeSessionEntries(session.sessionEntries, entries);
   } catch (e) {
     // 任一步中止（用户停止/超时）向上传播；其余失败已各自兜底，不会走到这里
@@ -344,11 +363,24 @@ export async function compressSession(ctx: CompressContext): Promise<CompressRes
   const ss = useSessionStore.getState();
   let continuationId = "";
   try {
-    const created = await ss.createContinuationSession(session, { archive, contextIndex, sessionEntries });
+    // N4b/B1：本卷记录先并进故事链，续集通过 storyArc 继承（含这一卷）
+    const storyArc = appendVolume(session.storyArc, volumeRecord);
+    const created = await ss.createContinuationSession(session, { archive, contextIndex, sessionEntries, storyArc });
     continuationId = created.id;
     const charactersSaved = chars.length > 0
       ? await saveExtractedCharacters(chars, continuationId, ctx.worldBookId)
       : 0;
+    // N4b/B2：提取卡的心思并进续集人物表（同名/别名合并、锁住的不覆盖、空值不覆盖）
+    if (chars.length > 0) {
+      const cont = useSessionStore.getState().sessions.find((s) => s.id === continuationId);
+      if (cont?.people) {
+        const merged = applyCardThoughts(cont.people, chars);
+        if (merged.filled.length > 0) {
+          ss.setSessionPeople(continuationId, merged.state);
+          console.log("[compress] 提取卡补心思：", merged.filled.join("、"));
+        }
+      }
+    }
     // 角色状态迁移：续集里的卡是复制出来的新 id，不搬状态就会全部清零
     if (created.cardIdMap.length > 0) {
       try {
@@ -363,6 +395,8 @@ export async function compressSession(ctx: CompressContext): Promise<CompressRes
     // 保证任何中途失败时「已回滚，原会话未改动」名副其实——此前档案回写发生在续集创建中，
     // 失败回滚只删续集不还原档案，原卷会被永久注入描述后续剧情的错误档案
     await ss.backfillSourceArchive(session.id, archive, window[window.length - 1]?.id);
+    // 卷记录也回写原卷（原卷只读，但卷记录属于整条故事链的历史）
+    ss.setSessionStoryArc(session.id, storyArc);
     return {
       ok: true,
       charactersSaved,
@@ -434,11 +468,13 @@ export function compressHintFor(
   session: Session,
   messages: Message[],
   windowTokens: number = getContextWindowTokens(),
+  opts: { fullCooled?: boolean } = {},
 ): CompressHintKind | null {
   const pacing = normalizePacing(session.pacing, { volume: session.chainIndex ?? 1 });
   const win = windowTokens > 0 ? windowTokens : 32_000;
   const pct = (estimateOccupancyTokens(session, messages) / win) * 100;
-  if (pct >= COMPRESS_FULL_PCT) return "full";
+  // N4b/B0：「快满了」在冷却中时跳过这一条，继续判下面两条，而不是整条提示都不出
+  if (pct >= COMPRESS_FULL_PCT && !opts.fullCooled) return "full";
   const budget = pacing.budget > 0 ? pacing.budget : volumeBudget(win);
   const p = volumeProgress(estimateHistoryTokens(messages), budget);
   const declined = pacing.hintsDeclined ?? [];
@@ -469,16 +505,13 @@ export function maybePromptCompress(sessionId: string, messages: Message[]): boo
     return false;
   }
 
-  const kind = compressHintFor(session, messages);
+  const cooled = Date.now() - ui.lastCompressDeclineAt < REMIND_COOLDOWN_MS;
+  const kind = compressHintFor(session, messages, undefined, { fullCooled: cooled });
   if (!kind) {
     clearOwnHint();
     return false;
   }
-  // 窗口那条只是提醒「快满了」，点过「以后再说」冷却期内不再打扰；另外两条被拒绝后本卷不再出
-  if (kind === "full" && Date.now() - ui.lastCompressDeclineAt < REMIND_COOLDOWN_MS) {
-    clearOwnHint();
-    return false;
-  }
+  // 窗口那条只是提醒「快满了」，点过「以后再说」冷却期内不再打扰（冷却由 fullCooled 跳过，另外两条被拒绝后本卷不再出）
   if (ui.longStoryHint?.sessionId !== sessionId || ui.longStoryHint.kind !== kind) {
     ui.setLongStoryHint({ sessionId, kind });
   }
