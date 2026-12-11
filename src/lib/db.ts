@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import Database from "@tauri-apps/plugin-sql";
 import type { Session, Message, PromptTemplate, CharacterCard, Character, CharacterArc, SessionCharacter, McpServer, WorldRule, WorldBook, WorldBookEntry, SessionEntry } from "@/types";
 import { PRESET_WORLD_BOOKS } from "./preset_worldbooks";
+import { planBuiltinBookSync } from "./builtinBookSync";
 import { logError } from "./appLog";
 import { normalizePromptInjection } from "./promptInjectionConfig.ts";
 import { parseThinkingLevel } from "./thinkingParams";
@@ -2117,42 +2118,79 @@ export async function cleanExpiredTrash(): Promise<void> {
 export async function initBuiltinWorldBooks(): Promise<void> {
   const now = Date.now();
   for (const preset of PRESET_WORLD_BOOKS) {
-    const existing = await getDb().select<{ id: string }[]>(
-      "SELECT id FROM world_books WHERE id = $1 LIMIT 1;",
+    const existingBook = await getDb().select<{ id: string; name: string; theme: string; description: string; tags: string; violationWords: string }[]>(
+      "SELECT id, name, theme, description, tags, violationWords FROM world_books WHERE id = $1 LIMIT 1;",
       [preset.id]
     );
-    if (existing.length > 0) {
-      // 已存在：同步最新内置定义（内置规则书不可编辑，直接覆盖元信息并重建条目，保证命名/内容随版本更新）
-      await getDb().execute(
-        "UPDATE world_books SET name = $2, theme = $3, description = $4, tags = $5, violationWords = $6, updatedAt = $7 WHERE id = $1;",
-        [preset.id, preset.name, preset.theme, preset.description, JSON.stringify(preset.tags), JSON.stringify(preset.violationWords), now]
-      );
-      // 重建内置词条：旧词条 id 记为墓碑，避免同步到其他设备时新旧两份并存
-      await getDb().execute(
-        "INSERT INTO sync_tombstones (id, tableName, deletedAt) SELECT id, 'world_book_entries', $2 FROM world_book_entries WHERE bookId = $1 ON CONFLICT(id) DO UPDATE SET deletedAt = excluded.deletedAt WHERE excluded.deletedAt >= sync_tombstones.deletedAt;",
-        [preset.id, now]
-      );
-      await getDb().execute("DELETE FROM world_book_entries WHERE bookId = $1;", [preset.id]);
-      let uid = 1;
-      for (const entry of preset.entries) {
+    if (existingBook.length > 0) {
+      // 已存在：内容有变才写元信息（内置规则书不可编辑，直接跟版本走）
+      const b = existingBook[0];
+      const sameTags = (() => { try { return JSON.stringify(JSON.parse(b.tags)) === JSON.stringify(preset.tags); } catch { return false; } })();
+      const sameViolation = (() => { try { return JSON.stringify(JSON.parse(b.violationWords)) === JSON.stringify(preset.violationWords); } catch { return false; } })();
+      if (b.name !== preset.name || b.theme !== preset.theme || b.description !== preset.description || !sameTags || !sameViolation) {
         await getDb().execute(
-          'INSERT INTO world_book_entries (id, bookId, uid, category, title, "key", keysecondary, content, constant, selective, "order", position, insertion_depth, disable, linkedCharacterIds, injection, createdAt, updatedAt) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18);',
-          [crypto.randomUUID(), preset.id, uid++, entry.category || "", entry.title, JSON.stringify(entry.key), JSON.stringify(entry.keysecondary || []), entry.content, entry.constant ? 1 : 0, entry.selective ? 1 : 0, entry.order, entry.position, entry.insertionDepth || 50, entry.disable ? 1 : 0, JSON.stringify(entry.linkedCharacterIds || []), JSON.stringify(entry.injection || {}), now, now]
+          "UPDATE world_books SET name = $2, theme = $3, description = $4, tags = $5, violationWords = $6, updatedAt = $7 WHERE id = $1;",
+          [preset.id, preset.name, preset.theme, preset.description, JSON.stringify(preset.tags), JSON.stringify(preset.violationWords), now]
         );
       }
-      continue;
+    } else {
+      await getDb().execute(
+        "INSERT INTO world_books (id, name, theme, description, tags, isActive, isBuiltin, violationWords, createdAt, updatedAt) VALUES ($1, $2, $3, $4, $5, 0, 1, $6, $7, $8);",
+        [preset.id, preset.name, preset.theme, preset.description, JSON.stringify(preset.tags), JSON.stringify(preset.violationWords), now, now]
+      );
     }
 
-    await getDb().execute(
-      "INSERT INTO world_books (id, name, theme, description, tags, isActive, isBuiltin, violationWords, createdAt, updatedAt) VALUES ($1, $2, $3, $4, $5, 0, 1, $6, $7, $8);",
-      [preset.id, preset.name, preset.theme, preset.description, JSON.stringify(preset.tags), JSON.stringify(preset.violationWords), now, now]
+    // R38：条目用固定 id，按 id 更新或插入；只有内置定义里删掉的条目才删、才写墓碑。
+    // 这样会话里记的 usedWorldEntryIds / deck 重启后仍然有效，墓碑也不会每次启动涨一批。
+    const existingEntries = await getDb().select<{
+      id: string; uid: number | null; category: string | null; title: string | null;
+      key: string | null; keysecondary: string | null; content: string | null;
+      constant: number | null; selective: number | null; order: number | null;
+      position: string | null; insertionDepth: number | null; disable: number | null;
+      linkedCharacterIds: string | null; injection: string | null;
+    }[]>(
+      'SELECT id, uid, category, title, "key", keysecondary, content, constant, selective, "order", position, insertion_depth AS insertionDepth, disable, linkedCharacterIds, injection FROM world_book_entries WHERE bookId = $1;',
+      [preset.id]
     );
 
-    let uid = 1;
-    for (const entry of preset.entries) {
+    const plan = planBuiltinBookSync(preset.id, preset.entries, existingEntries);
+
+    // 1) 删除：内置定义里已经没有的条目（升级第一次会把旧的随机 id 整批换掉，属正常）
+    if (plan.deletes.length > 0) {
+      await getDb().execute(
+        "INSERT INTO sync_tombstones (id, tableName, deletedAt) SELECT id, 'world_book_entries', $2 FROM world_book_entries WHERE id IN (SELECT value FROM json_each($1)) ON CONFLICT(id) DO UPDATE SET deletedAt = excluded.deletedAt WHERE excluded.deletedAt >= sync_tombstones.deletedAt;",
+        [JSON.stringify(plan.deletes), now]
+      );
+      await getDb().execute(
+        "DELETE FROM world_book_entries WHERE id IN (SELECT value FROM json_each($1));",
+        [JSON.stringify(plan.deletes)]
+      );
+    }
+
+    // 2) 更新：只写真正变了的列
+    for (const update of plan.updates) {
+      const columns: string[] = [];
+      const values: (string | number)[] = [];
+      for (const [key, value] of Object.entries(update.fields)) {
+        const column = key === "order" ? '"order"' : key === "insertionDepth" ? "insertion_depth" : key === "key" ? '"key"' : key;
+        values.push(value as string | number);
+        columns.push(`${column} = $${values.length}`);
+      }
+      values.push(now);
+      columns.push(`updatedAt = $${values.length}`);
+      values.push(update.id);
+      await getDb().execute(
+        `UPDATE world_book_entries SET ${columns.join(", ")} WHERE id = $${values.length};`,
+        values
+      );
+    }
+
+    // 3) 插入：新条目用固定 id
+    for (const insert of plan.inserts) {
+      const f = insert.fields;
       await getDb().execute(
         'INSERT INTO world_book_entries (id, bookId, uid, category, title, "key", keysecondary, content, constant, selective, "order", position, insertion_depth, disable, linkedCharacterIds, injection, createdAt, updatedAt) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18);',
-        [crypto.randomUUID(), preset.id, uid++, entry.category || "", entry.title, JSON.stringify(entry.key), JSON.stringify(entry.keysecondary || []), entry.content, entry.constant ? 1 : 0, entry.selective ? 1 : 0, entry.order, entry.position, entry.insertionDepth || 50, entry.disable ? 1 : 0, JSON.stringify(entry.linkedCharacterIds || []), JSON.stringify(entry.injection || {}), now, now]
+        [insert.id, preset.id, insert.uid, f.category, f.title, f.key, f.keysecondary, f.content, f.constant, f.selective, f.order, f.position, f.insertionDepth, f.disable, f.linkedCharacterIds, f.injection, now, now]
       );
     }
   }

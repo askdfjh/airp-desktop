@@ -252,7 +252,11 @@ function pickStageTemplate(
 }
 
 function eligibleEntries(book: { entries: WorldBookEntry[] } | null | undefined): WorldBookEntry[] {
-  return (book?.entries ?? []).filter((e) => e && !e.disable && !e.constant);
+  return (book?.entries ?? []).filter(
+    // R40：境界类条目是升级情报，不是「身边的小麻烦」，所有阶段都不当事件用
+    //（熟悉阶段节拍卡铺设定走的是另一条路径，不受影响）
+    (e) => e && !e.disable && !e.constant && !(e.category ?? "").includes("境界"),
+  );
 }
 
 /**
@@ -331,7 +335,13 @@ function pickBookEntry(
 
 /** 渲染一条来源文本（不带【世界事件】前缀，builder 自己加） */
 function renderAgenda(item: WorldAgenda): string {
-  const what = (item.move ?? "").trim() || (item.goal ?? "").trim() || "先前的打算";
+  const move = (item.move ?? "").trim();
+  const goal = (item.goal ?? "").trim();
+  // R41：带上「一直在办的事」，否则只有最后一步，读者看不出和主角的关系
+  if (move && goal) {
+    return `【${item.name}那边】${item.name}一直在办的事（${goal}）这一段撞到主角面前：${move}`;
+  }
+  const what = move || goal || "先前的打算";
   return `【${item.name}那边】这件事这一段撞到主角面前：${what}`;
 }
 

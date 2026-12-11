@@ -103,6 +103,9 @@ const GENERIC_TAILS = [
   "修士",
   "道人",
   "道士",
+  // R42 实测补：鼠须散修（体貌 + 散修，不是名字）
+  "散修",
+  "散人",
   "和尚",
   "尼姑",
   "书生",
@@ -118,7 +121,37 @@ const GENERIC_TAILS = [
   "刺客",
   "黑衣人",
   "蒙面人",
+  // R39：职业 / 关系类泛称（「伙夫」「矮个子同门」这类不可能是名字）
+  "伙夫",
+  "厨子",
+  "伙头",
+  "帮厨",
+  "更夫",
+  "马夫",
+  "樵夫",
+  "脚夫",
+  "同门",
+  "同伴",
+  "师兄弟",
+  // R42 实测补：内门师兄 / 双髻小丫头这类描述性称呼也进了人物表
+  "师兄",
+  "师弟",
+  "师姐",
+  "师妹",
+  "丫头",
+  // R42 实测补：青袍青年（衣着 + 青年）
+  "青年",
+  "壮年",
+  // R42 实测补：背柴老汉 / 短褐壮汉
+  "老汉",
+  "壮汉",
 ];
+
+/** R39：整个名字以衣物结尾（灰布短褂、青布短打、黑斗篷）——只判人物表里的名字，不碰正文 */
+const CLOTHING_TAIL = /(?:褂|短褂|短褐|袄|袍|衫|裙|斗篷|短打|披风)$/;
+
+/** R42 实测补：「矮个守集人」这类「体貌 + 个 + 身份/人」的名字 */
+const SHORT_FORM_PERSON = /^.{1,3}个.{0,4}(?:人|汉|子|婆)$/;
 
 /** 「颜色 / 衣着 + 人」：灰袍人、青衫客、白衣人（R21） */
 const COLOR_PERSON = /^.{1,3}(?:袍|衫|衣|裙|甲)(?:人|客|者)$/;
@@ -133,7 +166,7 @@ const SEX_AGE_PREFIX = /^[男女老小]/;
  * R28：体貌 / 地点 + 人形结尾（瘦高个、瘦高汉子、药堂老者、街口妇人）。
  * 结尾是这些词的，前缀不是姓（也不是「老 / 小 + 姓」）就当路人；「老陈」不受影响。
  */
-const BODY_TAILS = ["汉子", "老者", "少年", "姑娘", "妇人", "书生", "婆子", "个"];
+const BODY_TAILS = ["汉子", "老者", "少年", "姑娘", "妇人", "书生", "婆子", "个", "络腮胡"];
 
 /** 带「的」的职业 / 角色描述：「翻手机的男人」「卖花的姑娘」 */
 const GENERIC_DESC = /的(男人|女人|人|大姐|姑娘|小伙|后生|老者|老人|孩子|小孩|家伙|汉子)$/;
@@ -170,13 +203,17 @@ export function isGenericName(name: string, whitelist: readonly string[] = []): 
   const n = cleanPersonName(name);
   if (!n) return false;
   if (whitelist.some((w) => cleanPersonName(w) === n)) return false;
+  // R39：整个名字以衣物结尾（灰布短褂、青布短打）——不可能是人名
+  if (CLOTHING_TAIL.test(n)) return true;
+  // R42：矮个守集人 / 瘦高个挑夫
+  if (SHORT_FORM_PERSON.test(n)) return true;
   if (GENERIC_DESC.test(n)) return true;
   // R21：颜色 / 衣着 + 人（灰袍人、青衫客、白衣人）
   if (COLOR_PERSON.test(n)) return true;
   // R36：衣着描述 + 人称尾词（深灰道袍中年人、青衫年轻人）；白名单里已有的名字不受影响
   if (CLOTHING_PERSON.test(n)) return true;
   // R28：体貌 / 地点 + 人形结尾；前缀是姓的（李老者、孙婆子）仍算人
-  const bodyTail = BODY_TAILS.find((t) => n.length > t.length && n.endsWith(t));
+  const bodyTail = BODY_TAILS.find((t) => n.length >= t.length && n.endsWith(t));
   if (bodyTail) {
     const head = n.slice(0, n.length - bodyTail.length);
     return !isSurnamePrefix(head) && !SEX_AGE_PREFIX.test(head);
