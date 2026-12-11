@@ -44,6 +44,12 @@ const GENERIC_TAILS = [
   "的人",
   "男人",
   "女人",
+  // R36：体貌式称呼的尾词（「深灰道袍中年人」「青衫年轻人」）
+  "中年人",
+  "年轻人",
+  "男子",
+  "女子",
+  "中年汉子",
   "大姐",
   "大妈",
   "大爷",
@@ -117,6 +123,9 @@ const GENERIC_TAILS = [
 /** 「颜色 / 衣着 + 人」：灰袍人、青衫客、白衣人（R21） */
 const COLOR_PERSON = /^.{1,3}(?:袍|衫|衣|裙|甲)(?:人|客|者)$/;
 
+/** R36：衣着描述 + 人称尾词（深灰道袍中年人、青衫年轻人、穿斗篷的男子），不限前缀字数 */
+const CLOTHING_PERSON = /(?:袍|衫|衣|裙|甲|斗篷|短打).*(?:中年人|年轻人|老人|男人|女人|男子|女子|汉子|人|客|者)$/;
+
 /** 「男 / 女 / 老 / 小 + 称呼」：女杂役、老执事（R21） */
 const SEX_AGE_PREFIX = /^[男女老小]/;
 
@@ -164,6 +173,8 @@ export function isGenericName(name: string, whitelist: readonly string[] = []): 
   if (GENERIC_DESC.test(n)) return true;
   // R21：颜色 / 衣着 + 人（灰袍人、青衫客、白衣人）
   if (COLOR_PERSON.test(n)) return true;
+  // R36：衣着描述 + 人称尾词（深灰道袍中年人、青衫年轻人）；白名单里已有的名字不受影响
+  if (CLOTHING_PERSON.test(n)) return true;
   // R28：体貌 / 地点 + 人形结尾；前缀是姓的（李老者、孙婆子）仍算人
   const bodyTail = BODY_TAILS.find((t) => n.length > t.length && n.endsWith(t));
   if (bodyTail) {

@@ -170,6 +170,10 @@ export interface PersonAgenda {
   lastMoveTurn: number;
   quiet: boolean;
   surfaced?: boolean;
+  /** R32：上一件已经办完的目标（世界事件用掉这条议程时记下） */
+  doneGoal?: string;
+  /** R32：办完的轮次（12 轮内不再被挑中） */
+  doneTurn?: number;
 }
 
 export interface Person {

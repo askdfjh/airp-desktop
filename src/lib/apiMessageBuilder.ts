@@ -380,7 +380,8 @@ export function buildApiMessageList(input: ApiMessageInput): ApiMessage[] {
       text: "【防重复】上一段回复与前文措辞重复过多。本轮换一种表达，避免复用相同的句式、比喻和开场方式。",
     });
   }
-  if (profile.baseId !== null && input.worldEventLine) {
+  // R33：世界事件只看开关——空白底座的故事也能靠局势 / 议程 / 风声出事件
+  if (input.worldEventLine) {
     hintItems.push({
       key: "event",
       priority: 2,

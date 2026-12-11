@@ -51,6 +51,8 @@ export interface BeginTurnResult {
   phase: Phase;
   target: number;
   actual: number;
+  /** 这一段是否「太激烈」（不管节拍卡有没有因为冷却没出）——世界事件据此当轮不出 */
+  hot: boolean;
 }
 
 /** 节拍卡种类：同一种卡出过之后 3 轮内不再出（R9） */
@@ -73,6 +75,15 @@ function strangerLine(state: PacingState): string {
   return state.hooks.includes("rebirth")
     ? "主角认得的人，对方未必认得主角。"
     : "出现的人如果主角不认识，就按初次见面写，不要表现得早就认识主角。";
+}
+
+/**
+ * R31：这一段算不算「太平淡」。
+ * 紧张度最低就是 1，上行前段目标只有 2.x 时 `target − 2` 永远够不着，
+ * 改成「差一档」或「实际就是 1」（实打实的什么都没发生）。
+ */
+export function isFlat(actual: number, target: number): boolean {
+  return actual <= target - 1 || actual <= 1;
 }
 
 /**
@@ -132,8 +143,8 @@ export function beginTurn(prev: PacingState, input: BeginTurnInput): BeginTurnRe
     reason = "顺从";
     card = input.compliance.card;
     state.flatRounds = 0;
-  } else if (actual <= target - 2) {
-    // N1 不出世界事件，只累计平淡轮数（N3 起按概率出事件）
+  } else if (isFlat(actual, target)) {
+    // 这一档本来就不出节拍卡，只累计平淡轮数（N3 起按概率出世界事件）。
     reason = "太平淡";
     state.flatRounds += 1;
   } else {
@@ -165,7 +176,7 @@ export function beginTurn(prev: PacingState, input: BeginTurnInput): BeginTurnRe
     { turn, phase: state.phase, target, actual, card, reason },
   ].slice(-MAX_ROUNDS);
 
-  return { state, card, reason, phase: state.phase, target, actual };
+  return { state, card, reason, phase: state.phase, target, actual, hot };
 }
 
 export interface FinishTurnInput {

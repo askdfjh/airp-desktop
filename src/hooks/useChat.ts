@@ -27,6 +27,7 @@ import { useUIStore, surfaceAiBlocker } from "@/stores/uiStore";
 import { useWorldStore } from "@/stores/worldStore";
 import { modelSupportsImages } from "@/lib/vision";
 import { pickWorldEvent } from "@/lib/worldPulse";
+import { completeAgenda } from "@/lib/offstage";
 import { useGenerationStore } from "@/stores/generationStore";
 import { usePromptInjectionStore } from "@/stores/promptInjectionStore";
 import { loadSessionCharacterCards } from "@/lib/db";
@@ -546,27 +547,27 @@ export function useChat() {
         turn,
         phase: result.phase,
         flatRounds: result.state.flatRounds,
-        hot: result.reason === "太激烈",
-        enabled: ui.randomWorldEventOn && profile.baseId !== null,
+        hot: result.hot,
+        // R33：只看开关——空白底座没有规则书，但局势 / 议程 / 风声照样能出事件
+        enabled: ui.randomWorldEventOn,
         avoidNames: compliance ? [compliance.name] : [],
         castNames: lastCastNames,
         location: result.state.recentLocations[result.state.recentLocations.length - 1] ?? "",
         recentText,
         agenda: agendaForPulse,
         stage: stageStateRef.current,
-        book,
+        // 空白底座不传规则书（builder 也不再把 baseId 当注入条件）
+        book: profile.baseId !== null ? book : null,
         rng: Math.random,
       });
       useSessionStore.getState().setSessionPacing(sessionId, pulse.state);
       pendingBeatRef.current = { sessionId, card: result.card };
       pendingWorldEventRef.current = pulse.line ? { sessionId, line: pulse.line } : null;
-      // 浮出的议程用掉之后清 surfaced，下一轮由 N2 的规则补新议程
+      // R32：浮出的议程被世界事件用掉 = 这件办完（清进度、记 doneGoal、进入 12 轮冷却）
       if (pulse.surfacedName) {
         const latest = normalizePeople(useSessionStore.getState().sessions.find((s) => s.id === sessionId)?.people);
         const cleared = latest.people.map((person) =>
-          person.name === pulse.surfacedName && person.agenda
-            ? { ...person, agenda: { ...person.agenda, surfaced: false } }
-            : person,
+          person.name === pulse.surfacedName && person.agenda ? completeAgenda(person, turn) : person,
         );
         useSessionStore.getState().setSessionPeople(sessionId, { ...latest, people: cleared });
       }

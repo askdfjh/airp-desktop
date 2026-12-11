@@ -267,10 +267,25 @@ function requiresKeys(entry: WorldBookEntry): string[] {
   return (entry.key ?? []).filter((k) => normalizeText(k).length >= 2);
 }
 
+/** 这一卷已经当事件用过的规则书条目标签（从轮次记录里取，防 id 失效 / 条目重建后重复） */
+function usedBookLabels(state: PacingState): string[] {
+  const out: string[] = [];
+  for (const r of state.rounds) {
+    const m = /【规则书·([^】]+)】/.exec(r.event ?? "");
+    if (m) out.push(m[1]);
+  }
+  return out;
+}
+
+function bookLabel(entry: WorldBookEntry): string {
+  return `${entry.category ? `${entry.category}·` : ""}${entry.title}`;
+}
+
 /**
  * 规则书抽一条：牌序在 state.deck 里，抽完重洗。
  * - 熟悉阶段只抽日常 / 信息类（其余放回牌底）；
  * - 本轮关键词已经命中的条目跳过（正文里已经有了，再当事件就重复）；
+ * - 熟悉阶段的节拍卡已经铺过的条目（usedWorldEntryIds）跳过，抽中的也记进去（R35）；
  * - requires 不满足就放回牌底。
  */
 function pickBookEntry(
@@ -282,6 +297,9 @@ function pickBookEntry(
 ): WorldBookEntry | null {
   if (entries.length === 0) return null;
   const byId = new Map(entries.map((e) => [e.id, e]));
+  // 规则书条目全被熟悉阶段的卡铺过时，不再拿「用过」当跳过理由（否则牌序永远抽空）
+  const skipCardUsed = entries.some((e) => !state.usedWorldEntryIds.includes(e.id));
+  const usedLabels = usedBookLabels(state);
   // 旧牌序里有已被删掉的条目 / 首次进来是空牌 → 重洗（抽完重洗）
   let deck = state.deck.filter((id) => byId.has(id));
   if (deck.length === 0) deck = shuffle(entries.map((e) => e.id), rng);
@@ -296,7 +314,9 @@ function pickBookEntry(
     const keyHit = keywordHit(ctx.recentText, entry.key);
     const requires = requiresKeys(entry);
     const requiresOk = requires.length === 0 || keywordHit(ctx.placeText, requires);
-    if ((phase === "familiar" && !daily) || keyHit || !requiresOk) {
+    // 熟悉阶段的卡铺过（还有没用过的条目时才算）/ 这一卷已经当过事件 → 都跳过
+    const cardUsed = (skipCardUsed && state.usedWorldEntryIds.includes(id)) || usedLabels.includes(bookLabel(entry));
+    if ((phase === "familiar" && !daily) || keyHit || !requiresOk || cardUsed) {
       skipped.push(id);
       continue;
     }
@@ -421,8 +441,13 @@ function decideWorldEvent(input: PickWorldEventInput): WorldEventResult {
       const placeText = [input.location ?? "", ...(input.castNames ?? [])].join(" ");
       const entry = pickBookEntry(state, phase, entries, { placeText, recentText }, rng);
       if (!entry) return false;
-      const content = (entry.content ?? "").trim().replace(/\s+/g, " ").slice(0, 160);
-      line = `【${entry.category ? `${entry.category}·` : ""}${entry.title}】${content}`;
+      // R35：写成「身边冒出一件和它有关的小事」，不把设定原文当事件；
+      // 抽中的条目也记进「熟悉阶段铺过」的名单，两边不再撞车。
+      const content = (entry.content ?? "").trim().replace(/\s+/g, " ").slice(0, 120);
+      line =
+        `【规则书·${entry.category ? `${entry.category}·` : ""}${entry.title}】这一段身边冒出一件和它有关的小事` +
+        `（一个消息、一点麻烦，或者有人来问）。相关设定：${content}`;
+      state.usedWorldEntryIds = [...state.usedWorldEntryIds, entry.id].slice(-200);
       source = "book";
       return true;
     };

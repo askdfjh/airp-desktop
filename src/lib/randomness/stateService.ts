@@ -129,6 +129,10 @@ export function buildStatePrompt(
       const goal = p.agenda?.goal || p.want;
       if (goal) bits.push(`想要=${goal}`);
       if (p.agenda && p.agenda.filled > 0) bits.push(`已经走到第 ${p.agenda.filled} 步`);
+      // R32：冷却过后重新起议程，带上「上一件已经办完」，让模型写接下来的打算
+      if (p.agenda && p.agenda.filled === 0 && p.agenda.doneGoal) {
+        bits.push(`上一件已经办完：${p.agenda.doneGoal}，这次是接下来的打算，不要重复`);
+      }
       return `- ${bits.join("；")}`;
     })
     .join("\n");

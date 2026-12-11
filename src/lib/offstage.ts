@@ -7,6 +7,8 @@ import { TIERS, tierOf } from "./people";
 import { pickArray, pickKey } from "./jsonPick.ts";
 
 export const MAX_AGENDAS = 3;
+/** R32：一条议程办完之后，同一人至少隔这么多轮才会被重新挑中 */
+export const DONE_COOLDOWN = 12;
 export const AGENDA_STEPS = ["试探口风", "施压逼人", "收网兑现"];
 const MAX_MOVE = 40;
 const MAX_LINE = 60;
@@ -36,6 +38,7 @@ export function defaultAgenda(person: Person): PersonAgenda {
 /**
  * 挑这一卷能同时拥有议程的人：最多 3 个，优先本卷对手（卷纲）、其次「戒备」以下，
  * 再其次已经有议程的；这一段在台前的人（castNames）不选。
+ * R32：刚办完（12 轮内）的人不选，名额让给别人。
  */
 export function pickAgendaNames(
   people: readonly Person[],
@@ -45,7 +48,11 @@ export function pickAgendaNames(
   const cast = opts.castNames ?? [];
   const rivals = opts.rivals ?? [];
   const turn = opts.turn ?? 0;
-  const eligible = people.filter((p) => p.name && !cast.includes(p.name));
+  const cooling = (p: Person) => {
+    const done = p.agenda?.doneTurn ?? 0;
+    return done > 0 && turn - done < DONE_COOLDOWN;
+  };
+  const eligible = people.filter((p) => p.name && !cast.includes(p.name) && !cooling(p));
   const scored = eligible
     .map((p) => {
       const tier = TIERS.indexOf(tierOf(p));
@@ -165,6 +172,25 @@ export function advanceAgendas(input: AgendaAdvanceInput): AgendaAdvanceResult {
     };
   });
   return { people, moved };
+}
+
+/** R32：世界事件用掉浮出的议程 = 这件算办完：进度清零、记下目标与轮次，进入 12 轮冷却 */
+export function completeAgenda(person: Person, turn: number): Person {
+  if (!person.agenda) return person;
+  const a = person.agenda;
+  const steps = a.steps?.length ? a.steps : AGENDA_STEPS;
+  return {
+    ...person,
+    agenda: {
+      ...a,
+      filled: 0,
+      lastMove: "",
+      quiet: false,
+      surfaced: false,
+      doneGoal: (a.lastMove || a.goal || steps[steps.length - 1] || "").slice(0, MAX_MOVE),
+      doneTurn: turn,
+    },
+  };
 }
 
 /** 本轮提示里的【幕后动向】：只给最近两轮有过推进、没被判定安静的人，最多 2 条 */
