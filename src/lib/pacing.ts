@@ -30,6 +30,16 @@ export interface PacingRoundRecord {
   tension?: number;
   card?: string;
   reason: string;
+  /** N3 世界事件：本轮的平淡计数 / 概率门槛 / 掷出的随机数（调试导出与回执用） */
+  flat?: number;
+  prob?: number;
+  roll?: number;
+  /** 本轮注入的事件原文（含「仍在发酵」那句） */
+  event?: string;
+  /** 事件来源：agenda / stage / book / ferment */
+  eventSource?: string;
+  /** 没出事件的原因 */
+  eventBlocked?: string;
 }
 
 export interface PacingState {
@@ -68,6 +78,17 @@ export interface PacingState {
   lastCardTurns: Record<string, number>;
   /** 最近的每轮记录，最多 40 条 */
   rounds: PacingRoundRecord[];
+  // —— N3 世界事件（lib/worldPulse）——
+  /** 规则书条目的牌序（洗牌后的 id 列表，抽完重洗） */
+  deck: string[];
+  /** 已经用过的局势模板 id（12 句抽完重洗） */
+  stageUsed: string[];
+  /** 这一段事件「仍在发酵」到第几轮（含）；0 表示没有 */
+  activeUntilTurn: number;
+  /** 上一段事件的原文（下一轮写成「仍在发酵」） */
+  activeLine: string;
+  /** 上一次事件的来源：agenda / stage / book */
+  lastSource: string;
 }
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
@@ -112,6 +133,11 @@ export function defaultPacing(volume = 1, hooks: string[] = []): PacingState {
     seenNames: [],
     lastCardTurns: {},
     rounds: [],
+    deck: [],
+    stageUsed: [],
+    activeUntilTurn: 0,
+    activeLine: "",
+    lastSource: "",
   };
 }
 
@@ -135,6 +161,12 @@ export function normalizePacing(raw: unknown, fallback?: { volume?: number; hook
       tension: typeof r.tension === "number" ? r.tension : undefined,
       card: typeof r.card === "string" && r.card ? r.card : undefined,
       reason: typeof r.reason === "string" ? r.reason : "",
+      flat: typeof r.flat === "number" && Number.isFinite(r.flat) ? r.flat : undefined,
+      prob: typeof r.prob === "number" && Number.isFinite(r.prob) ? r.prob : undefined,
+      roll: typeof r.roll === "number" && Number.isFinite(r.roll) ? r.roll : undefined,
+      event: typeof r.event === "string" && r.event ? r.event : undefined,
+      eventSource: typeof r.eventSource === "string" && r.eventSource ? r.eventSource : undefined,
+      eventBlocked: typeof r.eventBlocked === "string" && r.eventBlocked ? r.eventBlocked : undefined,
     }))
     .slice(-40);
   return {
@@ -162,6 +194,11 @@ export function normalizePacing(raw: unknown, fallback?: { volume?: number; hook
         .filter(([, v]) => v > 0),
     ),
     rounds,
+    deck: strs(d.deck).slice(-400),
+    stageUsed: strs(d.stageUsed),
+    activeUntilTurn: Math.max(0, Math.round(num(d.activeUntilTurn, 0))),
+    activeLine: typeof d.activeLine === "string" ? d.activeLine : "",
+    lastSource: typeof d.lastSource === "string" ? d.lastSource : "",
   };
 }
 

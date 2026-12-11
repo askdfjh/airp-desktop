@@ -16,7 +16,7 @@ import { useProviderStore } from "@/stores/providerStore";
 import { useSessionStore, ensureSessionHydrated } from "@/stores/sessionStore";
 import { loadMessages, insertMessage, updateMessageContent, updateMessageThinking, updateMessageSceneAnalysis, updateMessageTokenUsage, deleteMessage as deleteMessageDb, loadCharacterStates, loadStageState } from "@/lib/db";
 import type { CharacterState } from "@/lib/randomness/characterState";
-import { buildStageEventLine, type StageState } from "@/lib/randomness/stageState";
+import type { StageState } from "@/lib/randomness/stageState";
 import { refreshStatesForTurn, refreshStageForTurn } from "@/lib/randomness/stateWiring";
 import { detectKeyDeed, bondPassDue } from "@/lib/keyDeed";
 import { shouldRewrite } from "@/lib/randomness/repetition";
@@ -26,7 +26,7 @@ import { callTool as callMcpTool } from "@/lib/mcpClient";
 import { useUIStore, surfaceAiBlocker } from "@/stores/uiStore";
 import { useWorldStore } from "@/stores/worldStore";
 import { modelSupportsImages } from "@/lib/vision";
-import { findMatchingEntries, pickRandomEventEntry } from "@/lib/worldBookEngine";
+import { pickWorldEvent } from "@/lib/worldPulse";
 import { useGenerationStore } from "@/stores/generationStore";
 import { usePromptInjectionStore } from "@/stores/promptInjectionStore";
 import { loadSessionCharacterCards } from "@/lib/db";
@@ -188,10 +188,8 @@ export function useChat() {
   const activeSessionIdRef = useRef<string | null>(null);
   const messagesRef = useRef<Message[]>([]);
   const everLoadedRef = useRef(false);
-  // 随机世界事件：每会话节奏状态（上次触发时的轮次 + 已抽过的条目 id）
-  const randomEventStateRef = useRef<Map<string, { lastTurn: number; pickedIds: string[] }>>(new Map());
-  // 本次请求待注入的随机事件行（sendMessage 抽卡一次，buildApiMessages 消费；重试复用同一条）
-  const pendingRandomEventRef = useRef<{ sessionId: string; line: string } | null>(null);
+  // 世界事件（N3）：每轮由 lib/worldPulse 算一次，事件原文放进 ref，buildApiMessages 消费；重试复用同一条
+  const pendingWorldEventRef = useRef<{ sessionId: string; line: string } | null>(null);
   // 本轮节拍卡（叙事节奏 N1）：发送时算好一次，buildApiMessages 消费；重试复用同一张
   const pendingBeatRef = useRef<{ sessionId: string; card?: string } | null>(null);
   // 限流自动重试记账：key = 本轮最后一条用户消息 id（同一轮只自动重试一次，再失败等用户手动点）
@@ -389,8 +387,8 @@ export function useChat() {
       const profile = sessionProfile(current, activeWorldBook?.id ?? null);
       // 底座按会话取：每个故事用自己的规则书，空白会话不注入
       const sessionBook = bookForSession(profile, worldBooks, activeWorldBook);
-      const pendingEvent = pendingRandomEventRef.current;
-      const randomEventLine = profile.baseId !== null && pendingEvent && pendingEvent.sessionId === current?.id ? pendingEvent.line : undefined;
+      const pendingEvent = pendingWorldEventRef.current;
+      const worldEventLine = profile.baseId !== null && pendingEvent && pendingEvent.sessionId === current?.id ? pendingEvent.line : undefined;
       const pendingBeat = pendingBeatRef.current;
       const pacingHint = pendingBeat && pendingBeat.sessionId === current?.id ? pendingBeat.card : undefined;
       const antiRepeat = antiRepeatRef.current;
@@ -410,7 +408,7 @@ export function useChat() {
         people: current?.people,
         stageState: sessionStage,
         parentMessages: parentMessagesRef.current,
-        randomEventLine,
+        worldEventLine,
         antiRepeat,
         pacingHint,
       });
@@ -532,12 +530,62 @@ export function useChat() {
         lastCastCount,
         compliance,
       });
-      useSessionStore.getState().setSessionPacing(sessionId, result.state);
+      // 世界事件（N3）：和节拍卡同一轮算，来源按「浮出议程 → 局势 / 规则书轮流」
+      const peopleForPulse = normalizePeople(session.people);
+      const agendaForPulse = peopleForPulse.people
+        .filter((person) => person.agenda)
+        .map((person) => ({
+          name: person.name,
+          goal: person.agenda?.goal,
+          move: person.agenda?.lastMove,
+          surfaced: person.agenda?.surfaced,
+        }));
+      const recentText = [...messagesRef.current.slice(-2).map((m) => m.content)].join("\n");
+      const pulse = pickWorldEvent({
+        state: result.state,
+        turn,
+        phase: result.phase,
+        flatRounds: result.state.flatRounds,
+        hot: result.reason === "太激烈",
+        enabled: ui.randomWorldEventOn && profile.baseId !== null,
+        avoidNames: compliance ? [compliance.name] : [],
+        castNames: lastCastNames,
+        location: result.state.recentLocations[result.state.recentLocations.length - 1] ?? "",
+        recentText,
+        agenda: agendaForPulse,
+        stage: stageStateRef.current,
+        book,
+        rng: Math.random,
+      });
+      useSessionStore.getState().setSessionPacing(sessionId, pulse.state);
       pendingBeatRef.current = { sessionId, card: result.card };
+      pendingWorldEventRef.current = pulse.line ? { sessionId, line: pulse.line } : null;
+      // 浮出的议程用掉之后清 surfaced，下一轮由 N2 的规则补新议程
+      if (pulse.surfacedName) {
+        const latest = normalizePeople(useSessionStore.getState().sessions.find((s) => s.id === sessionId)?.people);
+        const cleared = latest.people.map((person) =>
+          person.name === pulse.surfacedName && person.agenda
+            ? { ...person, agenda: { ...person.agenda, surfaced: false } }
+            : person,
+        );
+        useSessionStore.getState().setSessionPeople(sessionId, { ...latest, people: cleared });
+      }
       console.log(
         `[pacing] 第 ${turn} 轮 · ${result.phase} · 目标 ${result.target} / 实际 ${result.actual} · ` +
           `${result.card ? `节拍卡「${result.card}」` : "无节拍卡"}（${result.reason}）`,
       );
+      if (pulse.line) {
+        console.log(
+          `[pulse] 第 ${turn} 轮 · 概率 ${pulse.probability} · ` +
+            `${pulse.fermenting ? "仍在发酵" : `来源 ${pulse.source ?? "?"}`} · ${pulse.line}`,
+        );
+      } else {
+        console.log(
+          `[pulse] 第 ${turn} 轮 · 概率 ${pulse.probability} · 不出事件（${pulse.blocked ?? "?"}${
+            typeof pulse.roll === "number" ? ` · 掷出 ${pulse.roll.toFixed(2)}` : ""
+          }）`,
+        );
+      }
     },
     [activeProvider, activeModel, activeWorldBook, worldBooks, sessionCards],
   );
@@ -1334,45 +1382,15 @@ export function useChat() {
 
         const session = useSessionStore.getState().sessions.find((s) => s.id === sessionId);
         const profile = sessionProfile(session, activeWorldBook?.id ?? null);
-        const sessionBook = bookForSession(profile, worldBooks, activeWorldBook);
         // 长故事检查（不拦截发送）：提示阈值起挂提示条，自动阈值记一笔"本轮结束后自动整理"；只有正在整理时才放弃本次发送
         // 跟提示条一样按「排版」判断（计划第 1 节）：故事把底座设成空白也要能整理成新卷
         if (profile.format && maybePromptCompress(sessionId, messagesRef.current)) return;
       if (useUIStore.getState().compressing) return;
 
-      // 叙事节奏（N1）：本轮节拍卡（本地纯函数，不增加请求；关闭时清掉上一次的卡）
-      // 开局那一轮不算玩家轮次：开局的「按初次见面写」已经写在开局简报里
+      // 世界事件（N3）：由叙事节奏那一轮一起算（lib/worldPulse），这里只清掉上一轮的残留
+      pendingWorldEventRef.current = null;
       if (!opts?.opening) runPacingTurn(sessionId);
       else pendingBeatRef.current = null;
-
-      // 随机世界事件（插件开关，默认关闭）：每经过 4 条 user 消息尝试一次。
-      // 尝试后无论是否抽中，间隔都重置（抽中→冷却 4 轮；未抽中→4 轮后重新尝试新事件）。
-      // 每轮只抽一次（存 ref），buildApiMessages 消费注入；重试复用同一条
-      pendingRandomEventRef.current = null;
-      const uiState = useUIStore.getState();
-      if (uiState.randomWorldEventOn && profile.baseId !== null && (stageStateRef.current || (sessionBook && sessionBook.entries.length > 0))) {
-        // user 消息计数（含本次正要发送的一条）：4 条 user 消息为一个节奏周期
-        const userCount = messagesRef.current.filter((m) => m.role === "user").length + 1;
-        const state = randomEventStateRef.current.get(sessionId) || { lastTurn: 0, pickedIds: [] };
-        if (userCount - state.lastTurn >= 4) {
-          const recentText = [...messagesRef.current.slice(-2).map((m) => m.content), content].join("\n");
-          const next = { lastTurn: userCount, pickedIds: state.pickedIds };
-          // 有舞台局势时优先用代码渲染的异动：事件必须从核心资源/压力/筹码里长出来
-          const stageLine = stageStateRef.current ? buildStageEventLine(stageStateRef.current) : "";
-          if (stageLine) {
-            pendingRandomEventRef.current = { sessionId, line: stageLine };
-          } else if (sessionBook && sessionBook.entries.length > 0) {
-            const matchedIds = findMatchingEntries(sessionBook.entries, recentText).map((e) => e.id);
-            const entry = pickRandomEventEntry(sessionBook.entries, matchedIds, state.pickedIds);
-            if (entry) {
-              const line = `【世界事件·${entry.title}】${entry.content}（可将此设定自然引入本段剧情，作为新进展、转折或悬念；不必强行出现）`;
-              pendingRandomEventRef.current = { sessionId, line };
-              next.pickedIds = [...state.pickedIds, entry.id].slice(-32);
-            }
-          }
-          randomEventStateRef.current.set(sessionId, next);
-        }
-      }
 
       let finalContent = content;
       if (files && files.length > 0) {

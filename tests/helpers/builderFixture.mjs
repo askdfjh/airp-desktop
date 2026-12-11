@@ -222,7 +222,7 @@ export async function buildFor(caseName, extra = {}) {
     sessionStates: [],
     stageState: null,
     parentMessages: [],
-    randomEventLine: "山巅传来钟声。",
+    worldEventLine: "山巅传来钟声。",
     antiRepeat: true,
     onSystem: undefined,
     ...extra,

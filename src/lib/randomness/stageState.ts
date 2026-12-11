@@ -74,37 +74,6 @@ export function buildStageAnchor(state: StageState, maxChars = 160): string {
   return `${text}\n要求：正文里的资源流向、压力和筹码归属要与这条局势一致，不要凭空另起一套经济或权力设定。`;
 }
 
-function pick<T>(pool: readonly T[], rng: () => number): T {
-   return pool[Math.floor(rng() * pool.length)];
-}
-
-/**
- * 局势事件：代码按当前状态渲染出一条可选的"世界异动"，
- * 替代让主模型即兴编事件——异动必须从资源/压力/筹码里长出来。
- */
-export function buildStageEventLine(state: StageState, rng: () => number = Math.random): string {
-  const variants: string[] = [];
-  const tightest = state.pressureNotes[0];
-  if (state.currency) {
-    variants.push(
-      `【局势事件·${state.currency}】${state.currency}在这一带的价码被重新估价，手上有货的人开始改口风，原本谈妥的事被往后拖了一手。`,
-    );
-  }
-  if (tightest) {
-    variants.push(
-      `【局势事件·压力】「${tightest}」这条压力又压紧了一层，最先受影响的不是主角，而是靠它吃饭的那几个人。`,
-    );
-  }
-  if (state.chips.length > 0) {
-    const chip = pick(state.chips, rng);
-    variants.push(
-      `【局势事件·筹码】${chip}被摆上了台面，有人在试探谁愿意接——接的人要付出代价，不接的人会被记一笔。`,
-    );
-  }
-  if (variants.length === 0) return "";
-  return `${pick(variants, rng)}（可作为本段剧情的新进展或转折自然引出，不必强行出现）`;
-}
-
 export interface StageDiff {
   resourceDelta?: number;
   pressureDelta?: number;

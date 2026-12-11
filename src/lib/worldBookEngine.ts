@@ -61,19 +61,6 @@ export function findMatchingEntries(entries: WorldBookEntry[], contextText: stri
   return matched;
 }
 
-/** 随机世界事件抽卡：从非常驻、未命中、未抽过的启用条目中均匀随机抽 1 条；池空返回 null */
-export function pickRandomEventEntry(
-  entries: WorldBookEntry[],
-  matchedIds: string[],
-  excludeIds: string[] = [],
-): WorldBookEntry | null {
-  const pool = entries.filter(
-    (e) => !e.disable && !e.constant && !matchedIds.includes(e.id) && !excludeIds.includes(e.id),
-  );
-  if (pool.length === 0) return null;
-  return pool[Math.floor(Math.random() * pool.length)];
-}
-
 export function buildWorldContext(
   book: WorldBook | null,
   recentText: string,

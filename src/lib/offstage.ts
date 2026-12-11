@@ -176,6 +176,26 @@ export function buildOffstageLines(people: readonly Person[], turn: number, limi
     .map((p) => `- ${p.name}：${p.agenda!.lastMove}`);
 }
 
+/**
+ * 风声（N3）：议程走到倒数第二步时给一句风声。
+ * 它不算世界事件、不占事件间隔，只作为【幕后动向】的一行；
+ * 已经浮出台面（surfaced）的人不再给风声。
+ */
+export function buildRumorLines(people: readonly Person[], turn: number, limit = 1): string[] {
+  return people
+    .filter((p) => {
+      const a = p.agenda;
+      if (!a || a.surfaced) return false;
+      const total = a.steps?.length ?? 0;
+      if (total < 2) return false;
+      if (a.filled !== total - 1) return false;
+      return a.lastMoveTurn > 0 && turn - a.lastMoveTurn <= 2;
+    })
+    .sort((a, b) => (b.agenda?.lastMoveTurn ?? 0) - (a.agenda?.lastMoveTurn ?? 0))
+    .slice(0, limit)
+    .map((p) => `- 有风声说，${p.name}最近在打听「${(p.agenda!.goal || "自己的打算").slice(0, 30)}」，没人说得清他想做什么。`);
+}
+
 /** 正文泄露「【幕后动向】」整行清掉（表头后面跟的列表项也一起清），返回清理后的正文与被删的行 */
 export function stripOffstageLeak(text: string): { text: string; stripped: string[] } {
   if (!text) return { text, stripped: [] };

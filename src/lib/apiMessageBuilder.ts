@@ -12,7 +12,7 @@ import { useSessionStore } from "@/stores/sessionStore";
 import { useUIStore } from "@/stores/uiStore";
 import { buildAnchorBlock } from "@/lib/randomness/characterState";
 import { buildOnstageBlock, normalizePeople } from "@/lib/people";
-import { buildOffstageLines } from "@/lib/offstage";
+import { buildOffstageLines, buildRumorLines } from "@/lib/offstage";
 import { splitCastPersons } from "@/lib/castWatch";
 import { buildStageAnchor, type StageState } from "@/lib/randomness/stageState";
 import { buildWorldContextSplit } from "@/lib/worldBookEngine";
@@ -65,8 +65,8 @@ export interface ApiMessageInput {
   stageState?: StageState | null;
   /** 上一卷（locked 原卷）的消息，用于生成「故事脉络摘要」 */
   parentMessages: Message[];
-  /** 本轮已抽中的随机世界事件，注入一次后由调用方清空 */
-  randomEventLine?: string;
+  /** 本轮的世界事件（lib/worldPulse 的产物），注入一次后由调用方清空 */
+  worldEventLine?: string;
   /** 上一条回复被判定复读时置真，注入一次提醒后由调用方复位 */
   antiRepeat?: boolean;
   /** 本轮节拍卡（lib/director 的产物）；没有就让程序保持沉默 */
@@ -286,7 +286,7 @@ export function buildApiMessageList(input: ApiMessageInput): ApiMessage[] {
       }
     }
   }
-  // 随机世界事件：挪进「本轮提示」（见 hintItems 的 event 项）
+  // 世界事件（N3）：由 lib/worldPulse 决定，挪进「本轮提示」（见 hintItems 的 event 项）
   // 提取角色卡注入（规则书同机制）：角色出场触发词命中 → 注入；压缩后首条 forceAll 全量
   if (input.sessionCards.length > 0) {
     const charRecent = [
@@ -363,11 +363,12 @@ export function buildApiMessageList(input: ApiMessageInput): ApiMessage[] {
       }
     }
   }
-  // N2 第 4 节：【幕后动向】只给最近两轮真的推进过、没被判定安静的人（最多 2 条）
+  // N2 第 4 节：【幕后动向】只给最近两轮真的推进过、没被判定安静的人（最多 2 条）；
+  // N3 补风声：议程走到倒数第二步的人给一行「有风声说…」，不算世界事件、不占事件间隔。
   if (useOnstage && peopleState && useUIStore.getState().peopleOn) {
     const rounds = session?.pacing?.rounds ?? [];
     const lastTurn = rounds[rounds.length - 1]?.turn ?? 0;
-    const lines = buildOffstageLines(peopleState.people, lastTurn);
+    const lines = [...buildOffstageLines(peopleState.people, lastTurn), ...buildRumorLines(peopleState.people, lastTurn)];
     if (lines.length > 0) {
       hintItems.push({ key: "offstage", priority: 2.5, text: `【幕后动向】\n${lines.join("\n")}` });
     }
@@ -379,11 +380,11 @@ export function buildApiMessageList(input: ApiMessageInput): ApiMessage[] {
       text: "【防重复】上一段回复与前文措辞重复过多。本轮换一种表达，避免复用相同的句式、比喻和开场方式。",
     });
   }
-  if (profile.baseId !== null && input.randomEventLine) {
+  if (profile.baseId !== null && input.worldEventLine) {
     hintItems.push({
       key: "event",
       priority: 2,
-      text: `【世界事件】${input.randomEventLine}`,
+      text: `【世界事件】${input.worldEventLine}`,
     });
   }
   if (input.pacingHint) {
@@ -454,8 +455,8 @@ export function buildApiMessageList(input: ApiMessageInput): ApiMessage[] {
   // 超出按「节拍卡 > 世界事件 > 在场人物 > 幕后动向 > 当前场景」的顺序保留。
   if (hintItems.length > 0) {
     const TURN_HINT_MAX = 600;
-    // 块内展示顺序（人物 / 世界事件 N2、N3 会补两项）
-    const DISPLAY_ORDER = ["scene", "beat", "cast", "hidden", "event", "antiRepeat"];
+    // 块内展示顺序（节拍卡在最前，世界事件紧随其后）
+    const DISPLAY_ORDER = ["scene", "beat", "event", "cast", "hidden", "offstage", "antiRepeat"];
     const byPriority = [...hintItems].sort((a, b) => a.priority - b.priority);
     const keep = new Set<string>();
     let used = 0;

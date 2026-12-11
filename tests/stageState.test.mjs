@@ -4,7 +4,6 @@ import { drawSession } from "../src/lib/randomness/draw.ts";
 import {
   seedStageState,
   buildStageAnchor,
-  buildStageEventLine,
   buildStageStatePrompt,
   parseStageDiff,
   applyStageDiff,
@@ -42,14 +41,6 @@ test("没有筹码时锚点也不空转", () => {
   const state = { ...seedStageState(draw), chips: [] };
   const anchor = buildStageAnchor(state);
   assert.ok(anchor.includes("手里暂时没有可动的东西"));
-});
-
-test("局势事件从资源/压力/筹码里长出来", () => {
-  const draw = drawSession({ seed: "state-4", stageId: "silver" });
-  const state = seedStageState(draw);
-  const line = buildStageEventLine(state, () => 0);
-  assert.ok(line.startsWith("【局势事件"));
-  assert.ok(line.includes("（可作为本段剧情的新进展或转折自然引出，不必强行出现）"));
 });
 
 test("刷新提示词只要求 diff，不问绝对值", () => {
