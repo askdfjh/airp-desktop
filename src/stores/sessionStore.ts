@@ -18,6 +18,7 @@ import {
   loadSessionCharacterCards, duplicateCharacterCard, insertMessage, copyStageState,
   type Favorite, type SearchResult,
 } from "@/lib/db";
+import { cleanGenericPeople, normalizePeople } from "@/lib/people";
 
 /** 会话大字段加载任务缓存：同一会话并发/重复调用只发一次请求 */
 const hydrateTasks = new Map<string, Promise<void>>();
@@ -330,6 +331,18 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       }
       // 会话列表被整体替换（含导入备份后重新水合）：旧的大字段加载缓存全部失效，
       // 否则 ensureSessionHydrated 会误以为已加载，导致 archive/摘要/临时条目为空
+      // N4a/A4：把「描述词 + 身份」留下的路人从人物表里清掉（玩家锁过的人不动）
+      for (let i = 0; i < sessions.length; i += 1) {
+        const raw = sessions[i].people;
+        if (!raw) continue;
+        const cleaned = cleanGenericPeople(normalizePeople(raw));
+        if (cleaned.removed.length === 0) continue;
+        sessions[i] = { ...sessions[i], people: cleaned.state };
+        updateSession(sessions[i].id, { people: cleaned.state }).catch((e) =>
+          console.error("[db] clean generic people failed:", e),
+        );
+        console.warn(`[people] ${sessions[i].title}：${cleaned.removed.join("、")} 改记为路人`);
+      }
       hydrateTasks.clear();
       const activeId = get().activeId;
       set({ sessions, favorites, loaded: true });

@@ -61,32 +61,16 @@ export function PluginsPanel() {
       </div>
 
       <div className="nx-set-card">
-        <div className="nx-set-row nx-set-row--wrap">
+        <div className="nx-set-row">
           <span className="nx-set-row-b">
-            <span className="nx-set-t">长故事自动整理</span>
-            <span className="nx-set-d">上下文快满时，把前面的剧情整理成新的一卷</span>
+            <span className="nx-set-t">整理提示</span>
           </span>
-          <div className="nx-set-seg">
-            {(
-              [
-                { key: "auto" as const, label: "自动" },
-                { key: "ask" as const, label: "每次询问" },
-                { key: "off" as const, label: "关闭" },
-              ]
-            ).map((opt) => (
-              <button key={opt.key} className={autoCompress === opt.key ? "on" : ""} onClick={() => setAutoCompress(opt.key)}>
-                {opt.label}
-              </button>
-            ))}
-          </div>
+          <Toggle
+            on={autoCompress === "hint"}
+            onChange={(v) => setAutoCompress(v ? "hint" : "off")}
+            label="整理提示"
+          />
         </div>
-        <p className="nx-set-note">
-          {autoCompress === "auto"
-            ? "占用到约 80% 时，本轮回复结束后自动整理，不打断你正在看的内容。"
-            : autoCompress === "ask"
-              ? "占用到约 80% 时先问你一次；经典界面弹确认框并暂停发送。"
-              : "从不自动整理；故事很长时 AI 可能开始忘记前面的细节，可在对话页手动整理。"}
-        </p>
       </div>
 
       <div className="nx-set-card">

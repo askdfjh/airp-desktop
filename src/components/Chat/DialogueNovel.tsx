@@ -17,9 +17,8 @@ import { MessageBody } from "./MessageBody";
 import { parseSceneAnalysis, type SceneAnalysis } from "@/lib/sceneAnalyzer";
 import { deriveChapterInfo } from "@/lib/chapterInfo";
 import type { SceneInfo } from "@/lib/sceneTemplate";
-import { stopCompress, estimateOccupancyTokens, runCompression } from "@/lib/contextCompress";
+import { stopCompress, estimateOccupancyTokens, runCompression, declineCompressHint, COMPRESS_HINT_TEXT } from "@/lib/contextCompress";
 import { bg } from "@/lib/bg";
-import { registerBackHandler } from "@/lib/androidBack";
 import { fitTextarea } from "@/lib/autoGrow";
 import { AttachmentPicker, type Attachment } from "./AttachmentPicker";
 import { SimpleChat } from "./SimpleChat";
@@ -41,8 +40,6 @@ function ClassicDialogue() {
   const compressing = useUIStore((s) => s.compressing);
   const longStoryHint = useUIStore((s) => s.longStoryHint);
   const compressStage = useUIStore((s) => s.compressStage);
-  const compressPrompt = useUIStore((s) => s.compressPrompt);
-  const compressPromptCallbacks = useUIStore((s) => s.compressPromptCallbacks);
   // 对话页是否在显示（隐藏时滚动位置不可信，交给下面的恢复逻辑）
   const onChatRoute = useUIStore((s) => s.simpleRoute === "chat");
   const [inputValue, setInputValue] = useState("");
@@ -69,19 +66,7 @@ function ClassicDialogue() {
   const lastStreamingRef = useRef(false);
   const scrollRafRef = useRef(0);
 
-  // Android 返回手势：压缩确认框打开时先取消
-  useEffect(() => {
-    const unregister = registerBackHandler(() => {
-      const prompt = useUIStore.getState().compressPrompt;
-      const callbacks = useUIStore.getState().compressPromptCallbacks;
-      if (prompt && callbacks) {
-        callbacks.onCancel();
-        return true;
-      }
-      return false;
-    });
-    return unregister;
-  }, []);
+  // Android 返回手势：压缩确认框已经去掉（N4a 只出提示条），这里只剩整理中提示
 
   // 会话身份（分类展示）只看 kind：聊天会话用对话文案，故事会话用小说文案；排版由 format 决定
   const profile = sessionProfile(activeSession, activeWorldBookId);
@@ -949,10 +934,10 @@ function ClassicDialogue() {
           transform: inputHidden ? "translateY(calc(100% + 2px))" : "none",
         }}
       >
-        {/* 长故事提示条（约 65% 起，不拦截发送）：整理成新的一卷 / 以后再说 */}
-        {longStoryHintForThis && hasFormat && !compressing && (
+        {/* 长故事提示条（N4a：只提示、不拦截发送，文案按来由区分） */}
+        {longStoryHintForThis && longStoryHint && hasFormat && !compressing && (
           <div className="nx-longtip">
-            <span>故事很长了，要不要把前面的剧情整理成新的一卷？（整理时会记住剧情，原会话只读）</span>
+            <span>{COMPRESS_HINT_TEXT[longStoryHint.kind]}</span>
             <div className="nx-longtip-ops">
               <button
                 type="button"
@@ -968,8 +953,7 @@ function ClassicDialogue() {
                 type="button"
                 className="nx-errbtn nx-errbtn--ghost"
                 onClick={() => {
-                  useUIStore.getState().setLongStoryHint(null);
-                  useUIStore.getState().markCompressDeclined();
+                  if (activeSession) declineCompressHint(activeSession.id, longStoryHint.kind);
                 }}
               >
                 以后再说
@@ -1082,19 +1066,6 @@ function ClassicDialogue() {
         onCancel={() => setBranchTarget(null)}
       />
 
-      {/* 自动压缩确认：对话过长时提示（含 token 估算与保留说明） */}
-      <ConfirmDialog
-        open={!!(compressPrompt && compressPromptCallbacks)}
-        title="对话较长，建议保存记忆"
-          message={`当前会话已有 ${compressPrompt?.count ?? 0} 条消息。整理将新建一个续集会话（第 ${(() => {
-          const cur = useSessionStore.getState().sessions.find((s) => s.id === compressPrompt?.sessionId);
-          return (cur?.chainIndex ?? 1) + 1;
-        })()} 卷）：继承本会话的设定与角色卡，自动生成剧情档案带入续集，相关旧消息在后续对话中按需触发注入；原会话将锁定只读（仍可创建分支）。预计消耗约 ${compressPrompt?.estimatedTokens ?? 0} token，整理期间无法操作。是否整理？`}
-        confirmLabel="整理"
-        cancelLabel="暂不"
-        onConfirm={() => compressPromptCallbacks?.onConfirm()}
-        onCancel={() => compressPromptCallbacks?.onCancel()}
-      />
     </div>
   );
 }

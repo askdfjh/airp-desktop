@@ -24,7 +24,7 @@ import { parseSceneAnalysis, type SceneAnalysis } from "@/lib/sceneAnalyzer";
 import { groupSessions } from "@/lib/storyGroups";
 import { exportStoryToFile } from "@/lib/exportStory";
 import { setPendingGroupUndo } from "@/lib/groupUndo";
-import { stopCompress, runCompression } from "@/lib/contextCompress";
+import { stopCompress, runCompression, declineCompressHint, COMPRESS_HINT_TEXT } from "@/lib/contextCompress";
 import { registerPendingWrite } from "@/lib/pendingWrites";
 import { modelSupportsImages } from "@/lib/vision";
 import { modelCaps } from "@/lib/modelCaps";
@@ -62,8 +62,6 @@ export function SimpleChat() {
   const longStoryHint = useUIStore((s) => s.longStoryHint);
   const compressing = useUIStore((s) => s.compressing);
   const compressStage = useUIStore((s) => s.compressStage);
-  const compressPrompt = useUIStore((s) => s.compressPrompt);
-  const compressPromptCallbacks = useUIStore((s) => s.compressPromptCallbacks);
   const notify = useUIStore((s) => s.notify);
   const chatTipsSeen = useUIStore((s) => s.chatTipsSeen);
   const setChatTipsSeen = useUIStore((s) => s.setChatTipsSeen);
@@ -769,7 +767,7 @@ export function SimpleChat() {
 
       {longStoryHint && longStoryHint.sessionId === activeSession.id && hasFormat && !compressing && (
         <div className="nx-longtip">
-          <span>故事很长了，要不要把前面的剧情整理成新的一卷？（整理时会记住剧情，原来的这一卷会变成只读）</span>
+          <span>{COMPRESS_HINT_TEXT[longStoryHint.kind]}</span>
           <div className="nx-longtip-ops">
             <button
               type="button"
@@ -784,10 +782,7 @@ export function SimpleChat() {
             <button
               type="button"
               className="nx-btn"
-              onClick={() => {
-                useUIStore.getState().setLongStoryHint(null);
-                useUIStore.getState().markCompressDeclined();
-              }}
+              onClick={() => declineCompressHint(activeSession.id, longStoryHint.kind)}
             >
               以后再说
             </button>
@@ -910,16 +905,6 @@ export function SimpleChat() {
           if (id) void branchFromMessage(activeSession.id, id);
         }}
         onCancel={() => setBranchId(null)}
-      />
-
-      <ConfirmDialog
-        open={!!(compressPrompt && compressPromptCallbacks)}
-        title="故事很长了，要整理成新的一卷吗？"
-        message={`这一段已经有约 ${compressPrompt?.count ?? 0} 条消息。整理时会记住剧情，原来的这一卷会变成只读。`}
-        confirmLabel="整理"
-        cancelLabel="暂不"
-        onConfirm={() => compressPromptCallbacks?.onConfirm()}
-        onCancel={() => compressPromptCallbacks?.onCancel()}
       />
 
       <StoryPanel open={storyOpen} session={activeSession} messages={messages} onClose={() => setStoryOpen(false)} />

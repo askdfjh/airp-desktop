@@ -4,6 +4,7 @@
 
 import type { PeopleState, Person, PersonTier } from "@/types";
 import { pickArray, pickKey } from "./jsonPick.ts";
+import { isGenericName } from "./castWatch.ts";
 
 export const TIERS: PersonTier[] = ["敌对", "厌恶", "戒备", "中立", "松动", "信任", "亲密"];
 
@@ -59,6 +60,47 @@ export function makePerson(
 }
 
 // ===== 持久化容错 =====
+
+/**
+ * N4a/A4：会话载入时用「描述词 + 身份尾词」规则过一遍人物表。
+ * 命中且没被玩家锁过（locked 任一字段 / 手调档位）的人移出人物表，写一条 log；
+ * 和这个人相关的关系边一并删掉。角色卡名（cardNames）永远不动。
+ */
+export function cleanGenericPeople(
+  state: PeopleState,
+  opts: { cardNames?: readonly string[]; turn?: number } = {},
+): { state: PeopleState; removed: string[] } {
+  const cards = new Set((opts.cardNames ?? []).map((n) => String(n).trim()).filter(Boolean));
+  const removed: Person[] = [];
+  const kept = state.people.filter((p) => {
+    if (cards.has(p.name)) return true;
+    if (p.locked && p.locked.length > 0) return true;
+    if (p.manualTier) return true;
+    if (!isGenericName(p.name)) return true;
+    removed.push(p);
+    return false;
+  });
+  if (removed.length === 0) return { state, removed: [] };
+  const names = new Set(removed.map((p) => p.name));
+  const log = [
+    ...state.log,
+    ...removed.map((p) => ({
+      turn: p.lastSeenTurn || opts.turn || 0,
+      volume: 0,
+      who: p.name,
+      what: "改记为路人",
+    })),
+  ].slice(-60);
+  return {
+    state: {
+      ...state,
+      people: kept,
+      edges: state.edges.filter((e) => !names.has(e.a) && !names.has(e.b)),
+      log,
+    },
+    removed: removed.map((p) => p.name),
+  };
+}
 
 export function normalizePeople(raw: unknown): PeopleState {
   if (!raw || typeof raw !== "object") return emptyPeople();

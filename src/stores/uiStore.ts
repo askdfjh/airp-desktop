@@ -42,7 +42,10 @@ export type ReplyLength = "short" | "medium" | "long";
 /** 创作风格（简洁设置）：只控制放开程度，不绑定视角/文风 */
 export type Creativity = "stable" | "balanced" | "creative";
 /** 长故事整理策略（简洁设置）：自动整理 / 每次询问 / 关闭 */
-export type AutoCompressMode = "auto" | "ask" | "off";
+export type AutoCompressMode = "hint" | "off";
+
+/** N4a：整理提示的三种来由（同时满足多条只显示最后一条） */
+export type CompressHintKind = "arc" | "long" | "full";
 
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -79,12 +82,12 @@ interface UIState {
   /** 剧情助手：一次控制 叙事防护 / 剧情推进 / 角色后台进展 三个开关（新装默认开） */
   storyAssistOn: boolean;
   setStoryAssistOn: (v: boolean) => void;
-  /** 长故事整理策略：自动（约 80% 回复完成后整理）/ 每次询问 / 关闭 */
+  /** 长故事整理策略：提示 / 关闭（不再自动整理） */
   autoCompress: AutoCompressMode;
   setAutoCompress: (v: AutoCompressMode) => void;
-  /** 长故事提示条（约 65% 起显示，不拦截发送；不持久化） */
-  longStoryHint: { sessionId: string } | null;
-  setLongStoryHint: (p: { sessionId: string } | null) => void;
+  /** 长故事提示条（N4a：按来由分三种文案，不拦截发送；不持久化） */
+  longStoryHint: { sessionId: string; kind: CompressHintKind } | null;
+  setLongStoryHint: (p: { sessionId: string; kind: CompressHintKind } | null) => void;
   toast: string | null;
   /** 每次 notify 自增：让提示条能分清「换了一条」还是「还是那条」 */
   toastId: number;
@@ -214,6 +217,43 @@ interface UIState {
   closeSettings: () => void;
 }
 
+/**
+ * 持久化迁移（独立导出便于单测；zustand v5 不再在 hook 上暴露 persist 选项）。
+ * v0→v1：storyAssistOn 由三个旧开关推导；v1→v2：老用户默认简洁界面；
+ * v2→v3：叙事节奏 / 人物 / 世界事件替换旧三个插件开关；
+ * v3→v4（N4a）：autoCompress 的 auto / ask 都变成 hint。
+ */
+export function migrateUIState(persisted: unknown, version: number): UIState {
+  const state = { ...((persisted ?? {}) as Partial<UIState>) };
+  // 旧版本才有这三个键（0.3.6 起删除），迁移时要读它们
+  const legacy = state as unknown as {
+    narrativeGuardOn?: boolean;
+    progressionGuardOn?: boolean;
+    hiddenProgressOn?: boolean;
+  };
+  if (version < 1 && typeof state.storyAssistOn !== "boolean") {
+    state.storyAssistOn = !!(legacy.narrativeGuardOn || legacy.progressionGuardOn || legacy.hiddenProgressOn);
+  }
+  if (version < 2 && typeof state.uiMode !== "string") {
+    state.uiMode = "simple";
+    state.showModeIntro = true;
+  }
+  if (version < 3) {
+    if (typeof state.pacingOn !== "boolean") {
+      state.pacingOn = state.storyAssistOn !== false;
+    }
+    if (typeof state.peopleOn !== "boolean") state.peopleOn = true;
+    delete (state as Record<string, unknown>).narrativeGuardOn;
+    delete (state as Record<string, unknown>).progressionGuardOn;
+    delete (state as Record<string, unknown>).ensembleGuardOn;
+  }
+  if (version < 4) {
+    const legacyMode = (state as { autoCompress?: unknown }).autoCompress;
+    state.autoCompress = legacyMode === "off" ? "off" : "hint";
+  }
+  return state as UIState;
+}
+
 export const useUIStore = create<UIState>()(
   persist(
     (set, get) => ({
@@ -247,7 +287,7 @@ export const useUIStore = create<UIState>()(
           pacingOn: v,
           hiddenProgressOn: v,
         }),
-      autoCompress: "auto",
+      autoCompress: "hint",
       setAutoCompress: (v) => set({ autoCompress: v }),
       longStoryHint: null,
       setLongStoryHint: (p) => set({ longStoryHint: p }),
@@ -402,7 +442,7 @@ export const useUIStore = create<UIState>()(
     }),
     {
       name: "airp-ui-v3",
-      version: 3,
+      version: 4,
       // 仅持久化用户偏好,不持久化开局流程状态
       // appPhase/onboardingStep/selected* 每次启动由 AppShell 根据有无活跃会话重新判定
       partialize: (s) => ({
@@ -442,33 +482,10 @@ export const useUIStore = create<UIState>()(
        * v2 → v3 迁移（0.3.6 叙事导演）：
        * - 旧的叙事防护 / 剧情推进 / 角色群像三个开关删掉，换成「叙事节奏 / 人物 / 世界事件」；
        * - 叙事节奏沿用旧「剧情助手」的取值，人物默认开，旧键一并丢弃。
+       * v3 → v4 迁移（N4a 整理只提示）：
+       * - autoCompress 从 auto / ask / off 三态改成 hint / off 两态，auto 与 ask 都变成「提示」。
        */
-      migrate: (persisted, version) => {
-        const state = { ...((persisted ?? {}) as Partial<UIState>) };
-        // 旧版本才有这三个键（0.3.6 起删除），迁移时要读它们
-        const legacy = state as unknown as {
-          narrativeGuardOn?: boolean;
-          progressionGuardOn?: boolean;
-          hiddenProgressOn?: boolean;
-        };
-        if (version < 1 && typeof state.storyAssistOn !== "boolean") {
-          state.storyAssistOn = !!(legacy.narrativeGuardOn || legacy.progressionGuardOn || legacy.hiddenProgressOn);
-        }
-        if (version < 2 && typeof state.uiMode !== "string") {
-          state.uiMode = "simple";
-          state.showModeIntro = true;
-        }
-        if (version < 3) {
-          if (typeof state.pacingOn !== "boolean") {
-            state.pacingOn = state.storyAssistOn !== false;
-          }
-          if (typeof state.peopleOn !== "boolean") state.peopleOn = true;
-          delete (state as Record<string, unknown>).narrativeGuardOn;
-          delete (state as Record<string, unknown>).progressionGuardOn;
-          delete (state as Record<string, unknown>).ensembleGuardOn;
-        }
-        return state as UIState;
-      },
+      migrate: (persisted, version) => migrateUIState(persisted, version),
       // 旧版本曾持久化 settingsOpen；恢复时强制关闭，避免启动直接弹设置面板
       merge: (persisted, current) => ({
         ...current,

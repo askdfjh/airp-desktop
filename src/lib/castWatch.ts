@@ -153,6 +153,59 @@ const CLOTHING_TAIL = /(?:褂|短褂|短褐|袄|袍|衫|裙|斗篷|短打|披风
 /** R42 实测补：「矮个守集人」这类「体貌 + 个 + 身份/人」的名字 */
 const SHORT_FORM_PERSON = /^.{1,3}个.{0,4}(?:人|汉|子|婆)$/;
 
+/* ---------- N4a/A4：描述词 + 身份尾词的通用规则 ---------- */
+
+/** 体貌 */
+const DESC_BODY = [
+  "瘦", "高", "矮", "胖", "壮", "魁梧", "佝偻", "驼背", "跛", "独眼", "独臂",
+  "刀疤", "疤脸", "麻脸", "光头", "秃", "络腮", "白发", "白须", "花白", "黑脸",
+  "红脸", "圆脸", "方脸", "尖脸", "尖嘴", "鼠须", "长须",
+];
+/** 颜色 */
+const DESC_COLOR = ["青", "灰", "黑", "白", "红", "蓝", "紫", "黄", "褐", "绿"];
+/** 衣物 */
+const DESC_CLOTHING = ["袍", "衫", "衣", "裙", "甲", "褂", "袄", "褐", "斗篷", "斗笠", "短打", "披风", "布", "草鞋"];
+/** 年龄 */
+const DESC_AGE = ["中年", "年轻", "年迈", "老", "小"];
+/** 位置 / 动作 */
+const DESC_PLACE_ACTION = [
+  "守", "背", "挑", "卖", "扛", "赶车", "摆摊", "送信", "扫地", "看门",
+  "街口", "门口", "村口", "隔壁", "对门", "集上", "堂前",
+];
+const DESCRIPTORS = [
+  ...DESC_BODY,
+  ...DESC_COLOR,
+  ...DESC_CLOTHING,
+  ...DESC_AGE,
+  ...DESC_PLACE_ACTION,
+];
+
+/** 「X堂 / X铺 / X院」这种地点前缀也当描述词 */
+const LOCATION_PREFIX = /(堂|铺|院)$/;
+/** 「阿 + 一个字」是小名 */
+const NICKNAME_PREFIX = /^阿.$/;
+
+/** A4 的身份尾词（在原有泛称表之外，用于「描述 + 身份」的组合判断） */
+const ROLE_TAILS = [
+  "人", "客", "者", "汉", "子", "婆", "姑", "叟", "翁", "娘", "哥", "弟", "伯",
+  "叔", "老", "修", "徒", "丁", "役", "卒", "兵", "匠", "夫", "妪", "兄", "姐", "妹",
+];
+
+function hasDescriptor(prefix: string): boolean {
+  if (!prefix) return false;
+  if (DESCRIPTORS.some((d) => prefix.includes(d))) return true;
+  return LOCATION_PREFIX.test(prefix);
+}
+
+/** 尾词前面那段是不是「姓 / 复姓 / 老或小 + 姓 / 阿 + 一个字 / 姓 + 老」 */
+function isProtectedPrefix(prefix: string): boolean {
+  if (!prefix) return false;
+  if (isSurnamePrefix(prefix)) return true;
+  if (NICKNAME_PREFIX.test(prefix)) return true;
+  if ((prefix.endsWith("老") || prefix.endsWith("小")) && isSurnamePrefix(prefix.slice(0, -1))) return true;
+  return false;
+}
+
 /** 「颜色 / 衣着 + 人」：灰袍人、青衫客、白衣人（R21） */
 const COLOR_PERSON = /^.{1,3}(?:袍|衫|衣|裙|甲)(?:人|客|者)$/;
 
@@ -207,6 +260,8 @@ export function isGenericName(name: string, whitelist: readonly string[] = []): 
   if (CLOTHING_TAIL.test(n)) return true;
   // R42：矮个守集人 / 瘦高个挑夫
   if (SHORT_FORM_PERSON.test(n)) return true;
+  // N4a：描述词 + 身份尾词的通用规则（刀疤脸汉子、独眼客、白须老叟、村口老妪、黑脸卒）
+  if (isGenericByDescription(n)) return true;
   if (GENERIC_DESC.test(n)) return true;
   // R21：颜色 / 衣着 + 人（灰袍人、青衫客、白衣人）
   if (COLOR_PERSON.test(n)) return true;
@@ -231,6 +286,21 @@ export function isGenericName(name: string, whitelist: readonly string[] = []): 
     if (!prefix || isSurnamePrefix(prefix)) return !prefix;
   }
   return true;
+}
+
+/**
+ * N4a/A4：通用的「描述词 + 身份尾词」规则。
+ * 名字以身份尾词结尾，尾词前面那段里有描述词，且不是「姓 / 复姓 / 老或小 + 姓 / 阿 + 一个字」→ 路人。
+ * 只用于补充原有补丁规则没覆盖的新叫法；白名单仍由调用方先过滤。
+ */
+export function isGenericByDescription(name: string): boolean {
+  const n = cleanPersonName(name);
+  if (!n) return false;
+  const tail = ROLE_TAILS.filter((t) => n.length > t.length && n.endsWith(t)).sort((a, b) => b.length - a.length)[0];
+  if (!tail) return false;
+  const prefix = n.slice(0, n.length - tail.length);
+  if (isProtectedPrefix(prefix)) return false;
+  return hasDescriptor(prefix);
 }
 
 export interface SplitCastResult {

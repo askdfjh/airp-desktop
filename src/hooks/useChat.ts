@@ -35,7 +35,7 @@ import type { LoadedExtractedCard } from "@/lib/characterExtract";
 
 // 场景分析失败提示节流（模型服务不可用时避免每次回复都弹 toast）
 let lastSceneFailNotifyAt = 0;
-import { maybePromptCompress, isPostCompress, runCompression, consumePendingAutoCompress, estimateHistoryTokens } from "@/lib/contextCompress";
+import { maybePromptCompress, isPostCompress, estimateHistoryTokens } from "@/lib/contextCompress";
 import { classifyChatError } from "@/lib/friendlyError";
 import { generationParamsOf } from "@/lib/simpleSettingsMap";
 import { buildApiMessageList, toolsOnForSession } from "@/lib/apiMessageBuilder";
@@ -1340,11 +1340,7 @@ export function useChat() {
 
           result = await startStream(sessionId, transcript, tools.length ? tools : undefined, ac.signal);
         }
-        // 长故事自动整理（到自动阈值时由 maybePromptCompress 记账）：本轮正常结束后才整理，不打断叙事
-        if (!ac.signal.aborted && consumePendingAutoCompress(sessionId)) {
-          useUIStore.getState().notify("故事很长了，正在整理成新的一卷……");
-          void runCompression(sessionId);
-        }
+        // N4a：不再自动整理，只在发送前挂提示条（见 maybePromptCompress），等玩家自己点
       } catch (e) {
         console.error("[chat] runTurn failed:", e);
         if (isCurrentSession(sessionId)) {
