@@ -88,3 +88,17 @@ test("分析提示词里带 tension 刻度、cast 说明与 800 token 上限", (
   assert.match(p, /"arcResolved"/);
   assert.match(p, /800 token/);
 });
+
+test("R46 有卷纲时提示词带【本卷主线】目标/对手/地点原文；无卷纲时不出现", () => {
+  const arc = { goal: "查清矿山账册被谁抽换", antagonist: "霍长史", place: "青芜城北的旧石桥" };
+  const withArc = buildAnalyzePrompt("正文", undefined, true, false, true, arc);
+  assert.ok(withArc.includes("【本卷主线】"));
+  assert.ok(withArc.includes("查清矿山账册被谁抽换"));
+  assert.ok(withArc.includes("霍长史"));
+  assert.ok(withArc.includes("青芜城北的旧石桥"));
+  assert.ok(withArc.includes("只有主角主动去做跟【本卷主线】有关的事才算 true"));
+  assert.ok(withArc.includes("只要主角避开、无视或拒绝，就算 false"));
+  assert.ok(withArc.indexOf("【本卷主线】") < withArc.indexOf('"chapterTitle"'));
+  const without = buildAnalyzePrompt("正文", undefined, true, false);
+  assert.ok(!without.includes("【本卷主线】"));
+});

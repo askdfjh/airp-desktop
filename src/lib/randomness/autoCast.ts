@@ -5,13 +5,17 @@ import { useProviderStore } from "@/stores/providerStore";
 import { chatStream } from "@/providers/openai";
 import { drawSession, type SessionDraw } from "./draw.ts";
 import { generateAndPersistCast } from "./castWiring.ts";
-import { stagesForBase } from "./baseStages.ts";
+import { stagesForBase, genericStagesForBase } from "./baseStages.ts";
 import { stageFitsChannel, type Audience } from "./audience.ts";
 import { loadDrawHistory, recordDraw } from "./drawHistoryStore.ts";
 
 /** 在底座允许的舞台里随机一个；频道会再筛一次（男频不抽宅斗，女频不抽修仙） */
-function pickStage(worldBaseId: string, channel: Audience | undefined): { stageId: string; channel?: Audience } {
-  const base = stagesForBase(worldBaseId);
+function pickStage(
+  worldBaseId: string,
+  channel: Audience | undefined,
+  genericOnly = false,
+): { stageId: string; channel?: Audience } {
+  const base = genericOnly ? genericStagesForBase(worldBaseId) : stagesForBase(worldBaseId);
   const filtered = channel ? base.filter((id) => stageFitsChannel(id, channel)) : base;
   // 该底座下没有同频舞台（如修仙底座只有修仙）：以舞台准，不受频道约束
   const pool = filtered.length > 0 ? filtered : base;
@@ -43,6 +47,8 @@ export async function autoGenerateCast(params: {
    * 若预览的舞台底座与本次世界不一致（题材回退），则以世界为准重抽。
    */
   draw?: SessionDraw;
+  /** 完全自建的书没有 worldBaseId：底座退回题材，但舞台只从通用类里抽 */
+  genericOnly?: boolean;
   signal?: AbortSignal;
 }): Promise<AutoCastResult> {
   const { providers, activeProviderId, activeModel } = useProviderStore.getState();
@@ -56,7 +62,7 @@ export async function autoGenerateCast(params: {
   const reusable = params.draw && params.draw.stage.base === params.worldBaseId ? params.draw : undefined;
   let draw = reusable;
   if (!draw) {
-    const picked = pickStage(params.worldBaseId, params.audience);
+    const picked = pickStage(params.worldBaseId, params.audience, params.genericOnly);
     draw = drawSession({ stageId: picked.stageId, channel: picked.channel, history });
   }
   // 抽取已生效（无论模型是否生成成功），记进冷却窗口，避免下局又抽到同一套

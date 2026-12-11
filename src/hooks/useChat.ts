@@ -652,6 +652,10 @@ export function useChat() {
       if (!isCurrentSession(sid)) return;
       const sessionTitle = store.sessions.find((s) => s.id === sid)?.title ?? "";
       const isDefaultTitle = !sessionTitle || sessionTitle === "新冒险" || /^.+的冒险$/.test(sessionTitle);
+      const currentPlan = store.sessions.find((s) => s.id === sid)?.storyArc?.current;
+      const arcBrief = currentPlan
+        ? { goal: currentPlan.goal, antagonist: currentPlan.antagonist.name, place: currentPlan.newPlace }
+        : undefined;
       const analysisParams = {
         baseUrl: provider.baseUrl,
         apiKey: provider.apiKey,
@@ -659,7 +663,8 @@ export function useChat() {
         currentChapterTitle: prevChapter,
         includeHiddenProgress: includeHidden,
         withTitle: isDefaultTitle,
-        withArc: !!store.sessions.find((s) => s.id === sid)?.storyArc?.current,
+        withArc: !!arcBrief,
+        arc: arcBrief,
       };
       // auto 模式下快速模型是连接时自动选的；用户换掉正文模型后它可能已失效。
       // 快速模型失败时回落到当前正文模型，避免「换了模型，场景就不出」。
@@ -702,7 +707,7 @@ export function useChat() {
         // 分析请求消耗并入该消息 tokenUsage（↑ 分析 prompt，↓ 分析输出）
         const prevUsage = messagesRef.current.find((m) => m.id === msgId)?.tokenUsage;
         const usage = {
-          input: (prevUsage?.input ?? 0) + estimateTokens(buildAnalyzePrompt(body, prevChapter, includeHidden, isDefaultTitle, !!analysisParams.withArc)),
+          input: (prevUsage?.input ?? 0) + estimateTokens(buildAnalyzePrompt(body, prevChapter, includeHidden, isDefaultTitle, !!analysisParams.withArc, analysisParams.arc)),
           output: (prevUsage?.output ?? 0) + estimateTokens(json),
         };
         updateMessagesForSession(sessionId, (prev) => prev.map((m) => m.id === msgId ? { ...m, sceneAnalysis: json, tokenUsage: usage } : m));

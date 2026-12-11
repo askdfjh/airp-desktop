@@ -55,15 +55,22 @@ export interface SceneAnalysisResult {
   error?: string;
 }
 
+export interface AnalyzeArc {
+  goal: string;
+  antagonist: string;
+  place: string;
+}
+
 export function buildAnalyzePrompt(
   body: string,
   currentChapterTitle?: string,
   includeHiddenProgress = true,
   withTitle = false,
   withArc = false,
+  arc?: AnalyzeArc,
 ): string {
   return `你是小说版面编辑。根据下方故事正文，提取版面信息并严格输出 JSON（不要 Markdown 代码块标记，不要任何解释文字，只输出 JSON 对象本身）：
-
+${arc ? `\n【本卷主线】${arc.goal}；对手：${arc.antagonist}；主线地点：${arc.place}\n` : ""}
 {
   "chapterTitle": "章节名：仅当剧情推进到新阶段（场景切换/重大事件/时间跳跃）时才更新，4-10 字古典章回体风格（如：初入宗门、山门惊变）；否则原样返回当前章节名${currentChapterTitle ? `「${currentChapterTitle}」` : "（没有则返回空字符串）"}",
   "location": "当前具体地点，一句话",
@@ -74,7 +81,7 @@ export function buildAnalyzePrompt(
   "cast": [{"name": "本段出场的有名字的人（不含主角）", "toward": "yield / hold / none"}],
   "extras": ["本段出场但没有名字的路人，如「拎保温杯的大姐」「工作人员」，最多 4 条"],
   "arcResolved": 这一段是否把本卷的主要冲突写到了结局（true / false）,${withArc ? `
-  "onArc": 这一段是否直接推进本卷卷纲主线 / 直接和卷纲对手交手（true / false；日常起居、帮工、闲聊、闲逛一律 false）` : ""}
+  "onArc": 主角是否主动推进本卷卷纲主线、或主动和卷纲对手交手（true / false；日常起居、帮工、闲聊、闲逛，以及避开对手一律 false）` : ""}
   "suggestions": ["下一步可执行的剧情行动或对话", "第二条", "第三条"]${withTitle ? `,
   "storyTitle": "故事书名：用正文呈现的故事内核起一个 4-8 字书名（如：青云问道、雾港档案），不要用「主角的冒险」这类占位名"` : ""}${includeHiddenProgress ? `,
   "hiddenProgress": "一句话概括其他主要角色（不包含主角）在幕后的各自进展——他们的行动、计划、动向；这是玩家不可见的幕后信息，正文中不得出现"` : ""}
@@ -88,7 +95,7 @@ export function buildAnalyzePrompt(
   yield = 顺着主角、附和他、夸他；hold = 坚持自己的打算、拒绝、提条件；none = 和主角没有直接来往
 - cast 只写有名字的人：姓名（沈砚舟）、称号（沈嬷嬷）、固定称呼（赵师兄、柳掌柜）都算；
   「翻手机的男人」「工作人员」「拎保温杯的大姐」这类没有名字的路人一律写进 extras，不要写进 cast
-- arcResolved 只在「这一段已经把本卷的主要冲突解决掉」时才给 true，普通推进一律 false${withArc ? "\n- onArc 只在这一段直接推进本卷卷纲的目标、或直接和卷纲对手交手时给 true；日常起居、帮工、闲聊、闲逛、换地方过日子一律 false，哪怕文风上还能扯上关系" : ""}
+- arcResolved 只在「这一段已经把本卷的主要冲突解决掉」时才给 true，普通推进一律 false${withArc ? "\n- onArc：只有主角主动去做跟【本卷主线】有关的事才算 true——追查、准备、和对手或对手的人正面交锋；主角离开主线地点、在做别的事时，哪怕对手的人追到眼前、正文提了一句主线，只要主角避开、无视或拒绝，就算 false" : ""}
 - 所有字段值为空时用空字符串（cast / extras 用空数组、arcResolved 用 false）
 - 整个 JSON 控制在 800 token 以内，不要解释
 
@@ -111,6 +118,8 @@ export async function analyzeScene(params: {
   withTitle?: boolean;
   /** N4c：有卷纲时顺带问 onArc */
   withArc?: boolean;
+  /** R46：带进提示词的本卷主线（目标/对手/地点），只给场景分析 */
+  arc?: AnalyzeArc;
   /** 失败是否重试一次（默认 true；用主模型分析时可传 false 控制成本） */
   retry?: boolean;
   signal?: AbortSignal;
@@ -142,12 +151,13 @@ async function analyzeSceneOnce(params: {
   includeHiddenProgress?: boolean;
   withTitle?: boolean;
   withArc?: boolean;
+  arc?: AnalyzeArc;
   signal?: AbortSignal;
 }): Promise<SceneAnalysisResult> {
-  const { baseUrl, apiKey, model, body, currentChapterTitle, includeHiddenProgress, withTitle, withArc, signal } = params;
+  const { baseUrl, apiKey, model, body, currentChapterTitle, includeHiddenProgress, withTitle, withArc, arc, signal } = params;
   // 注意：Gemini 类上游要求 messages 至少包含一条 contents（user/assistant），纯 system 会被拒 400
   const messages: ApiMessage[] = [
-    { role: "system", content: buildAnalyzePrompt(body, currentChapterTitle, includeHiddenProgress ?? true, withTitle ?? false, withArc ?? false) },
+    { role: "system", content: buildAnalyzePrompt(body, currentChapterTitle, includeHiddenProgress ?? true, withTitle ?? false, withArc ?? false, arc) },
     { role: "user", content: "请分析上面要求中的故事文本，并严格按格式输出 JSON。" },
   ];
   // 超时保护：格式分析是次要请求，模型服务挂起/不可用时不能无限转圈（45s 未返回即放弃）

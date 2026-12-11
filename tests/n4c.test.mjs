@@ -4,6 +4,9 @@ import { beginTurn, finishTurn } from "../src/lib/director.ts";
 import { defaultPacing, nextPhase } from "../src/lib/pacing.ts";
 import { mergePlanPeople, parseVolumePlan, volumePlanOverlap } from "../src/lib/volumePlan.ts";
 import { emptyPeople } from "../src/lib/people.ts";
+import { genericStagesForBase, stagesForBase } from "../src/lib/randomness/baseStages.ts";
+import { STAGES } from "../src/lib/randomness/stagePool.ts";
+import { resolveWorldBaseId } from "../src/lib/worldFoundations.ts";
 
 const PLAN = {
   goal: "查清矿山账册被谁抽换",
@@ -80,7 +83,9 @@ test("C2 上行每 8 轮取一条；偏离 6 轮后暂停", () => {
   s.phaseStartTurn = 1;
   s.tensions = [3, 3];
   const r1 = beginTurn(s, { p: 0.2, turn: 9, budget: 20000, plan: parseVolumePlan(PLAN) });
-  assert.equal(r1.card, "桥下捞起一只空账箱");
+  // R48：上行节拍是可选口气，渲染时统一带尾巴
+  assert.ok(r1.card.startsWith("桥下捞起一只空账箱"));
+  assert.ok(r1.card.includes("（如果主角眼下在做别的事，这一段可以只露个苗头，不必展开）"));
   assert.equal(r1.state.riseBeatsUsed, 1);
   const r2 = beginTurn(r1.state, { p: 0.3, turn: 10, budget: 20000, plan: parseVolumePlan(PLAN) });
   assert.notEqual(r2.reason, "卷纲");
@@ -109,4 +114,34 @@ test("C3 偏离计数：onArc=false 累加，true 清零", () => {
   assert.equal(s.offArcRounds, 6);
   s = finishTurn(s, { onArc: true });
   assert.equal(s.offArcRounds, 0);
+});
+
+test("R48 第一轮偏离就收卷纲卡：上一段 onArc=false 时不出，哪怕 offArcRounds 还是 0", () => {
+  const s = defaultPacing(2);
+  s.phase = "rise";
+  s.phaseStartTurn = 1;
+  s.lastOnArc = false;
+  s.offArcRounds = 0;
+  const r = beginTurn(s, { p: 0.2, turn: 9, budget: 20000, plan: parseVolumePlan(PLAN) });
+  assert.equal(r.card, undefined);
+  assert.equal(r.state.riseBeatsUsed, 0);
+  s.lastOnArc = true;
+  const r2 = beginTurn(s, { p: 0.2, turn: 9, budget: 20000, plan: parseVolumePlan(PLAN) });
+  assert.equal(r2.reason, "卷纲");
+});
+
+test("R47 通用舞台：只取通用类且都属于题材底座；没有通用项时退回该底座全部舞台", () => {
+  const modern = genericStagesForBase("modern");
+  assert.deepEqual(modern, ["modern", "workplace", "mystery", "rural", "school"]);
+  assert.ok(!modern.includes("esports"));
+  for (const id of modern) {
+    const st = STAGES.find((s) => s.id === id);
+    assert.equal(st.base, "modern");
+  }
+  // 修仙底座只有修仙舞台，没有通用项 → 退回原底座
+  assert.deepEqual(genericStagesForBase("cultivation"), stagesForBase("cultivation"));
+  // 书上的 worldBaseId 存的是内置书 id，要归一成底座 id
+  assert.equal(resolveWorldBaseId("wb-builtin-xianxia"), "cultivation");
+  assert.equal(resolveWorldBaseId("cultivation"), "cultivation");
+  assert.equal(resolveWorldBaseId(""), "");
 });

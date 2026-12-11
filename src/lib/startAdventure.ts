@@ -13,7 +13,7 @@ import { getTopicOpeningScenario, getTopicOpeningScenarios } from "@/lib/topicOp
 import { pickBalancedBySub, subsForTopic } from "@/lib/topicBases";
 import { hookFromTropeId, STORY_HOOKS } from "@/lib/storyHooks";
 import { getTopicScheme, getTopicSchemesByAudience } from "@/lib/topicSchemes";
-import { getWorldFoundation } from "@/lib/worldFoundations";
+import { getWorldFoundation, resolveWorldBaseId } from "@/lib/worldFoundations";
 import { inferWorldBase } from "@/lib/worldBaseMatch";
 import { pickMainEntries, worldviewIdForBase } from "@/components/Onboarding/onboardingHelpers";
 import {
@@ -109,6 +109,13 @@ export async function startAdventure(opts: StartAdventureOptions): Promise<strin
   const selectedBook = resolvedBookId ? worldState.books.find((b) => b.id === resolvedBookId) || null : null;
   const selectedPresetWorld = PRESET_WORLDS.find((w) => w.id === worldId);
   const isCustomBook = !!selectedBook && !selectedBook.isBuiltin;
+  // R47：角色卡按「实际绑定的书」抽，不再用题材默认底座。
+  // 自定义书带 worldBaseId 时用它；内置书按书名/主题反推；完全自建的书退回题材底座，
+  // 但舞台只从通用类里抽（genericOnly），不抽和题材强绑定的舞台。
+  const declaredBookBase = resolveWorldBaseId(selectedBook?.worldBaseId);
+  const builtinBookBase = selectedBook?.isBuiltin ? inferWorldBase(selectedBook) : "";
+  const castWorldBaseId = declaredBookBase || builtinBookBase || topic?.worldBaseId || foundation.id;
+  const castGenericOnly = !!selectedBook && !declaredBookBase && !selectedBook.isBuiltin;
   // 世界观 id：优先从规则书 id 反查 WORLD_BOOK_MAP（题材书/底座书均命中真实世界观），再兜底底座；
   // 自定义规则书走 AI 匹配的底座 → 底座映射世界观
   const worldviewId =
@@ -335,7 +342,8 @@ export async function startAdventure(opts: StartAdventureOptions): Promise<strin
   // 主要角色默认后台生成：不阻塞第一幕；未配置服务商或生成失败都不影响开局
   void autoGenerateCast({
     sessionId: session.id,
-    worldBaseId: foundation.id,
+    worldBaseId: castWorldBaseId,
+    genericOnly: castGenericOnly,
     // 频道决定抽取池：女频题材即使页面上选的是「全部」，也按题材自身频道抽
     audience: selectedAudience ?? audienceFilter,
     // 新故事页预览过的抽取结果直接复用，保证预览与角色卡是同一套

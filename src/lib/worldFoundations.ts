@@ -95,7 +95,19 @@ export function getWorldFoundation(id: string | null | undefined) {
   return FOUNDATION_MAP.get(id as WorldBaseId) || WORLD_FOUNDATIONS.find((foundation) => foundation.aliases.includes(id || "")) || FOUNDATION_MAP.get("custom")!;
 }
 
-export function worldFoundationLabel(id: string | null | undefined) {
+export function worldFoundationLabel(id: string | null | undefined): string {
   return getWorldFoundation(id).label;
+}
+
+/**
+ * 把「书身上记的底座引用」归一成底座 id。
+ * 自定义书存的是内置书 id（如 wb-builtin-xianxia），不是 foundation id（cultivation）。
+ */
+export function resolveWorldBaseId(ref: string | null | undefined): string {
+  const value = (ref ?? "").trim();
+  if (!value) return "";
+  const byBook = WORLD_FOUNDATIONS.find((f) => f.builtinBookId === value);
+  if (byBook) return byBook.id;
+  return getWorldFoundation(value).id;
 }
 

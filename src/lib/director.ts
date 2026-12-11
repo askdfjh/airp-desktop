@@ -127,9 +127,9 @@ export function beginTurn(prev: PacingState, input: BeginTurnInput): BeginTurnRe
   // N4c/C2：卷纲节拍卡。偏离主线 6 轮后暂停，不再推卷纲节拍。
   const planCard = (): string | undefined => {
     const plan = input.plan;
-    // 玩家已经偏出去（上一段 onArc=false）就先不推卷纲卡，让正文跟玩家走；
+    // 玩家已经偏出去（上一段 onArc=false 或偏离计数>0）就先不推卷纲卡，让正文跟玩家走；
     // 连续 6 轮后彻底暂停节拍，12 轮重排卷纲（C3）。
-    if (!plan || state.offArcRounds > 0) return undefined;
+    if (!plan || state.offArcRounds > 0 || state.lastOnArc === false) return undefined;
     const elapsed = Math.max(0, turn - state.phaseStartTurn);
     if (state.phase === "familiar") {
       if (turn % 2 !== 0 || !plan.beats.familiar) return undefined;
@@ -143,7 +143,8 @@ export function beginTurn(prev: PacingState, input: BeginTurnInput): BeginTurnRe
       const beat = plan.beats.rise[state.riseBeatsUsed];
       if (!beat) return undefined;
       state.riseBeatsUsed += 1;
-      return beat;
+      // R48：上行节的拍子是可选口气，玩家在做别的事时只露苗头，不把主角拉回主线。
+      return `${beat}（如果主角眼下在做别的事，这一段可以只露个苗头，不必展开）`;
     }
     if (state.phase === "climax" || state.phase === "resolve") {
       const beat = state.phase === "climax" ? plan.beats.climax : plan.beats.resolve;
