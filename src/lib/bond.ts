@@ -17,7 +17,8 @@ export const TRUST_SLOTS = 3;
 
 const WORDS_RE = /夸|称赞|恭维|好话|赞美|感谢|说好话/;
 const SEVERE_RE = /背叛|出卖|欺骗|伤害|羞辱|当众|下毒|陷害|背信/;
-const KEY_MOMENT_RE = /秘密|坦白|救|帮|挡|代受|作证|替他|替她/;
+/** 关键事：只认真正的分量（R14：去掉「帮」「救」这种单字，免得提桶水也算） */
+const KEY_MOMENT_RE = /秘密|坦白|救命|救了|挡刀|挡下|代受|作证|替他(?:扛|担|顶)|替她(?:扛|担|顶)|推进了.*(?:心愿|打算|目标)/;
 
 export interface BondProposal {
   name: string;
@@ -26,6 +27,8 @@ export interface BondProposal {
   quote: string;
   /** words = 只是好话 / 恭维（最多 +1） */
   kind?: string;
+  /** 模型显式标注：这一段算「关键事」（程序还要复核 reason 与 quote） */
+  key?: boolean;
 }
 
 export function cleanQuote(text: string): string {
@@ -90,6 +93,7 @@ export function parseBondProposals(raw: string, knownNames: readonly string[]): 
       reason,
       quote,
       kind: typeof r.kind === "string" ? r.kind : undefined,
+      key: r.key === true,
     });
   }
   return { proposals, errors };
@@ -209,10 +213,17 @@ export function acceptBondProposal(person: Person, proposal: BondProposal, ctx: 
     quote: proposal.quote,
     expireTurn: positive ? ctx.turn + POSITIVE_TTL : ctx.turn + NEGATIVE_TTL,
   };
-  const keyMoments =
-    positive && Math.abs(delta) >= 3 && KEY_MOMENT_RE.test(proposal.quote)
-      ? [...person.keyMoments, `第 ${ctx.turn} 轮：${proposal.reason}`].slice(-6)
-      : person.keyMoments;
+  // 关键事（R14）：模型标了 key、reason 命中关键事、引句够长（≥10 字）三条都满足才记；
+  // 记下之后最早也要等下一次升档（6 轮后）才能拿它跨档 —— 跨档判定在这之前，当次用不上。
+  const keyMoment =
+    positive &&
+    proposal.delta >= 3 &&
+    proposal.key === true &&
+    KEY_MOMENT_RE.test(proposal.reason) &&
+    cleanQuote(proposal.quote).length >= 10;
+  const keyMoments = keyMoment
+    ? [...person.keyMoments, `第 ${ctx.turn} 轮：${proposal.reason}`].slice(-6)
+    : person.keyMoments;
 
   return {
     person: {
@@ -306,11 +317,12 @@ export function buildBondPrompt(people: readonly Person[], castNames: readonly s
     .join("\n");
   const system = `你是人物关系记录器。只输出一个 JSON 对象，不要任何解释。
 规则：
-1. 输出 {"bonds":[{"name":"…","delta":整数,"reason":"不超过 12 字","quote":"正文原句","kind":"act/words"}]}
+1. 输出 {"bonds":[{"name":"…","delta":整数,"reason":"不超过 12 字","quote":"正文原句","kind":"act/words","key":false}]}
 2. 只评给定名单里、这一段真的和 {{user}} 有来往的人；没来往就不要写。
 3. delta 为 −25～+8 的整数：明确帮忙 / 让步 / 交底记 +2～+5；只是说好话、恭维记 +1 并标 kind="words"；被冒犯 / 被拒绝 / 被欺骗记 −5～−25。
-4. quote 必须从下面正文里原样摘一句（能对得上），不许改写或编造。
-5. 只记这一段发生的变化，不重复上一段已经记过的事。`;
+4. 只有替对方扛下罪名、救命、挡刀、交底秘密这类分量足够的事才标 key=true；指路、递水、说句好话都不算。
+5. quote 必须从下面正文里原样摘一句（能对得上，且不短于 10 个字），不许改写或编造。
+6. 只记这一段发生的变化，不重复上一段已经记过的事。`;
   const user = `【人物名单】\n${roster || "（无）"}\n\n【这一段正文】\n${recentText}\n\n只输出 JSON。`;
   return { system, user };
 }

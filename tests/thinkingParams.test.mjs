@@ -153,7 +153,20 @@ test("其他主机按模型族：deepseek / qwen3 / 兜底", () => {
     reasoning_effort: "high",
   });
   assert.deepEqual(map("https://relay.example.com/v1", "glm-5", "medium"), { thinking: { type: "enabled" } });
-  assert.deepEqual(map("https://relay.example.com/v1", "qwen3-max", "off"), { enable_thinking: false });
+  assert.deepEqual(map("https://relay.example.com/v1", "qwen3-max", "off"), {
+    enable_thinking: false,
+    chat_template_kwargs: { enable_thinking: false },
+  });
+  // Qwen4（R16）：只带 enable_thinking 时 vLLM 不认，必须同时带 chat_template_kwargs
+  assert.deepEqual(map("http://127.0.0.1:8000/v1", "qwen4-35b-a3b", "off"), {
+    enable_thinking: false,
+    chat_template_kwargs: { enable_thinking: false },
+  });
+  assert.deepEqual(map("http://127.0.0.1:8000/v1", "qwen4-35b-a3b", "auto"), {
+    enable_thinking: true,
+    chat_template_kwargs: { enable_thinking: true },
+  });
+  assert.equal(isThinkingModel("qwen4-35b-a3b"), true);
   assert.deepEqual(map("https://relay.example.com/v1", "some-model", "off"), { reasoning_effort: "none" });
   assert.deepEqual(map("https://relay.example.com/v1", "some-model", "auto"), {});
   assert.deepEqual(map("https://relay.example.com/v1", "some-model", "high"), { reasoning_effort: "high" });

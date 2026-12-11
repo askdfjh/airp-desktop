@@ -267,6 +267,67 @@ test("让步检测：没出中时概率累加；关系有升档时清零不算�
   assert.equal(pickComplianceCard([reset], ["沈嬷嬷"], 10, () => 0).card, undefined);
 });
 
+// ===== R14：关键事门槛 =====
+
+const LONG_QUOTE = "沈砚舟把披风解下来递给你";
+
+test("关键事：普通帮忙（帮他提水）即使标了 key 也不算", () => {
+  const p = person("沈砚舟", 10);
+  const d = acceptBondProposal(
+    p,
+    proposal("沈砚舟", 4, { key: true, reason: "帮他提了桶水", quote: LONG_QUOTE }),
+    { turn: 10, recentText: TEXT, people: [p] },
+  );
+  assert.equal(d.accepted, true, "幅度照收");
+  assert.equal(d.person.keyMoments.length, 0, "但不能记成关键事");
+});
+
+test("关键事：标了 key 但引句不到 10 字不算", () => {
+  const p = person("沈砚舟", 10);
+  const d = acceptBondProposal(
+    p,
+    proposal("沈砚舟", 4, { key: true, reason: "替他扛下罪名", quote: "夜里风大别站" }),
+    { turn: 10, recentText: TEXT, people: [p] },
+  );
+  assert.equal(d.accepted, true);
+  assert.equal(d.person.keyMoments.length, 0);
+});
+
+test("关键事：替她扛下罪名 + key + 长引句才记", () => {
+  const p = person("沈砚舟", 10);
+  const d = acceptBondProposal(
+    p,
+    proposal("沈砚舟", 4, { key: true, reason: "替她扛下罪名", quote: LONG_QUOTE }),
+    { turn: 10, recentText: TEXT, people: [p] },
+  );
+  assert.equal(d.accepted, true);
+  assert.equal(d.person.keyMoments.length, 1);
+  assert.match(d.person.keyMoments[0], /第 10 轮：替她扛下罪名/);
+});
+
+test("关键事只能给下一次升档用：记下当次跨不了档", () => {
+  const p = person("沈砚舟", 27);
+  const first = acceptBondProposal(
+    p,
+    proposal("沈砚舟", 5, { key: true, reason: "替他扛下罪名", quote: LONG_QUOTE }),
+    { turn: 12, recentText: TEXT, people: [p] },
+  );
+  assert.equal(first.accepted, true);
+  assert.equal(tierOf(first.person), "松动", "当次只能截在松动上限 −1");
+  assert.equal(personScore(first.person), 28);
+  assert.equal(first.person.keyMoments.length, 1, "关键事已经记下");
+  assert.equal(first.person.crossings, 0);
+
+  // 6 轮后换一个理由再升，这次才能用记下的关键事跨进信任
+  const next = acceptBondProposal(
+    first.person,
+    proposal("沈砚舟", 5, { reason: "替他担下罪责", quote: LONG_QUOTE }),
+    { turn: 18, recentText: TEXT, people: [first.person] },
+  );
+  assert.equal(tierOf(next.person), "信任");
+  assert.equal(next.person.crossings, 1);
+});
+
 // ===== 每 3 轮请求：bonds 和 states / people 同一份 JSON =====
 
 test("状态请求：顺带收关系提议，收下的落库、拒收的写进 rejected", async () => {

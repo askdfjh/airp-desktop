@@ -53,7 +53,7 @@ export const THINKING_MODEL_PATTERNS: Array<string | RegExp> = [
   "deepseek-r1", "deepseek-v3.1", "deepseek-v3.2", "deepseek-v4",
   "claude-3-7", "claude-3.7", "claude-sonnet-4", "claude-opus-4",
   "gemini-2.0-flash-thinking", "gemini-2.5", "gemini-3",
-  "qwq", "qvq", "qwen3",
+  "qwq", "qvq", "qwen3", "qwen4",
   "kimi-k2", "kimi-k3",
   "glm-4.5", "glm-4.7", "glm-5",
   "minimax-m2", "minimax-m3",
@@ -125,6 +125,15 @@ function toggleStyle(level: ThinkingLevel): Record<string, unknown> {
 
 function enableThinkingStyle(level: ThinkingLevel): Record<string, unknown> {
   return { enable_thinking: level !== "off" };
+}
+
+/**
+ * Qwen3 / Qwen4（vLLM / SGLang 一类的 OpenAI 兼容服务）：只发 enable_thinking 有的服务不认，
+ * 还要带 chat_template_kwargs，两边一起发才关得掉（R16 实测：只有后者有效）。
+ */
+function qwenThinkingStyle(level: ThinkingLevel): Record<string, unknown> {
+  const on = level !== "off";
+  return { enable_thinking: on, chat_template_kwargs: { enable_thinking: on } };
 }
 
 /**
@@ -215,7 +224,7 @@ export function buildOpenAICompatThinking(input: {
 
   // 其他主机（中转站、Gemini 的 /openai 兼容地址…）：按模型族判断
   if (/deepseek|glm|kimi|mimo|doubao/i.test(m)) return deepseekStyle(level, m);
-  if (/qwen3|qwq/i.test(m)) return enableThinkingStyle(level);
+  if (/qwen[34]|qwq/i.test(m)) return qwenThinkingStyle(level);
   if (level === "off") return { reasoning_effort: "none" };
   if (level === "auto") return {};
   return { reasoning_effort: level };

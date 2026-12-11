@@ -89,6 +89,7 @@ const RULES: Rule[] = [
   { n: "DEEPSEEK_V3_1", all: [["deepseek", "v", "3", "1"]], r: true },
   { n: "DEEPSEEK_V3_2", all: [["deepseek", "v", "3", "2"]], r: true },
   { n: "QWEN_3", all: [["qwen", "3"]], r: true },
+  { n: "QWEN_4", all: [["qwen", "4"]], r: true },
   { n: "QWEN_3_VL", all: [["qwen", "3", "vl"]], v: true, r: true },
   { n: "QWEN_3_5", all: [["qwen", "3", "5"]], v: true, r: true },
   { n: "QWEN_3_6", all: [["qwen", "3", "6"]], v: true, r: true },

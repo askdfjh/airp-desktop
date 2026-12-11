@@ -93,6 +93,15 @@ test("认不出的模型：不看图、不思考、窗口留空", () => {
   assert.equal(lookupModel("moonshot-v1-32k").contextWindow, 32_000);
 });
 
+test("本地 Qwen4（R16）：规则认得出、能思考、窗口按 qwen 族", () => {
+  const q = lookupModel("qwen4-35b-a3b");
+  assert.equal(q.source, "rules");
+  assert.equal(q.reasoning, true);
+  assert.equal(q.vision, false, "视觉不自动标，交给用户手动开");
+  assert.equal(q.contextWindow, 131_072);
+  assert.equal(guessContextWindow("qwen4-35b-a3b"), 131_072);
+});
+
 test("modelCaps：手动值 > 自动识别 > 旧数据", () => {
   assert.deepEqual(modelCaps({}, "some-model"), { vision: false, thinking: false, contextWindow: 128_000 });
   // 旧版视觉名单里有的仍算能看图
