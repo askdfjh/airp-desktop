@@ -112,6 +112,11 @@ export interface BondContext {
   recentText: string;
   /** 全部人物（名额统计用） */
   people: readonly Person[];
+  /**
+   * R26：玩家本轮亲口替某人扛了事（程序判定过）。
+   * 命中时这个人拿到正向 +2 及以上就记一条关键事，不再要求模型标 key。
+   */
+  keyDeed?: { names: readonly string[]; deed: string };
 }
 
 export interface BondDecision {
@@ -212,37 +217,57 @@ export function acceptBondProposal(person: Person, proposal: BondProposal, ctx: 
   delta = nextScore - before;
   if (delta === 0) return reject("已到档位上限");
 
-  const mod = {
-    turn: ctx.turn,
-    delta,
-    reason: proposal.reason,
-    quote: proposal.quote,
-    expireTurn: positive ? ctx.turn + POSITIVE_TTL : ctx.turn + NEGATIVE_TTL,
-  };
   // 关键事（R14）：模型标了 key、reason 命中关键事、引句够长（≥10 字）三条都满足才记；
+  // R26 追加第二条路：玩家本轮亲口替这个人扛事（程序判定），这次评估给到 +2 及以上就记。
   // 记下之后最早也要等下一次升档（6 轮后）才能拿它跨档 —— 跨档判定在这之前，当次用不上。
-  const keyMoment =
+  const modelKey =
     positive &&
     proposal.delta >= 3 &&
     proposal.key === true &&
     KEY_MOMENT_RE.test(proposal.reason) &&
     cleanQuote(proposal.quote).length >= 10;
-  const keyMoments = keyMoment
-    ? [...person.keyMoments, `第 ${ctx.turn} 轮：${proposal.reason}`].slice(-6)
-    : person.keyMoments;
+  const deedKey =
+    positive &&
+    proposal.delta >= 2 &&
+    !!ctx.keyDeed &&
+    ctx.keyDeed.names.includes(person.name);
+  const keyMoment = modelKey || deedKey;
+
+  const mod = {
+    turn: ctx.turn,
+    delta,
+    reason: proposal.reason,
+    // R26：程序判定的扛事，引句用玩家原话（模型摘的正文原句留给非扛事的情形）
+    quote: deedKey && ctx.keyDeed ? ctx.keyDeed.deed : proposal.quote,
+    expireTurn: positive ? ctx.turn + POSITIVE_TTL : ctx.turn + NEGATIVE_TTL,
+  };
+  const withDeed = deedKey && !modelKey && ctx.keyDeed ? ctx.keyDeed.deed : undefined;
+  const keyed = keyMoment ? withKeyMoment(person, ctx.turn, proposal.reason, withDeed) : person;
 
   return {
     person: {
-      ...person,
+      ...keyed,
       mods: [...person.mods, mod],
       lastRiseTurn: positive ? ctx.turn : person.lastRiseTurn,
-      keyMoments,
+      keyMoments: keyed.keyMoments,
       crossings,
     },
     accepted: true,
     delta,
     why: "收",
   };
+}
+
+/**
+ * R26：记一条关键事（同一轮只记一次）。
+ * 即便这次提议被升档冷却 / 名额挡住（分数没入账），扛事本身也要记住——
+ * 它只影响后面跨档的资格，不改分数。
+ */
+function withKeyMoment(person: Person, turn: number, reason: string, deed?: string): Person {
+  const stamp = `第 ${turn} 轮：`;
+  if (person.keyMoments.some((m) => m.startsWith(stamp))) return person;
+  const line = deed ? `${stamp}${reason}（主角原话：${deed.slice(0, 40)}）` : `${stamp}${reason}`;
+  return { ...person, keyMoments: [...person.keyMoments, line].slice(-6) };
 }
 
 export interface ApplyBondResult {
@@ -271,6 +296,15 @@ export function applyBondProposals(
       people = people.map((p) => (p.name === cur.name ? decision.person : p));
       accepted.push({ name: cur.name, delta: decision.delta, reason: proposal.reason });
     } else {
+      // R26：扛事那轮的提议就算被冷却 / 名额挡住，关键事照样记
+      if (
+        proposal.delta >= 2 &&
+        ctx.keyDeed &&
+        ctx.keyDeed.names.includes(cur.name)
+      ) {
+        const marked = withKeyMoment(cur, ctx.turn, proposal.reason, ctx.keyDeed.deed);
+        if (marked !== cur) people = people.map((p) => (p.name === cur.name ? marked : p));
+      }
       rejected.push({ name: proposal.name, delta: proposal.delta, reason: proposal.reason, why: decision.why });
     }
   }

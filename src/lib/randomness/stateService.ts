@@ -22,10 +22,12 @@ export function peopleNeedingMind(people: readonly Person[]): Person[] {
 export interface StatePromptOptions {
   /** 可升格成人的泛称 */
   promote?: readonly string[];
-  /** 要评关系的人（这一段出场的人） */
+  /** 要评关系的人（这一段出场 / 最近 6 轮出过场 / 玩家输入里点了名的人） */
   bondNames?: readonly string[];
   /** 这一轮要写幕后动向的人（议程，N2 第 4 节） */
   agendaNames?: readonly string[];
+  /** R26：玩家本轮亲口替谁扛了事（评估时点名要求） */
+  bondFocus?: { names: readonly string[]; deed: string };
 }
 
 export function buildStatePrompt(
@@ -39,7 +41,7 @@ export function buildStatePrompt(
   const bondPeople = (opts.bondNames ?? [])
     .map((name) => people.find((p) => p.name === name || p.aliases.includes(name)))
     .filter((p): p is Person => !!p)
-    .slice(0, 5);
+    .slice(0, 6);
   const agendaPeople = (opts.agendaNames ?? [])
     .map((name) => people.find((p) => p.name === name))
     .filter((p): p is Person => !!p)
@@ -64,9 +66,12 @@ export function buildStatePrompt(
     rules.push(
       `${ruleNo++}. bonds 只评给定关系名单里、这一段真的和 {{user}} 有来往的人，没来往就不要写：` +
         '{"bonds":[{"name":"…","delta":整数,"reason":"不超过 12 字","quote":"正文原句","kind":"act/words","key":false}]}；' +
-        "delta 为 −25～+8 的整数：明确帮忙 / 让步 / 交底记 +2～+5；只是说好话、恭维记 +1 并标 kind=\"words\"；" +
-        "被冒犯 / 被拒绝 / 被欺骗记 −5～−25。只有替对方扛下罪名、救命、挡刀、交底秘密这类分量足够的事才标 key=true，" +
-        "指路、递水、说句好话都不算；quote 必须从下面的正文里原样摘一句（能对得上，且不短于 10 个字），不许改写或编造；" +
+        "delta 是「这个人对主角的态度」因为「主角做了什么」而怎么变。别人对他做的事、他遇到的麻烦本身，不算主角的分：" +
+        "「他被别人冤枉」不给他扣分；「主角替他扛罪」是给他加分。" +
+        "幅度：普通帮忙 / 让一步 / 交底 +2～+3；替他扛事、救他、为他冒险 +4～+6；只是说好话、恭维 +1 并标 kind=\"words\"；" +
+        "被主角冒犯 / 被拒绝 / 被欺骗 −5～−25。" +
+        "只有替对方扛下罪名、救命、挡刀、交底秘密这类分量足够的事才标 key=true，指路、递水、说句好话都不算；" +
+        "quote 必须从下面的正文里原样摘一句（能对得上，且不短于 10 个字），不许改写或编造；" +
         "只记这一段发生的变化，不重复上一段已经记过的事。",
     );
   }
@@ -133,6 +138,11 @@ export function buildStatePrompt(
     `【人物名单】\n${mindRoster || "（无）"}${promoteLine}`,
   ];
   if (bondPeople.length > 0) parts.push(`【关系名单】\n${bondRoster || "（无）"}`);
+  const focus = opts.bondFocus;
+  if (focus && focus.names.length > 0) {
+    const who = focus.names.join("、");
+    parts.push(`【本轮主角的动作】\n本轮主角为 ${who} 做了这件事：${focus.deed}。请评估 ${who} 对主角的态度因此如何变化。`);
+  }
   if (agendaPeople.length > 0) parts.push(`【议程名单】\n${agendaRoster || "（无）"}`);
   parts.push(`【最近正文】\n${recentText}`);
   parts.push(
@@ -161,11 +171,13 @@ export interface RefreshResult {
   agenda?: Array<{ name: string; line: string }>;
 }
 
-/** 关系提议需要的上下文：这一段出场的人 + 最近 6 轮正文（校验 quote）+ 轮次 */
+/** 关系提议需要的上下文：要评的人 + 最近 6 轮正文（校验 quote）+ 轮次 */
 export interface BondRequest {
   castNames: readonly string[];
   text: string;
   turn: number;
+  /** R26：本轮主角亲口替谁扛了事（触发当轮评估 + 记关键事） */
+  focus?: { names: readonly string[]; deed: string };
 }
 
 /** 议程推进需要的上下文：阶段 / 轮次 / 台前的人 / 卷纲对手 */
@@ -232,6 +244,7 @@ export async function refreshCharacterStates(params: {
     promote,
     bondNames,
     agendaNames,
+    bondFocus: params.bond?.focus,
   });
   let raw = "";
   try {
@@ -288,6 +301,7 @@ export async function refreshCharacterStates(params: {
       const applied = applyBondProposals(nextPeople, parsedBonds.proposals, {
         turn: params.bond.turn,
         recentText: params.bond.text,
+        keyDeed: params.bond.focus,
       });
       // 关系正常变好的人：这一段的让步不算「顺从」
       let people = applied.state.people;

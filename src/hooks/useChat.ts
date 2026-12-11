@@ -18,6 +18,7 @@ import { loadMessages, insertMessage, updateMessageContent, updateMessageThinkin
 import type { CharacterState } from "@/lib/randomness/characterState";
 import { buildStageEventLine, type StageState } from "@/lib/randomness/stageState";
 import { refreshStatesForTurn, refreshStageForTurn } from "@/lib/randomness/stateWiring";
+import { detectKeyDeed, bondPassDue } from "@/lib/keyDeed";
 import { shouldRewrite } from "@/lib/randomness/repetition";
 import { getBuiltinTools, executeBuiltinTool } from "@/tools/builtinTools";
 import { useMcpStore } from "@/stores/mcpStore";
@@ -922,17 +923,24 @@ export function useChat() {
               }
             }
             // 每 3 个用户回合（约 6 条消息）刷新一次角色状态（称呼/已知/未决），
-            // 顺带补全新出现人物的心思（N2 第 1 节），失败不影响主流程
+            // 顺带补全新出现人物的心思（N2 第 1 节），失败不影响主流程。
+            // R26：玩家本轮亲口替某人扛事时，不等 3 轮，这一轮立刻再评一次关系。
             const userTurns = apiMessages.filter((m) => m.role === "user").length;
-            if (userTurns > 0 && userTurns % 3 === 0) {
+            const bondDue = userTurns > 0 && userTurns % 3 === 0;
+            const lastUserMsg = [...apiMessages].reverse().find((m) => m.role === "user");
+            const playerInput = typeof lastUserMsg?.content === "string" ? lastUserMsg.content : "";
+            if (bondDue || playerInput) {
               const ss3 = useSessionStore.getState();
               const cur3 = ss3.sessions.find((s) => s.id === sessionId);
               const peopleState = useUIStore.getState().peopleOn
                 ? normalizePeople(cur3?.people)
                 : emptyPeople();
-              const rounds3 = normalizePacing(cur3?.pacing, { volume: cur3?.chainIndex ?? 1 }).rounds;
-              const pacing3 = normalizePacing(cur3?.pacing, { volume: cur3?.chainIndex ?? 1 });
-              const turn3 = Math.max(1, rounds3[rounds3.length - 1]?.turn ?? 1);
+              // R26：命中关键事说法且点到人物表里的人 → 当轮加评一次
+              const keyDeed = detectKeyDeed(playerInput, peopleState.people);
+              if (bondPassDue(userTurns, keyDeed.hit)) {
+                const rounds3 = normalizePacing(cur3?.pacing, { volume: cur3?.chainIndex ?? 1 }).rounds;
+                const pacing3 = normalizePacing(cur3?.pacing, { volume: cur3?.chainIndex ?? 1 });
+                const turn3 = Math.max(1, rounds3[rounds3.length - 1]?.turn ?? 1);
               // 升格候选：同一泛称 3 轮里反复出现、且已有台词（在 extras 里够 3 次）
               const promote = Object.entries(peopleState.extraWatch ?? {})
                 .filter(([name, turns]) =>
@@ -959,6 +967,14 @@ export function useChat() {
                   .filter((n) => !isGenericName(n, whitelist));
                 break;
               }
+              // R27 第 3 条：再补「玩家输入里点名的人」和「最近 6 轮出场过的人」，合计最多 6 个
+              const seenRecently = peopleState.people
+                .filter((p) => (p.lastSeenTurn ?? 0) > 0 && turn3 - (p.lastSeenTurn ?? 0) <= 6)
+                .map((p) => p.name);
+              for (const name of [...keyDeed.names, ...seenRecently]) {
+                if (bondCast.length >= 6) break;
+                if (!bondCast.includes(name)) bondCast.push(name);
+              }
               const bondText = [
                 ...apiMessages
                   .filter((m) => m.role !== "system")
@@ -982,11 +998,16 @@ export function useChat() {
                 promote,
                 bond:
                   decayed.people.length > 0 && bondCast.length > 0
-                    ? { castNames: bondCast, text: bondText, turn: turn3 }
+                    ? {
+                        castNames: bondCast,
+                        text: bondText,
+                        turn: turn3,
+                        focus: keyDeed.hit ? { names: keyDeed.names, deed: keyDeed.deed } : undefined,
+                      }
                     : undefined,
-                // N2 第 4 节：议程推进（程序控节奏，模型只给一句动向）
+                // N2 第 4 节：议程推进（程序控节奏，模型只给一句动向）；扛事加评的那一轮不推进议程
                 agenda:
-                  decayed.people.length > 0 && useUIStore.getState().peopleOn
+                  bondDue && decayed.people.length > 0 && useUIStore.getState().peopleOn
                     ? { phase: pacing3.phase, turn: turn3, castNames: bondCast }
                     : undefined,
                 turn: turn3,
@@ -1025,7 +1046,7 @@ export function useChat() {
                 })
                 .catch((e) => console.error("[state] refresh failed:", e));
               // 同一节奏刷新舞台局势（资源/压力/筹码）：没有局势的会话直接返回 null
-              void refreshStageForTurn({
+              if (bondDue) void refreshStageForTurn({
                 sessionId,
                 recentText: finalContent,
                 model: activeModel,
@@ -1037,6 +1058,7 @@ export function useChat() {
                   setSessionStage(res.state);
                 })
                 .catch((e) => console.error("[stage] refresh failed:", e));
+              }
             }
             // token 消耗估算（估算制：↑输入=apiMessages 文本，↓输出=正文+思考）
             const inputTokens = apiMessages.reduce(

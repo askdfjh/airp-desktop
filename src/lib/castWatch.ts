@@ -120,6 +120,12 @@ const COLOR_PERSON = /^.{1,3}(?:袍|衫|衣|裙|甲)(?:人|客|者)$/;
 /** 「男 / 女 / 老 / 小 + 称呼」：女杂役、老执事（R21） */
 const SEX_AGE_PREFIX = /^[男女老小]/;
 
+/**
+ * R28：体貌 / 地点 + 人形结尾（瘦高个、瘦高汉子、药堂老者、街口妇人）。
+ * 结尾是这些词的，前缀不是姓（也不是「老 / 小 + 姓」）就当路人；「老陈」不受影响。
+ */
+const BODY_TAILS = ["汉子", "老者", "少年", "姑娘", "妇人", "书生", "婆子", "个"];
+
 /** 带「的」的职业 / 角色描述：「翻手机的男人」「卖花的姑娘」 */
 const GENERIC_DESC = /的(男人|女人|人|大姐|姑娘|小伙|后生|老者|老人|孩子|小孩|家伙|汉子)$/;
 
@@ -158,6 +164,12 @@ export function isGenericName(name: string, whitelist: readonly string[] = []): 
   if (GENERIC_DESC.test(n)) return true;
   // R21：颜色 / 衣着 + 人（灰袍人、青衫客、白衣人）
   if (COLOR_PERSON.test(n)) return true;
+  // R28：体貌 / 地点 + 人形结尾；前缀是姓的（李老者、孙婆子）仍算人
+  const bodyTail = BODY_TAILS.find((t) => n.length > t.length && n.endsWith(t));
+  if (bodyTail) {
+    const head = n.slice(0, n.length - bodyTail.length);
+    return !isSurnamePrefix(head) && !SEX_AGE_PREFIX.test(head);
+  }
   // 最长结尾命中：孙婆子 → 婆子，留下「孙」；掌事姑姑 → 姑姑，留下「掌事」
   const tail = GENERIC_TAILS.filter((t) => n.endsWith(t)).sort((a, b) => b.length - a.length)[0];
   if (!tail) return false;

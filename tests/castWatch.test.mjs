@@ -67,6 +67,18 @@ test("R21：有名字的人照旧算人（岑执事 / 卫昭 / 孟执事 / 欧�
   assert.equal(isGenericName("女杂役", ["女杂役"]), false);
 });
 
+test("R28：体貌 / 地点 + 人形结尾算路人（瘦高个 / 瘦高汉子 / 药堂老者 / 街口妇人）", () => {
+  for (const name of ["瘦高个", "瘦高汉子", "药堂老者", "街口妇人", "独眼少年", "隔壁姑娘"]) {
+    assert.equal(isGenericName(name), true, `${name} 应判为路人`);
+  }
+});
+
+test("R28：「姓 + 人形结尾」仍是人（李老者 / 孙婆子），老陈不受影响", () => {
+  for (const name of ["李老者", "孙婆子", "老陈", "岑执事", "老王", "欧阳掌柜"]) {
+    assert.equal(isGenericName(name), false, `${name} 应判为人`);
+  }
+});
+
 test("人物过多四种情况", () => {
   // 连续两轮各新增 >1
   assert.deepEqual(castVerdict([2, 3], 3), { overload: true, reason: "new-per-round" });
