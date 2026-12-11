@@ -87,7 +87,38 @@ const GENERIC_TAILS = [
   "门房",
   "大夫",
   "郎中",
+  // R21：仙侠 / 古风常见称呼，上一版漏了这些，导致「女杂役 / 执事」被当成有名字的人
+  "杂役",
+  "执事",
+  "管事",
+  "弟子",
+  "外门弟子",
+  "内门弟子",
+  "修士",
+  "道人",
+  "道士",
+  "和尚",
+  "尼姑",
+  "书生",
+  "商人",
+  "货郎",
+  "车把式",
+  "衙役",
+  "捕快",
+  "狱卒",
+  "乞丐",
+  "信使",
+  "使者",
+  "刺客",
+  "黑衣人",
+  "蒙面人",
 ];
+
+/** 「颜色 / 衣着 + 人」：灰袍人、青衫客、白衣人（R21） */
+const COLOR_PERSON = /^.{1,3}(?:袍|衫|衣|裙|甲)(?:人|客|者)$/;
+
+/** 「男 / 女 / 老 / 小 + 称呼」：女杂役、老执事（R21） */
+const SEX_AGE_PREFIX = /^[男女老小]/;
 
 /** 带「的」的职业 / 角色描述：「翻手机的男人」「卖花的姑娘」 */
 const GENERIC_DESC = /的(男人|女人|人|大姐|姑娘|小伙|后生|老者|老人|孩子|小孩|家伙|汉子)$/;
@@ -125,13 +156,20 @@ export function isGenericName(name: string, whitelist: readonly string[] = []): 
   if (!n) return false;
   if (whitelist.some((w) => cleanPersonName(w) === n)) return false;
   if (GENERIC_DESC.test(n)) return true;
+  // R21：颜色 / 衣着 + 人（灰袍人、青衫客、白衣人）
+  if (COLOR_PERSON.test(n)) return true;
   // 最长结尾命中：孙婆子 → 婆子，留下「孙」；掌事姑姑 → 姑姑，留下「掌事」
   const tail = GENERIC_TAILS.filter((t) => n.endsWith(t)).sort((a, b) => b.length - a.length)[0];
   if (!tail) return false;
-  const prefix = n.slice(0, n.length - tail.length);
+  let prefix = n.slice(0, n.length - tail.length);
   if (!prefix) return true;
   if (prefix.includes("的")) return true;
   if (isSurnamePrefix(prefix)) return false;
+  // R21：男 / 女 / 老 / 小 + 称呼 仍是路人（女杂役、老执事）；去掉前缀后再看是不是「姓 + 称呼」
+  if (SEX_AGE_PREFIX.test(prefix)) {
+    prefix = prefix.slice(1);
+    if (!prefix || isSurnamePrefix(prefix)) return !prefix;
+  }
   return true;
 }
 

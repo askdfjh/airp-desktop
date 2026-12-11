@@ -446,7 +446,9 @@ export function useChat() {
       const tracked = trackExtras(state.extraWatch, split.extras, turn);
       const collected = collectPeople(state.people, split.names, turn, { cards, dropped: state.dropped });
       // N2 第 3 节：记下每个人这一段的姿态（让步检测用）
-      const withToward = collected.people.map((p) => updateToward(p, toward[p.name]));
+      const withToward = collected.people.map((p) =>
+        updateToward(p, toward[p.name] ?? p.aliases.map((a) => toward[a]).find((t) => Boolean(t))),
+      );
       const watchChanged = JSON.stringify(tracked.watch) !== JSON.stringify(state.extraWatch ?? {});
       if (collected.added.length === 0 && !watchChanged && JSON.stringify(withToward) === JSON.stringify(state.people)) return;
       ss.setSessionPeople(sessionId, { ...state, people: withToward, extraWatch: tracked.watch });

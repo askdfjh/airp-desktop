@@ -2,6 +2,20 @@ import { streamChat, type ApiMessage } from "@/providers";
 import { isMetaSuggestion } from "@/lib/sceneTemplate";
 import { logError } from "@/lib/appLog";
 import { cleanPersonName } from "@/lib/castWatch";
+import { pickKey } from "@/lib/jsonPick";
+
+/** R22：cast 条目里的键名（toward / 态度 / 对主角）兜底取中文键 */
+function pickKeyOf(obj: Record<string, unknown>, keys: readonly string[]): unknown {
+  return pickKey(obj, keys);
+}
+
+/** R22：toward 的中英文写法都收，其它一律 none */
+function toToward(value: unknown): CastToward {
+  const v = typeof value === "string" ? value.trim().toLowerCase() : "";
+  if (v === "yield" || v === "让步" || v === "顺从" || v === "yielding") return "yield";
+  if (v === "hold" || v === "坚持" || v === "对抗" || v === "holding") return "hold";
+  return "none";
+}
 
 /** 这一段里某个人对主角的姿态：让步 / 坚持自己 / 与本段无关 */
 export type CastToward = "yield" | "hold" | "none";
@@ -233,18 +247,37 @@ function parseSceneAnalysisUncached(text: string): SceneAnalysis | null {
     tension = Math.min(10, Math.max(0, Math.round(rawTension)));
   }
   // 出场人物：名字清洗、toward 非法值按 none、最多 6 个
-  const cast: CastMember[] = Array.isArray(d.cast)
-    ? d.cast
-        .map((c) => (c && typeof c === "object" ? (c as Record<string, unknown>) : null))
-        .filter((c): c is Record<string, unknown> => !!c)
-        .map((c): CastMember => {
-          const name = cleanPersonName(typeof c.name === "string" ? c.name : "");
-          const toward: CastToward = c.toward === "yield" || c.toward === "hold" ? c.toward : "none";
-          return { name, toward };
-        })
-        .filter((c) => Boolean(c.name))
-        .slice(0, 6)
-    : [];
+  // R22：小模型会把 cast 写成字符串数组、或把键写成中文（态度 / 对主角），这里一起兜住
+  const castItems: Array<{ name: string; toward: CastToward }> = [];
+  const rawCast: unknown = d.cast;
+  if (Array.isArray(rawCast)) {
+    for (const c of rawCast) {
+      if (typeof c === "string") {
+        castItems.push({ name: cleanPersonName(c), toward: "none" });
+        continue;
+      }
+      if (!c || typeof c !== "object") continue;
+      const item = c as Record<string, unknown>;
+      const rawName = typeof item.name === "string" ? item.name : pickKeyOf(item, ["name", "名字", "人物"]);
+      const name = cleanPersonName(typeof rawName === "string" ? rawName : "");
+      if (!name) continue;
+      castItems.push({ name, toward: toToward(pickKeyOf(item, ["toward", "态度", "对主角", "姿态"])) });
+    }
+  } else if (rawCast && typeof rawCast === "object") {
+    // 也见过 {"岑锐":"yield"} 这种「名字 → 姿态」的对象写法
+    for (const [name, value] of Object.entries(rawCast as Record<string, unknown>)) {
+      const clean = cleanPersonName(name);
+      if (clean) castItems.push({ name: clean, toward: toToward(value) });
+    }
+  }
+  const seenCast = new Set<string>();
+  const cast: CastMember[] = [];
+  for (const item of castItems) {
+    if (seenCast.has(item.name)) continue;
+    seenCast.add(item.name);
+    cast.push(item);
+    if (cast.length >= 6) break;
+  }
   // 路人（N2 第 0 节）：只做展示，不进人物表；最多 4 个
   const extras: string[] = Array.isArray(d.extras)
     ? d.extras

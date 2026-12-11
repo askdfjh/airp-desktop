@@ -51,6 +51,34 @@ test("arcResolved 只有显式 true 才算", () => {
   assert.equal(parseSceneAnalysis(json({ arcResolved: false })).arcResolved, undefined);
 });
 
+test("R22：cast 写成字符串数组也收（toward 记 none）", () => {
+  const a = parseSceneAnalysis(json({ cast: ["岑锐", " 卫昭 ", "岑锐"] }));
+  assert.deepEqual(a.cast, [
+    { name: "岑锐", toward: "none" },
+    { name: "卫昭", toward: "none" },
+  ]);
+});
+
+test("R22：cast 的键写成中文 / 名字→姿态对象都能读", () => {
+  const cn = parseSceneAnalysis(json({
+    cast: [
+      { 名字: "岑锐", 态度: "让步" },
+      { 人物: "卫昭", 对主角: "坚持" },
+      { name: "执事", toward: "发火" },
+    ],
+  }));
+  assert.deepEqual(cn.cast, [
+    { name: "岑锐", toward: "yield" },
+    { name: "卫昭", toward: "hold" },
+    { name: "执事", toward: "none" },
+  ]);
+  const map = parseSceneAnalysis(json({ cast: { 岑锐: "yield", 卫昭: "hold" } }));
+  assert.deepEqual(map.cast, [
+    { name: "岑锐", toward: "yield" },
+    { name: "卫昭", toward: "hold" },
+  ]);
+});
+
 test("分析提示词里带 tension 刻度、cast 说明与 800 token 上限", () => {
   const p = buildAnalyzePrompt("正文", undefined, true, false);
   assert.match(p, /"tension"/);
