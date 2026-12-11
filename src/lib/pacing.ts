@@ -61,8 +61,12 @@ export interface PacingState {
   phaseStartTurn: number;
   /** 连续偏离主线的轮数（1.7，N4 起生效） */
   offArcRounds: number;
+  /** 上一轮场景分析报告的是否还在主线上（没卷纲 / 没问时 undefined） */
+  lastOnArc?: boolean;
   /** 本卷卷纲重排次数（N4） */
   replans: number;
+  /** 本卷已经用掉的上行节拍数（N4c，用到 2 条才能进高潮） */
+  riseBeatsUsed: number;
   /** 本卷被玩家拒绝过的整理提示（N4） */
   hintsDeclined: string[];
   // —— 下面几个是实现 1.5 的两条节拍卡、以及调试导出需要的小字段（不在原接口里，N1 新增） ——
@@ -125,7 +129,9 @@ export function defaultPacing(volume = 1, hooks: string[] = []): PacingState {
     usedWorldEntryIds: [],
     phaseStartTurn: 1,
     offArcRounds: 0,
+    lastOnArc: undefined,
     replans: 0,
+    riseBeatsUsed: 0,
     hintsDeclined: [],
     stuckRounds: 0,
     recentLocations: [],
@@ -180,7 +186,9 @@ export function normalizePacing(raw: unknown, fallback?: { volume?: number; hook
     usedWorldEntryIds: strs(d.usedWorldEntryIds),
     phaseStartTurn: Math.max(1, Math.round(num(d.phaseStartTurn, 1))),
     offArcRounds: Math.max(0, Math.round(num(d.offArcRounds, 0))),
+    lastOnArc: typeof d.lastOnArc === "boolean" ? d.lastOnArc : undefined,
     replans: Math.max(0, Math.round(num(d.replans, 0))),
+    riseBeatsUsed: Math.max(0, Math.round(num(d.riseBeatsUsed, 0))),
     hintsDeclined: strs(d.hintsDeclined),
     stuckRounds: Math.max(0, Math.round(num(d.stuckRounds, 0))),
     recentLocations: strs(d.recentLocations).slice(-4),
@@ -213,7 +221,7 @@ export function tensionBaseline(volume: number): number {
  */
 export function nextPhase(
   state: PacingState,
-  ctx: { p: number; turn: number; arcResolved?: boolean },
+  ctx: { p: number; turn: number; arcResolved?: boolean; hasPlan?: boolean; onArc?: boolean; actual?: number },
 ): Phase {
   const { p, turn } = ctx;
   if (state.phase === "familiar") {
@@ -232,7 +240,13 @@ export function nextPhase(
     return "familiar";
   }
   if (state.phase === "rise") {
-    // 还没有卷纲（N4 才写卷纲），上行节拍只能按进度判断；p ≥ 0.9 直接进
+    // N4c：有卷纲时要走满 2 条上行节拍才进高潮；玩家主动撞上主线（onArc 且实际 ≥ 6）可提前；p ≥ 0.9 直接进
+    if (p >= 0.90) return "climax";
+    if (ctx.hasPlan) {
+      if (p >= 0.70 && state.riseBeatsUsed >= 2) return "climax";
+      if (ctx.onArc && (ctx.actual ?? 0) >= 6) return "climax";
+      return "rise";
+    }
     if (p >= 0.70) return "climax";
     return "rise";
   }

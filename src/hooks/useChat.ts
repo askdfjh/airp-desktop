@@ -42,6 +42,7 @@ import { buildApiMessageList, toolsOnForSession } from "@/lib/apiMessageBuilder"
 import { modelCaps } from "@/lib/modelCaps";
 import { normalizePacing, volumeBudget, volumeProgress } from "@/lib/pacing";
 import { beginTurn, finishTurn } from "@/lib/director";
+import { requestVolumePlan } from "@/lib/volumePlan";
 import { splitCastNames, splitCastPersons, isGenericName } from "@/lib/castWatch";
 import { decayBonds } from "@/lib/bond";
 import { stripOffstageLeak } from "@/lib/offstage";
@@ -530,7 +531,15 @@ export function useChat() {
         worldEntries: entries,
         lastCastCount,
         compliance,
+        plan: session.storyArc?.current,
       });
+      // N4c/C1：第 1 卷没有卷纲时，熟悉阶段结束这一轮补跑一次（用开局简报 + 已写正文）
+      if (!session.storyArc?.current && state.phase === "familiar" && result.phase === "rise" && (session.chainIndex ?? 1) === 1) {
+        const recent = messagesRef.current.slice(-6).map((m) => m.content).join("\n");
+        void requestVolumePlan(sessionId, { mode: "first", recent }).catch((e) =>
+          console.warn("[volumePlan] 第 1 卷补写失败：", e),
+        );
+      }
       // 世界事件（N3）：和节拍卡同一轮算，来源按「浮出议程 → 局势 / 规则书轮流」
       const peopleForPulse = normalizePeople(session.people);
       const agendaForPulse = peopleForPulse.people
@@ -542,6 +551,8 @@ export function useChat() {
           surfaced: person.agenda?.surfaced,
         }));
       const recentText = [...messagesRef.current.slice(-2).map((m) => m.content)].join("\n");
+      // N4c/C3：连续 6 轮偏离主线后，暂停对手议程推进，只按平淡 / 激烈规则调节奏
+      const planPaused = !!session.storyArc?.current && result.state.offArcRounds >= 6;
       const pulse = pickWorldEvent({
         state: result.state,
         turn,
@@ -554,7 +565,7 @@ export function useChat() {
         castNames: lastCastNames,
         location: result.state.recentLocations[result.state.recentLocations.length - 1] ?? "",
         recentText,
-        agenda: agendaForPulse,
+        agenda: planPaused ? [] : agendaForPulse,
         stage: stageStateRef.current,
         // 空白底座不传规则书（builder 也不再把 baseId 当注入条件）
         book: profile.baseId !== null ? book : null,
@@ -648,6 +659,7 @@ export function useChat() {
         currentChapterTitle: prevChapter,
         includeHiddenProgress: includeHidden,
         withTitle: isDefaultTitle,
+        withArc: !!store.sessions.find((s) => s.id === sid)?.storyArc?.current,
       };
       // auto 模式下快速模型是连接时自动选的；用户换掉正文模型后它可能已失效。
       // 快速模型失败时回落到当前正文模型，避免「换了模型，场景就不出」。
@@ -690,7 +702,7 @@ export function useChat() {
         // 分析请求消耗并入该消息 tokenUsage（↑ 分析 prompt，↓ 分析输出）
         const prevUsage = messagesRef.current.find((m) => m.id === msgId)?.tokenUsage;
         const usage = {
-          input: (prevUsage?.input ?? 0) + estimateTokens(buildAnalyzePrompt(body, prevChapter, includeHidden, isDefaultTitle)),
+          input: (prevUsage?.input ?? 0) + estimateTokens(buildAnalyzePrompt(body, prevChapter, includeHidden, isDefaultTitle, !!analysisParams.withArc)),
           output: (prevUsage?.output ?? 0) + estimateTokens(json),
         };
         updateMessagesForSession(sessionId, (prev) => prev.map((m) => m.id === msgId ? { ...m, sceneAnalysis: json, tokenUsage: usage } : m));
@@ -726,13 +738,30 @@ export function useChat() {
             const pacing = normalizePacing(cur.pacing, { volume: cur.chainIndex ?? 1 });
             const last = pacing.rounds[pacing.rounds.length - 1];
             if (last && last.tension === undefined) {
-              ss.setSessionPacing(sessionId, finishTurn(pacing, {
+              const updated = finishTurn(pacing, {
                 tension: result.tension,
                 arcResolved: result.arcResolved,
                 location: result.location,
                 // 让步统计只算有名字的人（extras 里的路人不算）
                 castNames: split.names,
-              }));
+                onArc: result.onArc,
+              });
+              let final = updated;
+              // N4c/C3：连续 12 轮偏离主线 → 以玩家现在做的事重排卷纲；每卷最多 2 次
+              if (
+                cur.storyArc?.current &&
+                result.onArc === false &&
+                updated.offArcRounds >= 12 &&
+                updated.offArcRounds % 12 === 0 &&
+                updated.replans < 2
+              ) {
+                final = { ...updated, replans: updated.replans + 1 };
+                const recent = messagesRef.current.slice(-10).map((m) => m.content).join("\n");
+                void requestVolumePlan(sessionId, { mode: "replan", recent }).catch((e) =>
+                  console.warn("[volumePlan] 重排失败，沿用旧卷纲：", e),
+                );
+              }
+              ss.setSessionPacing(sessionId, final);
             }
           }
         }

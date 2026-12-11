@@ -215,6 +215,9 @@ export async function buildDebugExport(): Promise<Record<string, unknown>> {
       formatModel: ui.formatModel,
       formatAnalyzePromptPreview: buildAnalyzePrompt("（正文占位）", undefined, ui.hiddenProgressOn).slice(0, 500),
     },
+    // 卷纲不给玩家看，只在这里导出（N4c）
+    volumePlan: session?.storyArc?.current ?? null,
+    storyArc: session?.storyArc ?? null,
     // 叙事节奏（0.3.6）：整份状态 + 每轮的「目标 / 实际 / 节拍卡」
     pacing: session?.pacing ? normalizePacing(session.pacing, { volume: session.chainIndex ?? 1 }) : null,
     pacingTimeline: session?.pacing

@@ -15,11 +15,12 @@ import {
   type Phase,
 } from "@/lib/pacing";
 import { castVerdict } from "@/lib/castWatch";
+import type { VolumePlan } from "@/types";
 
 const MAX_ROUNDS = 40;
 
 /** 没有需要说话时的默认理由 */
-export type DirectorReason = "太激烈" | "人物过多" | "原地打转" | "太平淡" | "熟悉阶段" | "顺从" | "合适";
+export type DirectorReason = "太激烈" | "人物过多" | "原地打转" | "太平淡" | "熟悉阶段" | "顺从" | "卷纲" | "合适";
 
 export interface DirectorWorldEntry {
   id: string;
@@ -41,6 +42,8 @@ export interface BeginTurnInput {
   lastCastCount?: number;
   /** N2 第 3 节：这一轮被判定「一直顺着」的那个人（由调用方按概率挑好） */
   compliance?: { name: string; card: string };
+  /** N4c：本卷卷纲（没有就按原来的节拍走） */
+  plan?: VolumePlan;
 }
 
 export interface BeginTurnResult {
@@ -55,8 +58,8 @@ export interface BeginTurnResult {
   hot: boolean;
 }
 
-/** 节拍卡种类：同一种卡出过之后 3 轮内不再出（R9） */
-type CardKind = "hot" | "cast" | "stuck";
+/** 节拍卡种类：同一种卡出过之后 3 轮内不再出（R9）；卷纲卡用带卷/段的 key */
+type CardKind = string;
 
 const CARD_COOLDOWN = 3;
 
@@ -98,8 +101,15 @@ export function beginTurn(prev: PacingState, input: BeginTurnInput): BeginTurnRe
   const p = Number.isFinite(input.p) ? input.p : 0;
   state.budget = Math.max(0, Math.round(input.budget));
 
-  // 1. 阶段只往前
-  const phase = nextPhase(state, { p, turn });
+  // 1. 阶段只往前（N4c：有卷纲时上行→高潮还要看节拍用量 / 玩家是否撞上主线）
+  const prevActual = actualTension(state.tensions, 3);
+  const phase = nextPhase(state, {
+    p,
+    turn,
+    hasPlan: !!input.plan,
+    onArc: state.lastOnArc !== false,
+    actual: prevActual,
+  });
   if (phase !== state.phase) {
     state.phase = phase;
     state.phaseStartTurn = turn;
@@ -113,6 +123,38 @@ export function beginTurn(prev: PacingState, input: BeginTurnInput): BeginTurnRe
 
   let card: string | undefined;
   let reason: DirectorReason = "合适";
+
+  // N4c/C2：卷纲节拍卡。偏离主线 6 轮后暂停，不再推卷纲节拍。
+  const planCard = (): string | undefined => {
+    const plan = input.plan;
+    // 玩家已经偏出去（上一段 onArc=false）就先不推卷纲卡，让正文跟玩家走；
+    // 连续 6 轮后彻底暂停节拍，12 轮重排卷纲（C3）。
+    if (!plan || state.offArcRounds > 0) return undefined;
+    const elapsed = Math.max(0, turn - state.phaseStartTurn);
+    if (state.phase === "familiar") {
+      if (turn % 2 !== 0 || !plan.beats.familiar) return undefined;
+      const key = `plan-familiar-${state.volume}`;
+      if (state.lastCardTurns[key]) return undefined;
+      markCard(state, key, turn);
+      return `${plan.beats.familiar}${plan.newPlace ? ` 这一段让主角接触到：${plan.newPlace}。` : ""}`;
+    }
+    if (state.phase === "rise") {
+      if (elapsed % 8 !== 0) return undefined;
+      const beat = plan.beats.rise[state.riseBeatsUsed];
+      if (!beat) return undefined;
+      state.riseBeatsUsed += 1;
+      return beat;
+    }
+    if (state.phase === "climax" || state.phase === "resolve") {
+      const beat = state.phase === "climax" ? plan.beats.climax : plan.beats.resolve;
+      if (elapsed !== 0 || !beat) return undefined;
+      const key = `plan-${state.phase}-${state.phaseStartTurn}`;
+      if (state.lastCardTurns[key]) return undefined;
+      markCard(state, key, turn);
+      return beat;
+    }
+    return undefined;
+  };
 
   // 熟悉阶段的「太激烈」只在明确冲突（≥5）时出：日常探索被模型打到 2～4 是常态，
   // 按「目标 +2」压会把熟悉阶段锁死，还挡住「连续两轮 ≥4 提前进上行」的出口。
@@ -143,6 +185,17 @@ export function beginTurn(prev: PacingState, input: BeginTurnInput): BeginTurnRe
     reason = "顺从";
     card = input.compliance.card;
     state.flatRounds = 0;
+  } else if (
+    (() => {
+      const planned = planCard();
+      if (!planned) return false;
+      card = planned;
+      reason = "卷纲";
+      state.flatRounds = 0;
+      return true;
+    })()
+  ) {
+    // 卷纲卡已写在上面
   } else if (isFlat(actual, target)) {
     // 这一档本来就不出节拍卡，只累计平淡轮数（N3 起按概率出世界事件）。
     reason = "太平淡";
@@ -188,6 +241,8 @@ export interface FinishTurnInput {
   location?: string;
   /** 这一段出场的人名（已清洗） */
   castNames?: string[];
+  /** N4c/C3：这一段和本卷主线有没有关系（没有卷纲时不传） */
+  onArc?: boolean;
 }
 
 /**
@@ -222,6 +277,11 @@ export function finishTurn(prev: PacingState | undefined, input: FinishTurnInput
     const merged = [...state.seenNames];
     for (const n of names) if (!merged.includes(n)) merged.push(n);
     state.seenNames = merged.slice(-60);
+  }
+
+  if (typeof input.onArc === "boolean") {
+    state.lastOnArc = input.onArc;
+    state.offArcRounds = input.onArc ? 0 : state.offArcRounds + 1;
   }
 
   if (state.phase === "climax" && input.arcResolved) {
