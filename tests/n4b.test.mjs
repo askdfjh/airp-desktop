@@ -9,7 +9,7 @@ import {
   splitArchiveReply,
   UNFINISHED_ENDING,
 } from "../src/lib/storyArc.ts";
-import { applyCardThoughts, cleanGenericPeopleWithCards, makePerson } from "../src/lib/people.ts";
+import { applyCardThoughts, cleanGenericPeopleWithCards, filterBaselineCards, makePerson } from "../src/lib/people.ts";
 import { fallbackExtractBySceneFields } from "../src/lib/characterExtract.ts";
 import { defaultPacing } from "../src/lib/pacing.ts";
 import * as compressModule from "../src/lib/contextCompress.ts";
@@ -108,7 +108,7 @@ test("B1 续集继承：带上本次新写的卷记录；没有新记录就原�
 
 /* ---------- B2：提取卡心思合并 ---------- */
 
-test("B2 心思并进人物表：同名/别名合并，空值不覆盖，锁定项不动", () => {
+test("R44 心思并进人物表：同名/别名合并，非空覆盖，空值不覆盖，锁定身份不动", () => {
   const upset = makePerson("阿箬", 1, { identity: "药堂学徒" });
   upset.aliases = ["箬丫头"];
   upset.want = "攒钱赎回药铺";
@@ -120,24 +120,62 @@ test("B2 心思并进人物表：同名/别名合并，空值不覆盖，锁定�
   lockedEmpty.locked = ["identity"];
   const state = { people: [upset, locked, lockedEmpty], edges: [], log: [] };
 
-  const merged = applyCardThoughts(state, [
-    // 用别名命中：已有的 want/redLine 不被覆盖，只补 refusal
-    { name: "箬丫头", aliases: [], want: "复仇", redLine: "不杀人", refusal: "提条件" },
-    { name: "谢无咎", want: "下山", redLine: "不背叛师门", refusal: "反问" },
-    { name: "柳含章", want: "夺权", redLine: "不杀同门", refusal: "冷处理" },
-  ]);
+  const merged = applyCardThoughts(
+    state,
+    [
+      // 用别名命中：非空的 want/redLine 覆盖旧值
+      { name: "箬丫头", aliases: [], want: "复仇", redLine: "不杀人", refusal: "" },
+      { name: "谢无咎", want: "下山", redLine: "不背叛师门", refusal: "反问" },
+      { name: "柳含章", want: "", redLine: "", refusal: "冷处理" },
+    ],
+    { volume: 2 },
+  );
 
   const a = merged.state.people.find((p) => p.name === "阿箬");
-  assert.equal(a.want, "攒钱赎回药铺");
-  assert.equal(a.redLine, "不害病人");
-  assert.equal(a.refusal, "提条件");
+  assert.equal(a.want, "复仇");
+  assert.equal(a.redLine, "不杀人");
+  assert.equal(a.refusal, "");
   const b = merged.state.people.find((p) => p.name === "谢无咎");
-  assert.equal(b.want, "守住山门");
-  assert.equal(b.redLine, "");
-  assert.equal(b.refusal, "");
+  assert.equal(b.identity, "守门弟子");
+  assert.equal(b.want, "下山");
+  assert.equal(b.redLine, "不背叛师门");
+  assert.equal(b.refusal, "反问");
+  // 空值不覆盖：柳含章只有 refusal 被写入
   const c = merged.state.people.find((p) => p.name === "柳含章");
   assert.equal(c.want, "");
-  assert.deepEqual(merged.filled, ["阿箬"]);
+  assert.equal(c.redLine, "");
+  assert.equal(c.refusal, "冷处理");
+  assert.deepEqual(merged.filled, ["阿箬", "谢无咎", "柳含章"]);
+  // log 有记录，格式「第 N 卷整理：X 的底线改为……」
+  assert.ok(merged.state.log.some((l) => l.what === "第 2 卷整理：阿箬的底线改为「不杀人」"));
+  assert.ok(merged.state.log.some((l) => l.what === "第 2 卷整理：谢无咎的想要改为「下山」"));
+});
+
+test("R45 续集基线卡过滤：本卷没出场且不在人物表的不复制，出场过的照旧复制", () => {
+  const people = [makePerson("何屏山", 1)];
+  const cards = [
+    { name: "何屏山", triggerWords: ["族议"] },
+    { name: "庄砚清", triggerWords: ["调解中心"] },
+    { name: "马兆丰", triggerWords: ["路边摊"] },
+  ];
+  const text = "三叔公何屏山把矿契推到桌上。";
+  const { keep, skipped } = filterBaselineCards(cards, text, people);
+  assert.deepEqual(keep.map((c) => c.name), ["何屏山"]);
+  assert.deepEqual(skipped.map((c) => c.name), ["庄砚清", "马兆丰"]);
+});
+
+test("R45 触发词出现也算出场；提取卡永远复制", () => {
+  const cards = [
+    { name: "贺铮", triggerWords: ["单据交易"] },
+    { name: "无名提取卡", origin: "extracted" },
+  ];
+  const { keep } = filterBaselineCards(cards, "他们在单据交易里碰了面。", []);
+  assert.equal(keep.length, 2);
+  const p = makePerson("谢无咎", 1, { identity: "守门弟子" });
+  p.locked = ["identity"];
+  const merged = applyCardThoughts({ people: [p], edges: [], log: [] }, [{ name: "谢无咎", want: "下山" }], { volume: 3 });
+  assert.equal(merged.state.people[0].identity, "守门弟子");
+  assert.equal(merged.state.people[0].want, "下山");
 });
 
 test("B2 提取卡心思：人物表里没有的人不新建人", () => {

@@ -16,10 +16,10 @@ import {
   loadSessionHeavyFields,
   loadFavorites, addFavorite as addFavoriteDb,
   removeFavorite as removeFavoriteDb, searchMessages as searchMessagesDb,
-  loadSessionCharacterCards, duplicateCharacterCard, insertMessage, copyStageState,
+  loadSessionCharacterCards, duplicateCharacterCard, insertMessage, copyStageState, loadMessages,
   type Favorite, type SearchResult,
 } from "@/lib/db";
-import { cleanGenericPeopleWithCards, normalizePeople } from "@/lib/people";
+import { appendPeopleLog, cleanGenericPeopleWithCards, emptyPeople, filterBaselineCards, normalizePeople } from "@/lib/people";
 
 /** 会话大字段加载任务缓存：同一会话并发/重复调用只发一次请求 */
 const hydrateTasks = new Map<string, Promise<void>>();
@@ -501,14 +501,42 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       storyArc: continuationStoryArc(source.storyArc, opts.storyArc),
       people: source.people,
     };
+    // 先算续集要带哪些基线卡：本卷正文一次没出现、人物表里也没有的合成卡不带进续集（R45）
+    const volumeNo = source.chainIndex ?? 1;
+    let baselineCards: Awaited<ReturnType<typeof loadSessionCharacterCards>> = [];
+    let skippedCards: typeof baselineCards = [];
+    if (sessionProfile(session, null).baseId !== null) {
+      try {
+        const allCards = await loadSessionCharacterCards(source.id);
+        const messages = await loadMessages(source.id);
+        const volumeText = messages.map((m) => m.content ?? "").join("\n");
+        const basePeople = session.people ?? emptyPeople();
+        const filtered = filterBaselineCards(allCards, volumeText, basePeople.people);
+        baselineCards = filtered.keep;
+        skippedCards = filtered.skipped;
+        if (skippedCards.length > 0) {
+          session.people = appendPeopleLog(
+            basePeople,
+            skippedCards.map((c) => ({
+              turn: 0,
+              volume: volumeNo,
+              who: c.name,
+              what: `第 ${volumeNo} 卷整理：本卷没出场，不复制角色卡`,
+            })),
+          );
+          console.log("[continuation] 本卷未出场，不复制角色卡：", skippedCards.map((c) => c.name).join("、"));
+        }
+      } catch (e) {
+        console.warn("[continuation] filter baseline cards failed:", e);
+      }
+    }
     // 先落库会话再复制基线卡：insertSession 失败时不会留下指向不存在会话的复制卡（回滚也无需清理）
     await insertSession(session);
     // 复制前卷绑定卡作为续集基线（C2 包含 C1，各自独立；仅冒险会话有绑定卡）
     const cardIdMap: Array<[string, string]> = [];
     if (sessionProfile(session, null).baseId !== null) {
       try {
-        const cards = await loadSessionCharacterCards(source.id);
-        for (const c of cards) {
+        for (const c of baselineCards) {
           const nextId = await duplicateCharacterCard(c.characterCardId, id, c.worldBookId ?? null);
           // 记录映射，压缩流程据此把旧卷角色状态搬到新卡上
           if (nextId) cardIdMap.push([c.characterCardId, nextId]);

@@ -430,16 +430,34 @@ export interface CardThought {
   refusal?: string;
 }
 
+/** 人物表日志：追加后只留最近 60 条 */
+export function appendPeopleLog(
+  state: PeopleState,
+  entries: ReadonlyArray<{ turn?: number; volume?: number; who: string; what: string }>,
+): PeopleState {
+  if (entries.length === 0) return state;
+  const log = [
+    ...state.log,
+    ...entries.map((e) => ({ turn: e.turn ?? 0, volume: e.volume ?? 0, who: e.who, what: e.what })),
+  ].slice(-60);
+  return { ...state, log };
+}
+
 /**
- * 把提取卡的心思并进人物表：同名（含别名）合并；玩家锁过身份的人不动；
- * 人物表里已有的心思不被空值覆盖（只填空着的）。
+ * R44：把提取卡的心思并进人物表。同名（含别名）合并；
+ * 提取卡某项非空就覆盖人物表这一项，空值不覆盖；identity 不在这里改（玩家锁过也保持原样）。
+ * 每次实际改写都记一条 log：「第 N 卷整理：X 的底线改为……」。
  */
 export function applyCardThoughts(
   state: PeopleState,
   cards: readonly CardThought[],
+  opts: { volume?: number; turn?: number } = {},
 ): { state: PeopleState; filled: string[] } {
   const next = state.people.map((p) => ({ ...p }));
   const filled: string[] = [];
+  const logs: Array<{ turn: number; volume: number; who: string; what: string }> = [];
+  const volume = opts.volume ?? 0;
+  const prefix = volume > 0 ? `第 ${volume} 卷整理：` : "整理：";
   for (const c of cards) {
     const keys = [c.name, ...(c.aliases ?? [])].map((s) => (s || "").trim()).filter(Boolean);
     if (keys.length === 0) continue;
@@ -447,23 +465,73 @@ export function applyCardThoughts(
       (p) => keys.includes(p.name) || p.aliases.some((a) => keys.includes(a)),
     );
     if (!target) continue;
-    if (target.locked?.includes("identity")) continue;
     let changed = false;
-    if (!target.want && c.want) {
-      target.want = c.want;
+    const put = (field: "want" | "redLine" | "refusal", label: string, value?: string) => {
+      const v = (value ?? "").trim();
+      if (!v || target[field] === v) return;
+      target[field] = v;
       changed = true;
-    }
-    if (!target.redLine && c.redLine) {
-      target.redLine = c.redLine;
-      changed = true;
-    }
-    if (!target.refusal && c.refusal) {
-      target.refusal = c.refusal;
-      changed = true;
-    }
-    if (changed) filled.push(target.name);
+      logs.push({
+        turn: opts.turn ?? 0,
+        volume,
+        who: target.name,
+        what: `${prefix}${target.name}的${label}改为「${v}」`,
+      });
+    };
+    put("want", "想要", c.want);
+    put("redLine", "底线", c.redLine);
+    put("refusal", "分歧时会", c.refusal);
+    if (changed && !filled.includes(target.name)) filled.push(target.name);
   }
-  return { state: filled.length > 0 ? { ...state, people: next } : state, filled };
+  if (filled.length === 0) return { state, filled };
+  return { state: appendPeopleLog({ ...state, people: next }, logs), filled };
+}
+
+/**
+ * R45：续集复制基线卡前先过滤。名字或任一触发词在本卷正文里出现过、或本人已在
+ * people 里，才继续复制；整卷没露面且人物表里也没有的卡不带进续集。
+ * 提取卡（origin=extracted）是从本卷正文里提出来的，永远原样复制，不受这条规则影响。
+ */
+export function filterBaselineCards<T extends { name: string; triggerWords?: string[] | string; origin?: string | null }>(
+  cards: readonly T[],
+  volumeText: string,
+  people: readonly Person[],
+): { keep: T[]; skipped: T[] } {
+  const known = new Set<string>();
+  for (const p of people) {
+    known.add(p.name);
+    for (const a of p.aliases) known.add(a);
+  }
+  const keep: T[] = [];
+  const skipped: T[] = [];
+  for (const c of cards) {
+    const name = (c.name ?? "").trim();
+    if (!name || c.origin === "extracted") {
+      keep.push(c);
+      continue;
+    }
+    const words = Array.isArray(c.triggerWords)
+      ? c.triggerWords
+      : typeof c.triggerWords === "string"
+        ? (() => {
+            try {
+              const parsed = JSON.parse(c.triggerWords);
+              return Array.isArray(parsed) ? parsed.map(String) : [];
+            } catch {
+              return [];
+            }
+          })()
+        : [];
+    const mentioned =
+      volumeText.includes(name) ||
+      words.some((w) => {
+        const word = (w ?? "").trim();
+        return word.length > 0 && volumeText.includes(word);
+      });
+    if (mentioned || known.has(name)) keep.push(c);
+    else skipped.push(c);
+  }
+  return { keep, skipped };
 }
 
 /** 补全请求：只问「空着的心思」，要求从他自己的言行推，不从与主角的关系推 */

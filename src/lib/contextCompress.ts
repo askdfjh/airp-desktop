@@ -10,6 +10,7 @@ import { useUIStore, surfaceAiBlocker, type CompressHintKind } from "@/stores/ui
 import { useWorldStore } from "@/stores/worldStore";
 import { normalizePacing, volumeBudget, volumeProgress } from "./pacing";
 import { appendVolume, parseArchiveWithVolume } from "./storyArc";
+import { requestVolumePlan } from "./volumePlan";
 import { applyCardThoughts } from "./people";
 import { bg } from "./bg";
 import { modelCaps } from "./modelCaps";
@@ -365,19 +366,21 @@ export async function compressSession(ctx: CompressContext): Promise<CompressRes
   try {
     // N4b/B1：本卷记录先并进故事链，续集通过 storyArc 继承（含这一卷）
     const storyArc = appendVolume(session.storyArc, volumeRecord);
-    const created = await ss.createContinuationSession(session, { archive, contextIndex, sessionEntries, storyArc });
+    // N4c：新卷在卷纲回来之前按「没有卷纲」走，不能继承上一卷的 current
+    const inheritedArc = { volumes: storyArc.volumes, current: undefined };
+    const created = await ss.createContinuationSession(session, { archive, contextIndex, sessionEntries, storyArc: inheritedArc });
     continuationId = created.id;
     const charactersSaved = chars.length > 0
       ? await saveExtractedCharacters(chars, continuationId, ctx.worldBookId)
       : 0;
-    // N4b/B2：提取卡的心思并进续集人物表（同名/别名合并、锁住的不覆盖、空值不覆盖）
+    // N4b/B2 + R44：提取卡的心思并进续集人物表（同名/别名合并、非空覆盖、空值不覆盖、identity 不动）
     if (chars.length > 0) {
       const cont = useSessionStore.getState().sessions.find((s) => s.id === continuationId);
       if (cont?.people) {
-        const merged = applyCardThoughts(cont.people, chars);
+        const merged = applyCardThoughts(cont.people, chars, { volume: volumeNo });
         if (merged.filled.length > 0) {
           ss.setSessionPeople(continuationId, merged.state);
-          console.log("[compress] 提取卡补心思：", merged.filled.join("、"));
+          console.log("[compress] 提取卡更新心思：", merged.filled.join("、"));
         }
       }
     }
@@ -397,6 +400,10 @@ export async function compressSession(ctx: CompressContext): Promise<CompressRes
     await ss.backfillSourceArchive(session.id, archive, window[window.length - 1]?.id);
     // 卷记录也回写原卷（原卷只读，但卷记录属于整条故事链的历史）
     ss.setSessionStoryArc(session.id, storyArc);
+    // N4c/C1：续集建好后后台生成下一卷卷纲；不挡玩家进续集，没回来前按「没有卷纲」走
+    void requestVolumePlan(continuationId, { mode: "next" }).catch((e) =>
+      console.warn("[compress] 卷纲生成失败（不影响续集）：", e),
+    );
     return {
       ok: true,
       charactersSaved,
