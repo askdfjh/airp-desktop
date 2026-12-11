@@ -100,19 +100,55 @@ test("R26 记账：扛事给的是别人 → 不记", () => {
   assert.equal(out.state.people.find((p) => p.name === "周执事").keyMoments.length, 0);
 });
 
-test("R26 记账：扛事那轮正好撞上 6 轮冷却 → 分数不动，但关键事照样记", () => {
+test("R30：冷却中的扛事 +5 照常入账（按 temper 截断）并记关键事", () => {
   const p = person("岑锐", 2, { lastRiseTurn: 1 });
   const out = applyBondProposals(
     normalizePeople({ people: [p] }),
-    [proposal("岑锐", 4, { quote: "执事带人闯进来指着岑锐说灯是他偷的" })],
+    [proposal("岑锐", 5, { quote: "执事带人闯进来指着岑锐说灯是他偷的" })],
     { turn: 4, recentText: TEXT, keyDeed: { names: ["岑锐"], deed: "我站出来说：灯是我拿的，跟岑锐没关系" } },
   );
   const after = out.state.people.find((x) => x.name === "岑锐");
-  assert.equal(out.rejected.length, 1, "分数被冷却挡下");
-  assert.match(out.rejected[0].why, /冷却/);
-  assert.equal(personScore(after), 2, "分数没变");
-  assert.equal(after.keyMoments.length, 1, "关键事记下了");
-  assert.match(after.keyMoments[0], /主角原话：我站出来说/);
+  assert.equal(out.rejected.length, 0, "关键事不受冷却限制");
+  assert.equal(out.accepted[0].delta, 5, "normal 上限 5");
+  assert.equal(personScore(after), 7);
+  assert.equal(after.lastRiseTurn, 4, "入账后照常更新冷却起点");
+  assert.equal(after.keyMoments.length, 1);
+});
+
+test("R30：hard 的扛事也按 temper 截断到 +2", () => {
+  const p = person("岑锐", 2, { lastRiseTurn: 1, temper: "hard" });
+  const d = acceptBondProposal(
+    p,
+    proposal("岑锐", 6, { quote: "执事带人闯进来指着岑锐说灯是他偷的" }),
+    { turn: 4, recentText: TEXT, people: [p], keyDeed: { names: ["岑锐"], deed: "我替岑锐认下偷灯的事" } },
+  );
+  assert.equal(d.accepted, true);
+  assert.equal(d.delta, 2);
+  assert.equal(d.person.keyMoments.length, 1);
+});
+
+test("R30：冷却中的普通 +3 仍然拒收", () => {
+  const p = person("岑锐", 2, { lastRiseTurn: 1 });
+  const d = acceptBondProposal(p, proposal("岑锐", 3, { reason: "递了碗水", quote: "执事带人闯进来指着岑锐说灯是他偷的" }), {
+    turn: 4,
+    recentText: TEXT,
+    people: [p],
+  });
+  assert.equal(d.accepted, false);
+  assert.match(d.why, /冷却/);
+});
+
+test("R30：扛事当次仍不能跨档，用的是入账后的新关键事", () => {
+  const p = person("岑锐", 27, { keyMoments: [], lastRiseTurn: 1 });
+  const d = acceptBondProposal(
+    p,
+    proposal("岑锐", 5, { quote: "执事带人闯进来指着岑锐说灯是他偷的" }),
+    { turn: 4, recentText: TEXT, people: [p], keyDeed: { names: ["岑锐"], deed: "我站出来说：灯是我拿的，跟岑锐没关系" } },
+  );
+  assert.equal(d.accepted, true);
+  assert.equal(d.delta, 1, "截在松动上限 −1");
+  assert.equal(d.person.keyMoments.length, 1);
+  assert.equal(d.person.crossings, 0);
 });
 
 test("R26 记账：模型标 key 的老路还在", () => {

@@ -178,9 +178,25 @@ export function acceptBondProposal(person: Person, proposal: BondProposal, ctx: 
   let delta = positive ? Math.min(cap, Math.round(proposal.delta)) : Math.max(cap, Math.round(proposal.delta));
   if (delta === 0) return reject("幅度为 0");
 
+  // 关键事（R14）：模型标了 key、reason 命中关键事、引句够长（≥10 字）三条都满足才记；
+  // R26 追加第二条路：玩家本轮亲口替这个人扛事（程序判定），这次评估给到 +2 及以上就记。
+  // R30：被记成关键事的提议不受 6 轮升档冷却限制（冷却防的是小事刷分，不该挡住最重的事）。
+  const modelKey =
+    positive &&
+    proposal.delta >= 3 &&
+    proposal.key === true &&
+    KEY_MOMENT_RE.test(proposal.reason) &&
+    cleanQuote(proposal.quote).length >= 10;
+  const deedKey =
+    positive &&
+    proposal.delta >= 2 &&
+    !!ctx.keyDeed &&
+    ctx.keyDeed.names.includes(person.name);
+  const keyMoment = modelKey || deedKey;
+
   if (positive) {
-    // 频率：升距上次至少 6 轮；同一个 reason 本卷只计一次
-    if (person.lastRiseTurn > 0 && ctx.turn - person.lastRiseTurn < RISE_COOLDOWN) {
+    // 频率：升距上次至少 6 轮（关键事除外）；同一个 reason 本卷只计一次
+    if (!keyMoment && person.lastRiseTurn > 0 && ctx.turn - person.lastRiseTurn < RISE_COOLDOWN) {
       return reject(`升档冷却中（距上次 ${ctx.turn - person.lastRiseTurn} 轮）`);
     }
     if (person.mods.some((m) => m.delta > 0 && m.reason === proposal.reason)) {
@@ -217,22 +233,8 @@ export function acceptBondProposal(person: Person, proposal: BondProposal, ctx: 
   delta = nextScore - before;
   if (delta === 0) return reject("已到档位上限");
 
-  // 关键事（R14）：模型标了 key、reason 命中关键事、引句够长（≥10 字）三条都满足才记；
-  // R26 追加第二条路：玩家本轮亲口替这个人扛事（程序判定），这次评估给到 +2 及以上就记。
-  // 记下之后最早也要等下一次升档（6 轮后）才能拿它跨档 —— 跨档判定在这之前，当次用不上。
-  const modelKey =
-    positive &&
-    proposal.delta >= 3 &&
-    proposal.key === true &&
-    KEY_MOMENT_RE.test(proposal.reason) &&
-    cleanQuote(proposal.quote).length >= 10;
-  const deedKey =
-    positive &&
-    proposal.delta >= 2 &&
-    !!ctx.keyDeed &&
-    ctx.keyDeed.names.includes(person.name);
-  const keyMoment = modelKey || deedKey;
-
+  // 关键事已经在上面的冷却判定前算好（R30）；这里只把它写进人物
+  const withDeed = deedKey && !modelKey && ctx.keyDeed ? ctx.keyDeed.deed : undefined;
   const mod = {
     turn: ctx.turn,
     delta,
@@ -241,7 +243,6 @@ export function acceptBondProposal(person: Person, proposal: BondProposal, ctx: 
     quote: deedKey && ctx.keyDeed ? ctx.keyDeed.deed : proposal.quote,
     expireTurn: positive ? ctx.turn + POSITIVE_TTL : ctx.turn + NEGATIVE_TTL,
   };
-  const withDeed = deedKey && !modelKey && ctx.keyDeed ? ctx.keyDeed.deed : undefined;
   const keyed = keyMoment ? withKeyMoment(person, ctx.turn, proposal.reason, withDeed) : person;
 
   return {
