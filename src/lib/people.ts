@@ -3,6 +3,7 @@
 // 模型只提议，程序决定收不收（心思只填一次、锁住的不动、删掉的不再收）。
 
 import type { PeopleState, Person, PersonTier } from "@/types";
+import { pickArray, pickKey } from "./jsonPick.ts";
 
 export const TIERS: PersonTier[] = ["敌对", "厌恶", "戒备", "中立", "松动", "信任", "亲密"];
 
@@ -253,27 +254,32 @@ export function parseMindFill(raw: string, knownNames: readonly string[]): MindP
     return { fills, errors: [`JSON 解析失败：${(error as Error).message}`] };
   }
   if (!parsed || typeof parsed !== "object") return { fills, errors: ["结果不是对象"] };
-  const list = (parsed as Record<string, unknown>).people;
-  if (!Array.isArray(list)) return { fills, errors: ["缺少 people 数组"] };
+  const list = pickArray(parsed, ["people", "人物补全", "人物", "补全"]);
+  if (!list) return { fills, errors: ["缺少 people 数组"] };
   for (const item of list) {
     if (!item || typeof item !== "object") continue;
     const r = item as Record<string, unknown>;
-    const name = str(r.name, 20);
-    const from = str(r.from, 20);
+    const text = (keys: readonly string[]) => {
+      const v = pickKey(r, keys);
+      return typeof v === "string" ? v : undefined;
+    };
+    const name = str(text(["name", "名字", "人物"]), 20);
+    const from = str(text(["from", "原描述", "泛称"]), 20);
     if (!name) continue;
     const promoted = !!from && !knownNames.includes(from);
     if (!knownNames.includes(name) && !promoted) {
       errors.push(`未知人物：${name}`);
       continue;
     }
+    const temperRaw = text(["temper", "脾气"]);
     fills.push({
       name,
-      identity: str(r.identity, MAX_IDENTITY) || undefined,
-      want: str(r.want) || undefined,
-      redLine: str(r.redLine) || undefined,
-      refusal: str(r.refusal) || undefined,
-      temper: typeof r.temper === "string" ? r.temper : undefined,
-      alias: str(r.alias, 20) || undefined,
+      identity: str(text(["identity", "身份"]), MAX_IDENTITY) || undefined,
+      want: str(text(["want", "想要", "想要什么"])) || undefined,
+      redLine: str(text(["redLine", "red_line", "底线"])) || undefined,
+      refusal: str(text(["refusal", "拒绝方式"])) || undefined,
+      temper: temperRaw,
+      alias: str(text(["alias", "别称"]), 20) || undefined,
       from: promoted ? from : undefined,
     });
   }
@@ -659,12 +665,13 @@ export function buildOnstageBlock(
   const lines = chosen.map((p) => {
     const tier = tierOf(p);
     const parts: string[] = [];
-    parts.push(p.want ? `想的是${p.want}` : "有自己的盘算");
+    // R18：心思没补上就只写名字和档位，不写「有自己的盘算」这种空话
+    if (p.want) parts.push(`想的是${p.want}`);
     if (p.redLine) parts.push(`底线是${p.redLine}`);
     if (p.refusal) parts.push(`分歧时会${p.refusal}`);
     // 敌对 / 厌恶：写「他会拒绝、提条件」，另外附一句他要什么，留一条挽回的路
-    if (tier === "敌对" || tier === "厌恶") {
-      parts.push(p.want ? `他要的是${p.want}` : "他要的是自己的活路");
+    if ((tier === "敌对" || tier === "厌恶") && p.want) {
+      parts.push(`他要的是${p.want}`);
     }
     const st = states.find((s) => s.name === p.name);
     const address = st?.address || p.address;
@@ -673,7 +680,7 @@ export function buildOnstageBlock(
     if (address && address !== "你") parts.push(`称主角为「${address}」`);
     if (known.length > 0) parts.push(`已知：${known.join("；")}`);
     if (pending.length > 0) parts.push(`未决：${pending.join("；")}`);
-    return `- ${p.name}（${tier}）：${parts.join("；")}。`;
+    return parts.length > 0 ? `- ${p.name}（${tier}）：${parts.join("；")}。` : `- ${p.name}（${tier}）`;
   });
 
   // 在场的人之间的关系（只写两人都在场的）

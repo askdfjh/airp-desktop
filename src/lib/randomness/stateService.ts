@@ -136,6 +136,9 @@ export function buildStatePrompt(
   if (agendaPeople.length > 0) parts.push(`【议程名单】\n${agendaRoster || "（无）"}`);
   parts.push(`【最近正文】\n${recentText}`);
   parts.push(
+    "键名必须原样使用英文：states、people、bonds、agenda，不要翻译，不要加 Markdown 代码块。",
+  );
+  parts.push(
     '只输出形如 {"角色id":{"known":["…"]},"people":[{"name":"…"}],"bonds":[{"name":"…","delta":3,"reason":"…","quote":"…"}],"agenda":[{"name":"…","move":"…","interfered":false}]} 的 JSON（用不到的部分可以不写）。',
   );
   return { system, user: parts.join("\n\n") };
@@ -173,6 +176,19 @@ export interface AgendaRequest {
   rivals?: readonly string[];
 }
 
+/** R17：解析失败 / 缺键要看得见——写进 PeopleState.rejected（调试导出里能查到） */
+function withParseFailures(state: PeopleState, errors: readonly string[], turn: number): PeopleState {
+  const fails = errors
+    .filter((e) => /解析失败|缺少 .*数组|没有找到 JSON|结果不是对象|空结果/.test(e))
+    .slice(0, 3);
+  if (fails.length === 0) return state;
+  const rejected = [
+    ...(state.rejected ?? []),
+    ...fails.map((reason) => ({ turn, name: "（解析）", delta: 0, reason: `解析失败：${reason}`, why: reason })),
+  ].slice(-40);
+  return { ...state, rejected };
+}
+
 export async function refreshCharacterStates(params: {
   states: readonly CharacterState[];
   recentText: string;
@@ -199,6 +215,7 @@ export async function refreshCharacterStates(params: {
         castNames: params.agenda.castNames ?? [],
         phase: params.agenda.phase,
         rivals: params.agenda.rivals ?? [],
+        turn: params.agenda.turn,
       })
     : [];
   if (
@@ -299,6 +316,15 @@ export async function refreshCharacterStates(params: {
     if (advanced.moved.length > 0) {
       nextPeople = { ...nextPeople, people: advanced.people };
       agenda = advanced.moved;
+      await params.savePeople?.(nextPeople);
+    }
+  }
+
+  // R17：解析失败 / 缺键写进 rejected，别让整条链路静默失效
+  if (nextPeople) {
+    const marked = withParseFailures(nextPeople, parsed.errors, params.bond?.turn ?? params.turn ?? 0);
+    if (marked !== nextPeople) {
+      nextPeople = marked;
       await params.savePeople?.(nextPeople);
     }
   }

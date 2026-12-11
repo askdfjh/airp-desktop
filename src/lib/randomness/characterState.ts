@@ -1,6 +1,8 @@
 // 角色状态：只存"会变的东西"（称呼、态度、已知、未决），不存口癖。
 // 每轮注入一段覆盖式锚点，长对话里角色才不会越聊越不像。
 
+import { pickKey } from "../jsonPick.ts";
+
 export interface CharacterState {
   cardId: string;
   name: string;
@@ -75,22 +77,36 @@ export function parseStateDiff(raw: string, knownCardIds: readonly string[]): Pa
   }
   if (typeof parsed !== "object" || parsed === null) return { diffs, errors: ["结果不是对象"] };
 
-  for (const [cardId, value] of Object.entries(parsed as Record<string, unknown>)) {
-    // 同一份 JSON 里还带着 people（心思补全），不是角色状态，跳过
-    if (cardId === "people") continue;
+  // R17：模型可能把 states 写成「角色状态」；没有容器时按旧格式（顶层就是 id → 字段）解析
+  const container = pickKey(parsed, ["states", "角色状态", "状态"]);
+  const entries: Array<[string, unknown]> =
+    container && typeof container === "object" && !Array.isArray(container)
+      ? Object.entries(container as Record<string, unknown>)
+      : Object.entries(parsed as Record<string, unknown>);
+  const skip = new Set([
+    "people", "人物补全", "人物", "补全",
+    "bonds", "关系变化", "关系", "好感变化", "bond",
+    "agenda", "议程", "幕后动向", "动向",
+    "states", "角色状态", "状态",
+  ]);
+
+  for (const [cardId, value] of entries) {
+    // 同一份 JSON 里还带着 people / bonds / agenda，不是角色状态，跳过
+    if (skip.has(cardId)) continue;
     if (!knownCardIds.includes(cardId)) {
       errors.push(`未知角色：${cardId}`);
       continue;
     }
-    if (typeof value !== "object" || value === null) {
+    if (typeof value !== "object" || value === null || Array.isArray(value)) {
       errors.push(`${cardId} 的状态不是对象`);
       continue;
     }
     const record = value as Record<string, unknown>;
+    const address = pickKey(record, ["address", "称呼"]);
     diffs[cardId] = {
-      address: typeof record.address === "string" ? record.address : undefined,
-      known: cleanList(record.known),
-      pending: cleanList(record.pending),
+      address: typeof address === "string" ? address : undefined,
+      known: cleanList(pickKey(record, ["known", "已知"])),
+      pending: cleanList(pickKey(record, ["pending", "未决"])),
     };
   }
   return { diffs, errors };

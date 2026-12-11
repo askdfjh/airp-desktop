@@ -4,11 +4,15 @@
 import type { Person, PersonAgenda } from "@/types";
 import type { Phase } from "./pacing";
 import { TIERS, tierOf } from "./people";
+import { pickArray, pickKey } from "./jsonPick.ts";
 
 export const MAX_AGENDAS = 3;
 export const AGENDA_STEPS = ["试探口风", "施压逼人", "收网兑现"];
 const MAX_MOVE = 40;
 const MAX_LINE = 60;
+/** 模型拿来凑数的空动向（实测出现过「未提及。」「本轮未出场，未行动。」）：
+ *  整句只由「未 / 没 / 无 + 出场、行动、提及…」这类词组成，才算空话。 */
+const EMPTY_MOVE_RE = /^(?=.*(?:未|没|无))[本轮到未提及出场身行动没动静无，,。.、；;\s]{1,16}$/;
 
 /** 每个阶段两次推进之间至少隔几轮；熟悉 / 收束不推进 */
 const CADENCE: Record<Phase, number> = { familiar: 3, rise: 3, climax: 2, resolve: 3 };
@@ -35,13 +39,14 @@ export function defaultAgenda(person: Person): PersonAgenda {
  */
 export function pickAgendaNames(
   people: readonly Person[],
-  opts: { castNames?: readonly string[]; phase: Phase; rivals?: readonly string[] },
+  opts: { castNames?: readonly string[]; phase: Phase; rivals?: readonly string[]; turn?: number },
 ): string[] {
   if (!canAdvance(opts.phase)) return [];
   const cast = opts.castNames ?? [];
   const rivals = opts.rivals ?? [];
-  const scored = people
-    .filter((p) => p.name && !cast.includes(p.name))
+  const turn = opts.turn ?? 0;
+  const eligible = people.filter((p) => p.name && !cast.includes(p.name));
+  const scored = eligible
     .map((p) => {
       const tier = TIERS.indexOf(tierOf(p));
       const rival = rivals.includes(p.name);
@@ -51,7 +56,19 @@ export function pickAgendaNames(
     })
     .filter((x) => x.score > 0)
     .sort((a, b) => b.score - a.score);
-  return scored.slice(0, MAX_AGENDAS).map((x) => x.p.name);
+  const picked = scored.slice(0, MAX_AGENDAS).map((x) => x.p.name);
+  // R19：候选不够 3 个时，按「最近 10 轮出场过」补足；有 want 的优先，其次按最近出场排序。
+  // 只在有轮次信息时补，避免拿过期人物凑数。
+  if (picked.length < MAX_AGENDAS && turn > 0) {
+    const fillers = eligible
+      .filter((p) => !picked.includes(p.name) && p.lastSeenTurn > 0 && turn - p.lastSeenTurn <= 10)
+      .sort((a, b) => (b.want ? 1 : 0) - (a.want ? 1 : 0) || b.lastSeenTurn - a.lastSeenTurn);
+    for (const p of fillers) {
+      if (picked.length >= MAX_AGENDAS) break;
+      picked.push(p.name);
+    }
+  }
+  return picked;
 }
 
 export interface AgendaMove {
@@ -60,8 +77,7 @@ export interface AgendaMove {
   interfered?: boolean;
 }
 
-/** 模型给的一句动向（`{"agenda":[{"name":"…","move":"…","interfered":false}]}`） */
-export function parseAgendaMoves(raw: string): { moves: AgendaMove[]; errors: string[] } {
+/** 模型给的一句动向（`{"agenda":[{"name":"…","move":"…","interfered":false}]}`） */export function parseAgendaMoves(raw: string): { moves: AgendaMove[]; errors: string[] } {
   const errors: string[] = [];
   if (!raw) return { moves: [], errors: ["空结果"] };
   const cleaned = raw.replace(/```(?:json)?/gi, "").trim();
@@ -75,16 +91,21 @@ export function parseAgendaMoves(raw: string): { moves: AgendaMove[]; errors: st
     return { moves: [], errors: [`JSON 解析失败：${(error as Error).message}`] };
   }
   if (!parsed || typeof parsed !== "object") return { moves: [], errors: ["结果不是对象"] };
-  const list = (parsed as Record<string, unknown>).agenda;
-  if (!Array.isArray(list)) return { moves: [], errors: ["缺少 agenda 数组"] };
+  const list = pickArray(parsed, ["agenda", "议程", "幕后动向", "动向"]);
+  if (!list) return { moves: [], errors: ["缺少 agenda 数组"] };
   const moves: AgendaMove[] = [];
   for (const item of list) {
     if (!item || typeof item !== "object") continue;
     const r = item as Record<string, unknown>;
-    const name = typeof r.name === "string" ? r.name.trim() : "";
-    const move = typeof r.move === "string" ? r.move.trim().replace(/\s+/g, " ").slice(0, MAX_MOVE) : "";
+    const rawName = pickKey(r, ["name", "名字", "人物"]);
+    const rawMove = pickKey(r, ["move", "动向", "行动", "做了什么"]);
+    const name = typeof rawName === "string" ? rawName.trim() : "";
+    const move = typeof rawMove === "string" ? rawMove.trim().replace(/\s+/g, " ").slice(0, MAX_MOVE) : "";
     if (!name || !move) continue;
-    moves.push({ name, move, interfered: r.interfered === true });
+    // 模型常拿「未提及。／本轮未出场，未行动。」凑数，这种动向不算推进
+    if (EMPTY_MOVE_RE.test(move)) continue;
+    const rawInterfered = pickKey(r, ["interfered", "插手", "干预"]);
+    moves.push({ name, move, interfered: rawInterfered === true });
   }
   return { moves, errors };
 }
@@ -110,7 +131,7 @@ export interface AgendaAdvanceResult {
  */
 export function advanceAgendas(input: AgendaAdvanceInput): AgendaAdvanceResult {
   const { phase, turn, moves } = input;
-  const names = pickAgendaNames(input.people, { castNames: input.castNames, phase, rivals: input.rivals });
+  const names = pickAgendaNames(input.people, { castNames: input.castNames, phase, rivals: input.rivals, turn });
   if (names.length === 0) return { people: [...input.people], moved: [] };
   const byName = new Map(moves.map((m) => [m.name, m]));
   const interval = CADENCE[phase];

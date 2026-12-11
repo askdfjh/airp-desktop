@@ -1,8 +1,9 @@
 // 关系记账（N2 第 2 节）：模型只提议，程序按规则决定收不收。
 // 分数 score = Σ mods.delta（−100～+100，基线 0），对外只给档位和最近的理由，不给分数。
 
-import type { PeopleState, Person, PersonTier } from "@/types";
+import { pickArray, pickKey } from "./jsonPick.ts";
 import { TIERS, personScore, tierFromScore, tierOf } from "@/lib/people";
+import type { PeopleState, Person, PersonTier } from "@/types";
 
 export const POSITIVE_CAP = 5;
 export const EASY_CAP = 8;
@@ -65,15 +66,18 @@ export function parseBondProposals(raw: string, knownNames: readonly string[]): 
     return { proposals, errors: [`JSON 解析失败：${(error as Error).message}`] };
   }
   if (!parsed || typeof parsed !== "object") return { proposals, errors: ["结果不是对象"] };
-  const list = (parsed as Record<string, unknown>).bonds;
-  if (!Array.isArray(list)) return { proposals, errors: ["缺少 bonds 数组"] };
+  const list = pickArray(parsed, ["bonds", "关系变化", "关系", "好感变化", "bond"]);
+  if (!list) return { proposals, errors: ["缺少 bonds 数组"] };
   for (const item of list) {
     if (!item || typeof item !== "object") continue;
     const r = item as Record<string, unknown>;
-    const name = typeof r.name === "string" ? r.name.trim() : "";
-    const delta = typeof r.delta === "number" ? r.delta : Number(r.delta);
-    const reason = typeof r.reason === "string" ? r.reason.trim().slice(0, 40) : "";
-    const quote = typeof r.quote === "string" ? r.quote.trim().slice(0, 120) : "";
+    const name = typeof pickKey(r, ["name", "名字", "人物"]) === "string" ? String(pickKey(r, ["name", "名字", "人物"])).trim() : "";
+    const rawDelta = pickKey(r, ["delta", "变化", "分数"]);
+    const delta = typeof rawDelta === "number" ? rawDelta : Number(rawDelta);
+    const rawReason = pickKey(r, ["reason", "理由", "原因"]);
+    const reason = typeof rawReason === "string" ? rawReason.trim().slice(0, 40) : "";
+    const rawQuote = pickKey(r, ["quote", "原句", "引用"]);
+    const quote = typeof rawQuote === "string" ? rawQuote.trim().slice(0, 120) : "";
     if (!name) continue;
     if (!knownNames.includes(name)) {
       errors.push(`未知人物：${name}`);
@@ -87,13 +91,15 @@ export function parseBondProposals(raw: string, knownNames: readonly string[]): 
       errors.push(`${name} 缺 reason`);
       continue;
     }
+    const rawKind = pickKey(r, ["kind", "类型"]);
+    const rawKey = pickKey(r, ["key", "关键事"]);
     proposals.push({
       name,
       delta,
       reason,
       quote,
-      kind: typeof r.kind === "string" ? r.kind : undefined,
-      key: r.key === true,
+      kind: typeof rawKind === "string" ? rawKind : undefined,
+      key: rawKey === true,
     });
   }
   return { proposals, errors };
@@ -322,7 +328,8 @@ export function buildBondPrompt(people: readonly Person[], castNames: readonly s
 3. delta 为 −25～+8 的整数：明确帮忙 / 让步 / 交底记 +2～+5；只是说好话、恭维记 +1 并标 kind="words"；被冒犯 / 被拒绝 / 被欺骗记 −5～−25。
 4. 只有替对方扛下罪名、救命、挡刀、交底秘密这类分量足够的事才标 key=true；指路、递水、说句好话都不算。
 5. quote 必须从下面正文里原样摘一句（能对得上，且不短于 10 个字），不许改写或编造。
-6. 只记这一段发生的变化，不重复上一段已经记过的事。`;
+6. 只记这一段发生的变化，不重复上一段已经记过的事。
+7. 键名必须原样使用英文：bonds、name、delta、reason、quote、kind、key，不要翻译，不要加 Markdown 代码块。`;
   const user = `【人物名单】\n${roster || "（无）"}\n\n【这一段正文】\n${recentText}\n\n只输出 JSON。`;
   return { system, user };
 }
