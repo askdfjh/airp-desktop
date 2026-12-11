@@ -1922,6 +1922,9 @@ body {
 .nx-person-tiers button { padding: 2px 8px; font-size: 11px; }
 .nx-person-record { display: flex; flex-direction: column; gap: 4px; padding: 8px 10px; border: 1px dashed var(--nr-line); border-radius: 10px; font-size: 11.5px; line-height: 1.6; color: var(--nr-ink-3); }
 .nx-person-del { margin-top: 2px; color: #b4553f; }
+.nx-person-edges { display: flex; flex-direction: column; gap: 2px; }
+.nx-person-edge { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 11.5px; color: var(--nr-ink-3); }
+.nx-person-edge button { width: 20px; height: 20px; padding: 0; color: var(--nr-ink-3); }
 .nx-world-card { padding: 14px; border: 1px solid var(--nr-line-soft); border-radius: 14px; background: var(--nr-surface); }
 .nx-world-name { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; font-family: var(--nr-serif); font-size: 14px; font-weight: 600; color: var(--seed-fg); }
 .nx-world-desc { margin: 0; font-size: 12px; line-height: 1.7; color: var(--nr-ink-3); }

@@ -499,6 +499,43 @@ export function unlockPersonField(people: readonly Person[], name: string, field
   });
 }
 
+// ===== 人物关系手动编辑（N2 第 6 节） =====
+
+function lockEdges(people: readonly Person[], names: readonly string[]): Person[] {
+  return people.map((p) =>
+    names.includes(p.name) ? { ...p, locked: Array.from(new Set([...(p.locked ?? []), "edges" as const])) } : p,
+  );
+}
+
+/** 手动加 / 改一条人物关系：同一对（不分方向）覆盖标签，并锁住双方的 edges */
+export function upsertEdge(
+  state: PeopleState,
+  input: { a: string; b: string; label: string; note?: string },
+  turn = 0,
+): PeopleState {
+  const a = input.a.trim();
+  const b = input.b.trim();
+  const label = input.label.trim().slice(0, 30);
+  if (!a || !b || a === b || !label) return state;
+  const note = (input.note ?? "").trim().slice(0, 60);
+  const exists = state.edges.find((e) => (e.a === a && e.b === b) || (e.a === b && e.b === a));
+  const edge = exists
+    ? { ...exists, label, note, turn: exists.turn || turn }
+    : { a, b, label, note, turn };
+  const edges = exists
+    ? state.edges.map((e) => (e === exists ? edge : e))
+    : [...state.edges, edge];
+  return { ...state, edges, people: lockEdges(state.people, [a, b]) };
+}
+
+/** 手动删一条人物关系（两个方向都删） */
+export function removeEdge(state: PeopleState, a: string, b: string): PeopleState {
+  return {
+    ...state,
+    edges: state.edges.filter((e) => !((e.a === a && e.b === b) || (e.a === b && e.b === a))),
+  };
+}
+
 /** 删人物：名字进 dropped，本卷不再自动收 */
 export function dropPerson(people: readonly Person[], dropped: readonly string[], name: string): { people: Person[]; dropped: string[] } {
   const target = people.find((p) => p.name === name);

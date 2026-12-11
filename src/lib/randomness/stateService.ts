@@ -5,6 +5,8 @@
 import { applyStateDiff, parseStateDiff, type CharacterState } from "./characterState.ts";
 import { applyMindFill, parseMindFill, resetCompliance, tierOf, type MindFill } from "@/lib/people";
 import { applyBondProposals, parseBondProposals } from "@/lib/bond";
+import { advanceAgendas, parseAgendaMoves, pickAgendaNames } from "@/lib/offstage";
+import type { Phase } from "@/lib/pacing";
 import type { PeopleState, Person } from "@/types";
 
 export interface StatePrompt {
@@ -22,6 +24,8 @@ export interface StatePromptOptions {
   promote?: readonly string[];
   /** 要评关系的人（这一段出场的人） */
   bondNames?: readonly string[];
+  /** 这一轮要写幕后动向的人（议程，N2 第 4 节） */
+  agendaNames?: readonly string[];
 }
 
 export function buildStatePrompt(
@@ -36,15 +40,20 @@ export function buildStatePrompt(
     .map((name) => people.find((p) => p.name === name || p.aliases.includes(name)))
     .filter((p): p is Person => !!p)
     .slice(0, 5);
+  const agendaPeople = (opts.agendaNames ?? [])
+    .map((name) => people.find((p) => p.name === name))
+    .filter((p): p is Person => !!p)
+    .slice(0, 3);
 
   const rules: string[] = [
     "1. states 的 key 必须是给定的角色 id，不得新增角色；只记录本轮之后发生变化的字段，没变化就不要写。",
     "2. states 字段只能是：address（对 {{user}} 的称呼）、known（已知事实数组）、pending（未决之事数组）。不许写「态度」。",
     "3. known 最多 3 条、pending 最多 2 条，每条不超过 40 字。",
   ];
+  let ruleNo = 4;
   if (mind.length > 0 || promote.length > 0) {
     rules.push(
-      "4. people 只写给定人物名单里缺字段的人，只补缺的，已有的不要重写：" +
+      `${ruleNo++}. people 只写给定人物名单里缺字段的人，只补缺的，已有的不要重写：` +
         '{"people":[{"name":"…","identity":"…","want":"…","redLine":"…","refusal":"…","temper":"easy/normal/hard"}]}；' +
         "身份一句话（职业 / 位置 / 靠什么活，30 字内）；want 是他自己想要的（保住位置、还清债、找到人），不是「想和主角好」；" +
         "redLine 是他不会越过的底线；refusal 是意见不同时怎么拒绝（拒答 / 反问 / 提条件 / 冷处理）；temper 是好亲近程度。" +
@@ -53,14 +62,22 @@ export function buildStatePrompt(
   }
   if (bondPeople.length > 0) {
     rules.push(
-      "5. bonds 只评给定关系名单里、这一段真的和 {{user}} 有来往的人，没来往就不要写：" +
-        '{"bonds":[{"name":"…","delta":整数,"reason":"不超过 12 字","quote":"正文原句","kind":"act/words"}]}；' +
+      `${ruleNo++}. bonds 只评给定关系名单里、这一段真的和 {{user}} 有来往的人，没来往就不要写：` +
+        '{"bonds":[{"name":"…","delta":整数,"reason":"不超过 12 字","quote":"正文原句","kind":"act/words","key":false}]}；' +
         "delta 为 −25～+8 的整数：明确帮忙 / 让步 / 交底记 +2～+5；只是说好话、恭维记 +1 并标 kind=\"words\"；" +
-        "被冒犯 / 被拒绝 / 被欺骗记 −5～−25。quote 必须从下面的正文里原样摘一句（能对得上），不许改写或编造；" +
+        "被冒犯 / 被拒绝 / 被欺骗记 −5～−25。只有替对方扛下罪名、救命、挡刀、交底秘密这类分量足够的事才标 key=true，" +
+        "指路、递水、说句好话都不算；quote 必须从下面的正文里原样摘一句（能对得上，且不短于 10 个字），不许改写或编造；" +
         "只记这一段发生的变化，不重复上一段已经记过的事。",
     );
   }
-  rules.push(`${bondPeople.length > 0 ? 6 : 5}. 禁止记录口癖、外貌、说话风格、比喻。`);
+  if (agendaPeople.length > 0) {
+    rules.push(
+      `${ruleNo++}. agenda 只给议程名单里的人各写一句他这一段在背后做了什么（不超过 30 字、第三人称、不写心理活动、` +
+        '不写「他想和主角好」），并判断主角有没有插手：{"agenda":[{"name":"…","move":"…","interfered":false}]}；' +
+        "没提到的人就不要写；主角这一段没碰到他，interfered 写 false。",
+    );
+  }
+  rules.push(`${ruleNo}. 禁止记录口癖、外貌、说话风格、比喻。`);
   const system = `你是角色状态记录器。只输出一个 JSON 对象，不要任何解释。\n规则：\n${rules.join("\n")}`;
 
   const roster = states
@@ -100,13 +117,27 @@ export function buildStatePrompt(
       ? `\n这些是没有名字的常客，请给他起一个符合身份的称呼（如「保温杯大姐」→「刘姐」），并在 from 里写回原描述：${promote.join("、")}`
       : "";
 
+  const agendaRoster = agendaPeople
+    .map((p) => {
+      const bits = [`名字=${p.name}`];
+      if (p.identity) bits.push(`身份=${p.identity}`);
+      const goal = p.agenda?.goal || p.want;
+      if (goal) bits.push(`想要=${goal}`);
+      if (p.agenda && p.agenda.filled > 0) bits.push(`已经走到第 ${p.agenda.filled} 步`);
+      return `- ${bits.join("；")}`;
+    })
+    .join("\n");
+
   const parts = [
     `【角色现状】\n${roster || "（无）"}`,
     `【人物名单】\n${mindRoster || "（无）"}${promoteLine}`,
   ];
   if (bondPeople.length > 0) parts.push(`【关系名单】\n${bondRoster || "（无）"}`);
+  if (agendaPeople.length > 0) parts.push(`【议程名单】\n${agendaRoster || "（无）"}`);
   parts.push(`【最近正文】\n${recentText}`);
-  parts.push('只输出形如 {"角色id":{"known":["…"]},"people":[{"name":"…"}],"bonds":[{"name":"…","delta":3,"reason":"…","quote":"…"}]} 的 JSON（用不到的部分可以不写）。');
+  parts.push(
+    '只输出形如 {"角色id":{"known":["…"]},"people":[{"name":"…"}],"bonds":[{"name":"…","delta":3,"reason":"…","quote":"…"}],"agenda":[{"name":"…","move":"…","interfered":false}]} 的 JSON（用不到的部分可以不写）。',
+  );
   return { system, user: parts.join("\n\n") };
 }
 
@@ -123,6 +154,8 @@ export interface RefreshResult {
     accepted: Array<{ name: string; delta: number; reason: string }>;
     rejected: Array<{ name: string; delta: number; reason: string; why: string }>;
   };
+  /** 这一轮真的推进了的议程（N2 第 4 节，注入用） */
+  agenda?: Array<{ name: string; line: string }>;
 }
 
 /** 关系提议需要的上下文：这一段出场的人 + 最近 6 轮正文（校验 quote）+ 轮次 */
@@ -130,6 +163,14 @@ export interface BondRequest {
   castNames: readonly string[];
   text: string;
   turn: number;
+}
+
+/** 议程推进需要的上下文：阶段 / 轮次 / 台前的人 / 卷纲对手 */
+export interface AgendaRequest {
+  phase: Phase;
+  turn: number;
+  castNames?: readonly string[];
+  rivals?: readonly string[];
 }
 
 export async function refreshCharacterStates(params: {
@@ -140,6 +181,8 @@ export async function refreshCharacterStates(params: {
   promote?: readonly string[];
   /** N2 第 2 节：每 3 轮顺带要一份关系提议 */
   bond?: BondRequest;
+  /** N2 第 4 节：每 3 轮顺带推进一次议程（由程序控节奏） */
+  agenda?: AgendaRequest;
   turn?: number;
   complete: (system: string, user: string) => Promise<string>;
   save: (changed: CharacterState[]) => Promise<void>;
@@ -151,13 +194,27 @@ export async function refreshCharacterStates(params: {
   const bondNames = (params.bond?.castNames ?? []).filter((name) =>
     (peopleState?.people ?? []).some((p) => p.name === name || p.aliases.includes(name)),
   );
-  if (params.states.length === 0 && fills.length === 0 && promote.length === 0 && bondNames.length === 0) {
+  const agendaNames = peopleState && params.agenda
+    ? pickAgendaNames(peopleState.people, {
+        castNames: params.agenda.castNames ?? [],
+        phase: params.agenda.phase,
+        rivals: params.agenda.rivals ?? [],
+      })
+    : [];
+  if (
+    params.states.length === 0 &&
+    fills.length === 0 &&
+    promote.length === 0 &&
+    bondNames.length === 0 &&
+    agendaNames.length === 0
+  ) {
     return { states: [], changed: [], errors: [] };
   }
 
   const prompt = buildStatePrompt(params.states, params.recentText, peopleState?.people ?? [], {
     promote,
     bondNames,
+    agendaNames,
   });
   let raw = "";
   try {
@@ -226,5 +283,25 @@ export async function refreshCharacterStates(params: {
     }
   }
 
-  return { states: next, changed, errors: parsed.errors, people: nextPeople, filled, promoted, bonds };
+  // 议程（N2 第 4 节）：模型只给一句动向 + 有没有被插手，推不推进由程序按阶段 / 间隔决定
+  let agenda: RefreshResult["agenda"];
+  if (nextPeople && params.agenda && agendaNames.length > 0) {
+    const parsedAgenda = parseAgendaMoves(raw);
+    parsed.errors.push(...parsedAgenda.errors);
+    const advanced = advanceAgendas({
+      people: nextPeople.people,
+      castNames: params.agenda.castNames ?? [],
+      phase: params.agenda.phase,
+      turn: params.agenda.turn,
+      rivals: params.agenda.rivals ?? [],
+      moves: parsedAgenda.moves,
+    });
+    if (advanced.moved.length > 0) {
+      nextPeople = { ...nextPeople, people: advanced.people };
+      agenda = advanced.moved;
+      await params.savePeople?.(nextPeople);
+    }
+  }
+
+  return { states: next, changed, errors: parsed.errors, people: nextPeople, filled, promoted, bonds, agenda };
 }

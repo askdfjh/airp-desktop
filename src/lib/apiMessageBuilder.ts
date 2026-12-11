@@ -12,6 +12,7 @@ import { useSessionStore } from "@/stores/sessionStore";
 import { useUIStore } from "@/stores/uiStore";
 import { buildAnchorBlock } from "@/lib/randomness/characterState";
 import { buildOnstageBlock, normalizePeople } from "@/lib/people";
+import { buildOffstageLines } from "@/lib/offstage";
 import { splitCastPersons } from "@/lib/castWatch";
 import { buildStageAnchor, type StageState } from "@/lib/randomness/stageState";
 import { buildWorldContextSplit } from "@/lib/worldBookEngine";
@@ -362,7 +363,15 @@ export function buildApiMessageList(input: ApiMessageInput): ApiMessage[] {
       }
     }
   }
-  // 上一轮被判为复读：本轮追加一条换表达的约束（用完即清）
+  // N2 第 4 节：【幕后动向】只给最近两轮真的推进过、没被判定安静的人（最多 2 条）
+  if (useOnstage && peopleState && useUIStore.getState().peopleOn) {
+    const rounds = session?.pacing?.rounds ?? [];
+    const lastTurn = rounds[rounds.length - 1]?.turn ?? 0;
+    const lines = buildOffstageLines(peopleState.people, lastTurn);
+    if (lines.length > 0) {
+      hintItems.push({ key: "offstage", priority: 2.5, text: `【幕后动向】\n${lines.join("\n")}` });
+    }
+  }
   if (input.antiRepeat) {
     hintItems.push({
       key: "antiRepeat",

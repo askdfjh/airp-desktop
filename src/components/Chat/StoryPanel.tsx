@@ -7,10 +7,12 @@ import {
   TIERS,
   dropPerson,
   normalizePeople,
+  removeEdge,
   setPersonIdentity,
   setPersonTier,
   tierOf,
   unlockPersonField,
+  upsertEdge,
 } from "@/lib/people";
 import { useWorldStore } from "@/stores/worldStore";
 import { useGenerationStore } from "@/stores/generationStore";
@@ -50,6 +52,10 @@ export function StoryPanel({
   const [castOpen, setCastOpen] = useState<string | null>(null);
   const [identityDraft, setIdentityDraft] = useState("");
   const [editingIdentity, setEditingIdentity] = useState<string | null>(null);
+  // 人物关系手动编辑（N2 第 6 节）
+  const [editingEdge, setEditingEdge] = useState<string | null>(null);
+  const [edgeTarget, setEdgeTarget] = useState("");
+  const [edgeLabel, setEdgeLabel] = useState("");
   // 显示会话自己的规则书（0.3.5：每个故事一套底座，不再跟随全局）
   const books = useWorldStore((s) => s.books);
   const globalBook = useWorldStore((s) => s.activeBook);
@@ -244,6 +250,7 @@ export function StoryPanel({
                   const open = castOpen === p.name;
                   const tierLocked = !!p.locked?.includes("tier");
                   const identityLocked = !!p.locked?.includes("identity");
+                  const edgesLocked = !!p.locked?.includes("edges");
                   const edges = peopleState.edges.filter((e) => e.a === p.name || e.b === p.name);
                   const records = [
                     ...p.mods
@@ -365,13 +372,85 @@ export function StoryPanel({
                             )}
                           </div>
                           {edges.length > 0 && (
+                            <div className="nx-person-edges">
+                              {edges.map((e) => (
+                                <div key={`${e.a}-${e.b}`} className="nx-person-edge">
+                                  <span>{e.a === p.name ? e.b : e.a}：{e.label}</span>
+                                  <button
+                                    type="button"
+                                    className="nx-iconbtn"
+                                    aria-label={`删除与${e.a === p.name ? e.b : e.a}的关系`}
+                                    onClick={() => savePeople(removeEdge(peopleState, e.a, e.b))}
+                                  >
+                                    <Trash2 size={11} />
+                                  </button>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                          {editingEdge === p.name ? (
+                            <div className="nx-person-row">
+                              <select
+                                className="nx-rename-input nx-person-input"
+                                value={edgeTarget}
+                                onChange={(ev) => setEdgeTarget(ev.target.value)}
+                              >
+                                <option value="">另一个人</option>
+                                {peopleState.people
+                                  .filter((x) => x.name !== p.name)
+                                  .map((x) => (
+                                    <option key={x.name} value={x.name}>{x.name}</option>
+                                  ))}
+                              </select>
+                              <input
+                                className="nx-rename-input nx-person-input"
+                                value={edgeLabel}
+                                onChange={(ev) => setEdgeLabel(ev.target.value)}
+                                placeholder="关系（旧仇 / 师徒）"
+                              />
+                              <button
+                                type="button"
+                                className="nx-link nx-person-act"
+                                onClick={() => {
+                                  if (!edgeTarget || !edgeLabel.trim()) return;
+                                  savePeople(upsertEdge(peopleState, { a: p.name, b: edgeTarget, label: edgeLabel }, (session.pacing?.rounds[session.pacing.rounds.length - 1]?.turn ?? messages.filter((m) => m.role === "user").length)));
+                                  setEditingEdge(null);
+                                  setEdgeTarget("");
+                                  setEdgeLabel("");
+                                }}
+                              >
+                                保存
+                              </button>
+                            </div>
+                          ) : (
                             <div className="nx-person-row">
                               <span className="nx-person-label">关系</span>
-                              <span className="nx-person-value">
-                                {edges
-                                  .map((e) => `${e.a === p.name ? e.b : e.a}：${e.label}${e.note ? `（${e.note}）` : ""}`)
-                                  .join("；")}
-                              </span>
+                              <button
+                                type="button"
+                                className="nx-link nx-person-act"
+                                onClick={() => {
+                                  setEditingEdge(p.name);
+                                  setEdgeTarget("");
+                                  setEdgeLabel("");
+                                }}
+                              >
+                                加关系
+                              </button>
+                              {edgesLocked && (
+                                <button
+                                  type="button"
+                                  className="nx-iconbtn nx-person-lock"
+                                  aria-label="解锁关系"
+                                  onClick={() =>
+                                    savePeople({
+                                      ...peopleState,
+                                      people: unlockPersonField(peopleState.people, p.name, "edges"),
+                                    })
+                                  }
+                                >
+                                  <Lock size={12} />
+                                </button>
+                              )}
                             </div>
                           )}
                           {records.length > 0 && (

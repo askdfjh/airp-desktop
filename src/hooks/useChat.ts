@@ -42,6 +42,7 @@ import { normalizePacing, volumeBudget, volumeProgress } from "@/lib/pacing";
 import { beginTurn, finishTurn } from "@/lib/director";
 import { splitCastNames, splitCastPersons, isGenericName } from "@/lib/castWatch";
 import { decayBonds } from "@/lib/bond";
+import { stripOffstageLeak } from "@/lib/offstage";
 import { collectPeople, emptyPeople, migrateCharacterStates, normalizePeople, pickComplianceCard, trackExtras, updateToward } from "@/lib/people";
 
 const MAX_TOOL_ROUNDS = 3;
@@ -897,6 +898,15 @@ export function useChat() {
               return;
             }
 
+            // N2 第 4 节：正文里泄露「【幕后动向】」整行清掉，记一条日志
+            {
+              const cleaned = stripOffstageLeak(finalContent);
+              if (cleaned.stripped.length > 0) {
+                console.warn(`[offstage] 正文泄露幕后动向，已清掉 ${cleaned.stripped.length} 行`);
+                finalContent = cleaned.text;
+              }
+            }
+
             await persistMessageWrite(`message:${placeholderMsg.id}`, () => updateMessageContent(placeholderMsg.id, finalContent), "useChat:saveContent");
             if (finalThinking) await persistMessageWrite(`message:${placeholderMsg.id}`, () => updateMessageThinking(placeholderMsg.id, finalThinking), "useChat:saveThinking");
             // 反重复：与最近两条助手回复的 4-gram 重合过高 → 下一轮追加换表达约束
@@ -919,6 +929,7 @@ export function useChat() {
                 ? normalizePeople(cur3?.people)
                 : emptyPeople();
               const rounds3 = normalizePacing(cur3?.pacing, { volume: cur3?.chainIndex ?? 1 }).rounds;
+              const pacing3 = normalizePacing(cur3?.pacing, { volume: cur3?.chainIndex ?? 1 });
               const turn3 = Math.max(1, rounds3[rounds3.length - 1]?.turn ?? 1);
               // 升格候选：同一泛称 3 轮里反复出现、且已有台词（在 extras 里够 3 次）
               const promote = Object.entries(peopleState.extraWatch ?? {})
@@ -970,6 +981,11 @@ export function useChat() {
                 bond:
                   decayed.people.length > 0 && bondCast.length > 0
                     ? { castNames: bondCast, text: bondText, turn: turn3 }
+                    : undefined,
+                // N2 第 4 节：议程推进（程序控节奏，模型只给一句动向）
+                agenda:
+                  decayed.people.length > 0 && useUIStore.getState().peopleOn
+                    ? { phase: pacing3.phase, turn: turn3, castNames: bondCast }
                     : undefined,
                 turn: turn3,
                 savePeople: async (nextPeople) => {

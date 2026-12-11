@@ -1,0 +1,181 @@
+// 议程（N2 第 4 节，原幕后动向）：人物私下推进的目标由程序控节奏，模型只写一句动向，
+// 并判断主角有没有插手。纯函数，不碰 store / DB，方便单测。
+
+import type { Person, PersonAgenda } from "@/types";
+import type { Phase } from "./pacing";
+import { TIERS, tierOf } from "./people";
+
+export const MAX_AGENDAS = 3;
+export const AGENDA_STEPS = ["试探口风", "施压逼人", "收网兑现"];
+const MAX_MOVE = 40;
+const MAX_LINE = 60;
+
+/** 每个阶段两次推进之间至少隔几轮；熟悉 / 收束不推进 */
+const CADENCE: Record<Phase, number> = { familiar: 3, rise: 3, climax: 2, resolve: 3 };
+
+/** 熟悉阶段与收束阶段一律不推进、不浮出 */
+export function canAdvance(phase: Phase): boolean {
+  return phase === "rise" || phase === "climax";
+}
+
+export function defaultAgenda(person: Person): PersonAgenda {
+  return {
+    goal: person.want || "保住自己的位置",
+    steps: [...AGENDA_STEPS],
+    filled: 0,
+    lastMove: "",
+    lastMoveTurn: 0,
+    quiet: false,
+  };
+}
+
+/**
+ * 挑这一卷能同时拥有议程的人：最多 3 个，优先本卷对手（卷纲）、其次「戒备」以下，
+ * 再其次已经有议程的；这一段在台前的人（castNames）不选。
+ */
+export function pickAgendaNames(
+  people: readonly Person[],
+  opts: { castNames?: readonly string[]; phase: Phase; rivals?: readonly string[] },
+): string[] {
+  if (!canAdvance(opts.phase)) return [];
+  const cast = opts.castNames ?? [];
+  const rivals = opts.rivals ?? [];
+  const scored = people
+    .filter((p) => p.name && !cast.includes(p.name))
+    .map((p) => {
+      const tier = TIERS.indexOf(tierOf(p));
+      const rival = rivals.includes(p.name);
+      const low = tier <= TIERS.indexOf("戒备");
+      const score = (rival ? 100 : 0) + (low ? 50 : 0) + (p.agenda ? 20 : 0) + (p.want ? 5 : 0);
+      return { p, score };
+    })
+    .filter((x) => x.score > 0)
+    .sort((a, b) => b.score - a.score);
+  return scored.slice(0, MAX_AGENDAS).map((x) => x.p.name);
+}
+
+export interface AgendaMove {
+  name: string;
+  move: string;
+  interfered?: boolean;
+}
+
+/** 模型给的一句动向（`{"agenda":[{"name":"…","move":"…","interfered":false}]}`） */
+export function parseAgendaMoves(raw: string): { moves: AgendaMove[]; errors: string[] } {
+  const errors: string[] = [];
+  if (!raw) return { moves: [], errors: ["空结果"] };
+  const cleaned = raw.replace(/```(?:json)?/gi, "").trim();
+  const start = cleaned.indexOf("{");
+  const end = cleaned.lastIndexOf("}");
+  if (start === -1 || end <= start) return { moves: [], errors: ["没有找到 JSON 对象"] };
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(cleaned.slice(start, end + 1));
+  } catch (error) {
+    return { moves: [], errors: [`JSON 解析失败：${(error as Error).message}`] };
+  }
+  if (!parsed || typeof parsed !== "object") return { moves: [], errors: ["结果不是对象"] };
+  const list = (parsed as Record<string, unknown>).agenda;
+  if (!Array.isArray(list)) return { moves: [], errors: ["缺少 agenda 数组"] };
+  const moves: AgendaMove[] = [];
+  for (const item of list) {
+    if (!item || typeof item !== "object") continue;
+    const r = item as Record<string, unknown>;
+    const name = typeof r.name === "string" ? r.name.trim() : "";
+    const move = typeof r.move === "string" ? r.move.trim().replace(/\s+/g, " ").slice(0, MAX_MOVE) : "";
+    if (!name || !move) continue;
+    moves.push({ name, move, interfered: r.interfered === true });
+  }
+  return { moves, errors };
+}
+
+export interface AgendaAdvanceInput {
+  people: readonly Person[];
+  castNames?: readonly string[];
+  phase: Phase;
+  turn: number;
+  rivals?: readonly string[];
+  moves: readonly AgendaMove[];
+}
+
+export interface AgendaAdvanceResult {
+  people: Person[];
+  /** 这一轮真的推进了的人（注入 1～2 条） */
+  moved: Array<{ name: string; line: string }>;
+}
+
+/**
+ * 程序决定推不推进：熟悉 / 收束不动；上行、高潮按间隔 + 每轮最多 1 个；
+ * 台前的人不推进；模型说主角插手了就退一格；走到最后一步标记 surfaced。
+ */
+export function advanceAgendas(input: AgendaAdvanceInput): AgendaAdvanceResult {
+  const { phase, turn, moves } = input;
+  const names = pickAgendaNames(input.people, { castNames: input.castNames, phase, rivals: input.rivals });
+  if (names.length === 0) return { people: [...input.people], moved: [] };
+  const byName = new Map(moves.map((m) => [m.name, m]));
+  const interval = CADENCE[phase];
+  let budget = 1;
+  const moved: AgendaAdvanceResult["moved"] = [];
+  const people = input.people.map((p) => {
+    if (!names.includes(p.name)) return p;
+    const agenda = p.agenda ?? defaultAgenda(p);
+    const ready = agenda.lastMoveTurn === 0 || turn - agenda.lastMoveTurn >= interval;
+    const m = byName.get(p.name);
+    if (budget <= 0 || !ready || !m) {
+      return { ...p, agenda: { ...agenda, quiet: !m } };
+    }
+    budget -= 1;
+    const steps = agenda.steps.length > 0 ? agenda.steps : [...AGENDA_STEPS];
+    const filled = m.interfered ? Math.max(0, agenda.filled - 1) : Math.min(steps.length, agenda.filled + 1);
+    const surfaced = filled >= steps.length;
+    const line = m.interfered ? `${p.name}的打算被搅乱，退了一步` : `${p.name}：${m.move}`;
+    moved.push({ name: p.name, line: line.slice(0, MAX_LINE) });
+    return {
+      ...p,
+      agenda: {
+        ...agenda,
+        steps,
+        filled,
+        lastMove: m.move,
+        lastMoveTurn: turn,
+        quiet: false,
+        surfaced: surfaced || agenda.surfaced,
+      },
+    };
+  });
+  return { people, moved };
+}
+
+/** 本轮提示里的【幕后动向】：只给最近两轮有过推进、没被判定安静的人，最多 2 条 */
+export function buildOffstageLines(people: readonly Person[], turn: number, limit = 2): string[] {
+  return people
+    .filter((p) => p.agenda && p.agenda.lastMoveTurn > 0 && turn - p.agenda.lastMoveTurn <= 1 && !p.agenda.quiet)
+    .sort((a, b) => (b.agenda?.lastMoveTurn ?? 0) - (a.agenda?.lastMoveTurn ?? 0))
+    .slice(0, limit)
+    .map((p) => `- ${p.name}：${p.agenda!.lastMove}`);
+}
+
+/** 正文泄露「【幕后动向】」整行清掉（表头后面跟的列表项也一起清），返回清理后的正文与被删的行 */
+export function stripOffstageLeak(text: string): { text: string; stripped: string[] } {
+  if (!text) return { text, stripped: [] };
+  const stripped: string[] = [];
+  const kept: string[] = [];
+  const HEADER = /^\s*(?:[-•·]\s*)?【?幕后动向】?/;
+  const HEADER_ONLY = /^\s*(?:[-•·]\s*)?【?幕后动向】?\s*[:：]?\s*$/;
+  let inBlock = false;
+  for (const line of text.split(/\r?\n/)) {
+    const isHeader = HEADER.test(line) || line.includes("【幕后动向");
+    if (isHeader) {
+      stripped.push(line.trim());
+      inBlock = HEADER_ONLY.test(line);
+      continue;
+    }
+    if (inBlock && /^\s*[-•·]\s*/.test(line)) {
+      stripped.push(line.trim());
+      continue;
+    }
+    inBlock = false;
+    kept.push(line);
+  }
+  return { text: kept.join("\n").replace(/\n{3,}/g, "\n\n").trim(), stripped };
+}
