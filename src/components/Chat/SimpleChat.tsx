@@ -25,7 +25,7 @@ import { parseSceneAnalysis, type SceneAnalysis } from "@/lib/sceneAnalyzer";
 import { groupSessions } from "@/lib/storyGroups";
 import { exportStoryToFile } from "@/lib/exportStory";
 import { setPendingGroupUndo } from "@/lib/groupUndo";
-import { stopCompress, runCompression, declineCompressHint, COMPRESS_HINT_TEXT, estimateOccupancyTokens, getContextWindowTokens } from "@/lib/contextCompress";
+import { stopCompress, runCompression, declineCompressHint, COMPRESS_HINT_TEXT, estimateOccupancyTokens, getContextWindowTokens } from "@/services/contextCompress";
 import { registerPendingWrite } from "@/lib/pendingWrites";
 import { modelSupportsImages } from "@/lib/vision";
 import { modelCaps } from "@/lib/modelCaps";

@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { ArrowLeft, ChevronDown, ChevronRight, Download, Loader2 } from "lucide-react";
 import { getVersion } from "@tauri-apps/api/app";
 import { useUIStore } from "@/stores/uiStore";
-import { exportDiagnosticFile } from "@/lib/diagnosticExport";
+import { exportDiagnosticFile } from "@/services/diagnosticExport";
 import { registerBackHandler } from "@/lib/androidBack";
 
 /** 使用指南（规范 UI5-5）：应用内 6 个问答 + 一键反馈问题 */

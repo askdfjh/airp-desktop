@@ -1,5 +1,5 @@
 import { useUIStore } from "@/stores/uiStore";
-import { startAdventure } from "@/lib/startAdventure";
+import { startAdventure } from "@/services/startAdventure";
 import { TopicSelect } from "./TopicSelect";
 import { StyleModeSelect } from "./StyleModeSelect";
 import { ProtagonistSelect } from "./ProtagonistSelect";

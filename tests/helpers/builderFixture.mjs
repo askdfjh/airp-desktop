@@ -208,7 +208,7 @@ async function seedStores(caseName) {
 
 /** 生成一次请求的 messages 列表（三种会话结构一致，只有会话字段不同） */
 export async function buildFor(caseName, extra = {}) {
-  const { buildApiMessageList } = await import("../../src/lib/apiMessageBuilder.ts");
+  const { buildApiMessageList } = await import("../../src/services/apiMessageBuilder.ts");
   const session = await seedStores(caseName);
   return buildApiMessageList({
     sessionId: session.id,

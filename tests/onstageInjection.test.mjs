@@ -59,7 +59,7 @@ test("人物表为空时退回旧的「角色状态」锚点", async () => {
 test("人物开关关掉时也退回旧锚点", async () => {
   const { useSessionStore } = await import("../src/stores/sessionStore.ts");
   const { useUIStore } = await import("../src/stores/uiStore.ts");
-  const { buildApiMessageList } = await import("../src/lib/apiMessageBuilder.ts");
+  const { buildApiMessageList } = await import("../src/services/apiMessageBuilder.ts");
   const { SESSIONS, BOOK } = await import("./helpers/builderFixture.mjs");
   const session = SESSIONS.adventureBlankStyle;
   useSessionStore.setState({ sessions: [session], activeSessionId: session.id, messages: {} });

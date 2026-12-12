@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { defaultPacing } from "../src/lib/pacing.ts";
 import { isGenericName } from "../src/lib/castWatch.ts";
 import { cleanGenericPeople, normalizePeople } from "../src/lib/people.ts";
-import * as compressModule from "../src/lib/contextCompress.ts";
+import * as compressModule from "../src/services/contextCompress.ts";
 
 const {
   compressHintFor,

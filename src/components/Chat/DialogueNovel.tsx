@@ -17,7 +17,7 @@ import { MessageBody } from "./MessageBody";
 import { parseSceneAnalysis, type SceneAnalysis } from "@/lib/sceneAnalyzer";
 import { deriveChapterInfo } from "@/lib/chapterInfo";
 import type { SceneInfo } from "@/lib/sceneTemplate";
-import { stopCompress, estimateOccupancyTokens, runCompression, declineCompressHint, COMPRESS_HINT_TEXT } from "@/lib/contextCompress";
+import { stopCompress, estimateOccupancyTokens, runCompression, declineCompressHint, COMPRESS_HINT_TEXT } from "@/services/contextCompress";
 import { bg } from "@/lib/bg";
 import { DraftTextarea, type DraftTextareaHandle } from "./DraftTextarea";
 import { AttachmentPicker, type Attachment } from "./AttachmentPicker";

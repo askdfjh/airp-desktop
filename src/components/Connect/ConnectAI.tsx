@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, Check, ChevronRight, ExternalLink } from "lucide-react";
 import { MORE_PRESET_TYPES, RECOMMENDED_PRESET_TYPES, getPreset } from "@/lib/providerPresets";
-import { connectProvider, type ConnectStep, type ConnectStepStatus } from "@/lib/connectProvider";
+import { connectProvider, type ConnectStep, type ConnectStepStatus } from "@/services/connectProvider";
 import { openExternalUrl, type ChatErrorInfo } from "@/lib/friendlyError";
 import { useUIStore, type ConnectRequest } from "@/stores/uiStore";
 import { useSessionStore } from "@/stores/sessionStore";

@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
-const { runCompressionJob, maybePromptCompress, COMPRESS_BUSY_TEXT } = await import("../src/lib/contextCompress.ts");
+const { runCompressionJob, maybePromptCompress, COMPRESS_BUSY_TEXT } = await import("../src/services/contextCompress.ts");
 const { useUIStore } = await import("../src/stores/uiStore.ts");
 const { useSessionStore } = await import("../src/stores/sessionStore.ts");
 

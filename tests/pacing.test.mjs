@@ -10,7 +10,7 @@ import {
   volumeProgress,
   VOLUME_BUDGET_CAP,
 } from "../src/lib/pacing.ts";
-import { estimateHistoryTokens, estimateInjectedTokens } from "../src/lib/contextCompress.ts";
+import { estimateHistoryTokens, estimateInjectedTokens } from "../src/services/contextCompress.ts";
 
 test("卷长预算：窗口 × 0.75，上限 30 万（1M 窗口不按 300K 封顶）", () => {
   assert.equal(volumeBudget(32_000), 24_000);

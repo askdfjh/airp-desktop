@@ -14,8 +14,8 @@ import { useTemplateStore } from "@/stores/templateStore";
 import { useCharacterStore } from "@/stores/characterStore";
 import { useMcpStore } from "@/stores/mcpStore";
 import { useSessionStore } from "@/stores/sessionStore";
-import { bg } from "./bg";
-import { buildBackupImportPlan, commitBackupImport } from "./backupImportPlan";
+import { bg } from "@/lib/bg";
+import { buildBackupImportPlan, commitBackupImport } from "@/lib/backupImportPlan";
 
 /** 备份文件标识与版本 */
 export const SETTINGS_BACKUP_TYPE = "airp-settings-backup";

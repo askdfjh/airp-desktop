@@ -10,7 +10,7 @@ import { buildAnalyzePrompt } from "@/lib/sceneAnalyzer";
 import { normalizePacing, PHASE_LABEL } from "@/lib/pacing";
 import { normalizePeople } from "@/lib/people";
 import { estimateTokens } from "@/lib/characterExtract";
-import { buildApiMessageList, toolsOnForSession, UNLABELED_SYSTEM_SOURCE } from "@/lib/apiMessageBuilder";
+import { buildApiMessageList, toolsOnForSession, UNLABELED_SYSTEM_SOURCE } from "@/services/apiMessageBuilder";
 import { resolveGenerationPreset } from "@/lib/generationPreset";
 import { generationParamsOf } from "@/lib/simpleSettingsMap";
 import type { ApiMessage } from "@/providers/openai";
@@ -40,7 +40,7 @@ function detectRepetition(text: string): string[] {
 }
 
 /**
- * 当前会话下一次正文请求的预览。直接调用聊天主链路同一条组装逻辑（lib/apiMessageBuilder），
+ * 当前会话下一次正文请求的预览。直接调用聊天主链路同一条组装逻辑（services/apiMessageBuilder），
  * 不再手工模拟——否则预览会和真实发送的内容悄悄不一致。不含密钥。
  */
 export async function buildRequestPreview(): Promise<{

@@ -1,19 +1,19 @@
 import type { Message, Session, SessionEntry, StoryArcVolume } from "@/types";
 import { streamChat } from "@/providers";
-import { loadMessages, hardDeleteSession, copyCharacterStates } from "./db";
-import { bookForSession, sessionProfile } from "./sessionProfile";
-import { extractCharacters, saveExtractedCharacters, estimateTokens, type ExtractedCharacterInfo } from "./characterExtract";
-import { extractSessionEntries, mergeSessionEntries } from "./sessionEntryExtract";
+import { loadMessages, hardDeleteSession, copyCharacterStates } from "@/lib/db";
+import { bookForSession, sessionProfile } from "@/lib/sessionProfile";
+import { extractCharacters, saveExtractedCharacters, estimateTokens, type ExtractedCharacterInfo } from "@/lib/characterExtract";
+import { extractSessionEntries, mergeSessionEntries } from "@/lib/sessionEntryExtract";
 import { useProviderStore } from "@/stores/providerStore";
 import { useSessionStore } from "@/stores/sessionStore";
 import { useUIStore, surfaceAiBlocker, type CompressHintKind } from "@/stores/uiStore";
 import { useWorldStore } from "@/stores/worldStore";
-import { normalizePacing, volumeBudget, volumeProgress } from "./pacing";
-import { appendVolume, parseArchiveWithVolume } from "./storyArc";
+import { normalizePacing, volumeBudget, volumeProgress } from "@/lib/pacing";
+import { appendVolume, parseArchiveWithVolume } from "@/lib/storyArc";
 import { requestVolumePlan } from "./volumePlan";
-import { applyCardThoughts } from "./people";
-import { bg } from "./bg";
-import { modelCaps } from "./modelCaps";
+import { applyCardThoughts } from "@/lib/people";
+import { bg } from "@/lib/bg";
+import { modelCaps } from "@/lib/modelCaps";
 
 import {
   KEEP_RECENT,
@@ -26,7 +26,7 @@ import {
   capContextWindow,
   sliceRecentTurns,
   computeCompressWindow,
-} from "./contextBudget";
+} from "@/lib/contextBudget";
 
 // 预算常量与阈值向外部保持原出口（FunctionBar / 设置页等按原路径引用）
 export {

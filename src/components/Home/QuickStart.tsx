@@ -6,7 +6,7 @@ import { useCharacterStore } from "@/stores/characterStore";
 import { useGenerationStore } from "@/stores/generationStore";
 import { getSendBlocker } from "@/hooks/useChat";
 import { surfaceAiBlocker } from "@/stores/uiStore";
-import { startAdventure } from "@/lib/startAdventure";
+import { startAdventure } from "@/services/startAdventure";
 import { getTopicScheme, getTopicSchemesByAudience } from "@/lib/topicSchemes";
 import { getWorldFoundation, worldFoundationLabel } from "@/lib/worldFoundations";
 import { getTopicOpeningScenarios } from "@/lib/topicOpenings";

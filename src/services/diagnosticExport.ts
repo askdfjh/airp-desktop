@@ -1,6 +1,6 @@
 import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { writeTextFile } from "@tauri-apps/plugin-fs";
-import { buildDebugExport } from "@/lib/debugExport";
+import { buildDebugExport } from "@/services/debugExport";
 
 /** 反馈问题：导出诊断信息（不含密钥），返回是否写出文件（规范 UI5-5） */
 export async function exportDiagnosticFile(): Promise<boolean> {

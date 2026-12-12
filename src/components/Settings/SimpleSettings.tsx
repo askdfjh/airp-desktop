@@ -14,9 +14,9 @@ import { useGenerationStore, BUILTIN_PRESETS } from "@/stores/generationStore";
 import {
   exportAllData, importAllData, encryptBackup, decryptBackup, isEncryptedBackup, validateSettingsBackup,
   getBackupGroups, ALL_BACKUP_GROUPS, BACKUP_GROUP_LABELS, type SettingsBackup, type EncryptedBackupEnvelope,
-} from "@/lib/settingsBackup";
+} from "@/services/settingsBackup";
 import { loadSyncConfig, loadSyncState, type SyncConfig } from "@/lib/webdavSync";
-import { runSync } from "@/lib/webdavClient";
+import { runSync } from "@/services/webdavClient";
 import { applyProviderSmartDefaults } from "@/lib/smartDefaults";
 import { isNonChatModel } from "@/lib/smartDefaults";
 import { registerBackHandler } from "@/lib/androidBack";
@@ -27,7 +27,7 @@ import {
   styleStateOf, fontStateOf, fontSizeOf, storyAssistStateOf, creativityCustomized,
 } from "@/lib/simpleSettingsMap";
 import { loadAskBackupPassword, saveAskBackupPassword } from "@/lib/simpleBackupPref";
-import { exportDiagnosticFile } from "@/lib/diagnosticExport";
+import { exportDiagnosticFile } from "@/services/diagnosticExport";
 
 import { AdvancedSettings } from "./AdvancedSettings";
 import { HelpPage } from "./HelpPage";

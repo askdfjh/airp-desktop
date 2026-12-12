@@ -4,8 +4,8 @@ import type { ProviderConfig, StoryArc, StoryArcVolume, VolumePlan } from "@/typ
 import { streamChat } from "@/providers";
 import { useSessionStore } from "@/stores/sessionStore";
 import { useProviderStore } from "@/stores/providerStore";
-import { makePerson, normalizePeople } from "./people";
-import { normalizePacing, tensionBaseline } from "./pacing";
+import { makePerson, normalizePeople } from "@/lib/people";
+import { normalizePacing, tensionBaseline } from "@/lib/pacing";
 
 const MAX_TEXT = 80;
 const MAX_BEAT = 60;

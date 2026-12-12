@@ -9,7 +9,7 @@ import { useGenerationStore } from "@/stores/generationStore";
 import { useWorldStore } from "@/stores/worldStore";
 import { sessionProfile } from "@/lib/sessionProfile";
 import { setAppSetting } from "@/lib/db";
-import { runCompression, stopCompress, getContextWindowTokens, KEEP_RECENT } from "@/lib/contextCompress";
+import { runCompression, stopCompress, getContextWindowTokens, KEEP_RECENT } from "@/services/contextCompress";
 import { SessionPopup } from "./SessionPopup";
 import { SearchPanel } from "./SearchPanel";
 import { WorldInfoPanel } from "./WorldInfoPanel";

@@ -1,7 +1,6 @@
 // 新故事开局的默认行为：主要角色在后台生成，不阻塞第一幕。
 // 未配置服务商时静默跳过；失败只记日志，不影响开局。
 
-import { useProviderStore } from "@/stores/providerStore";
 import { chatStream } from "@/providers/openai";
 import { drawSession, type SessionDraw } from "./draw.ts";
 import { generateAndPersistCast } from "./castWiring.ts";
@@ -31,12 +30,20 @@ function pickStage(
   return { stageId: pool[index], channel: filtered.length > 0 ? channel : undefined };
 }
 
+export interface AutoCastConnection {
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+}
+
 export interface AutoCastResult {
   skipped?: "no-provider" | "no-cards";
   cardCount: number;
 }
 
 export async function autoGenerateCast(params: {
+  /** 已解析的模型服务连接；由调用方（services 层）注入，避免 lib 反向依赖 stores */
+  connection?: AutoCastConnection | null;
   sessionId: string;
   worldBaseId: string;
   /** 用户在「全部 / 男频 / 女频」里选的频道：决定舞台、机制、基因与主角性别 */
@@ -51,10 +58,8 @@ export async function autoGenerateCast(params: {
   genericOnly?: boolean;
   signal?: AbortSignal;
 }): Promise<AutoCastResult> {
-  const { providers, activeProviderId, activeModel } = useProviderStore.getState();
-  const provider = providers.find((p) => p.id === activeProviderId);
-  const model = activeModel || provider?.models?.[0] || "";
-  if (!provider?.baseUrl || !provider?.apiKey || !model) {
+  const connection = params.connection;
+  if (!connection?.baseUrl || !connection.apiKey || !connection.model) {
     return { skipped: "no-provider", cardCount: 0 };
   }
 
@@ -70,7 +75,7 @@ export async function autoGenerateCast(params: {
 
   const result = await generateAndPersistCast({
     draw,
-    provider: { model, baseUrl: provider.baseUrl, apiKey: provider.apiKey },
+    provider: connection,
     sessionId: params.sessionId,
     worldBookId: null,
     stream: chatStream,

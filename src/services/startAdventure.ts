@@ -340,7 +340,18 @@ export async function startAdventure(opts: StartAdventureOptions): Promise<strin
     ui.setPendingOpeningMessage(openingMessage);
   }
   // 主要角色默认后台生成：不阻塞第一幕；未配置服务商或生成失败都不影响开局
+  const providerState = useProviderStore.getState();
+  const castProvider = providerState.providers.find((p) => p.id === providerState.activeProviderId);
+  const castConnection =
+    castProvider?.baseUrl && castProvider.apiKey
+      ? {
+          baseUrl: castProvider.baseUrl,
+          apiKey: castProvider.apiKey,
+          model: providerState.activeModel || castProvider.models?.[0] || "",
+        }
+      : null;
   void autoGenerateCast({
+    connection: castConnection,
     sessionId: session.id,
     worldBaseId: castWorldBaseId,
     genericOnly: castGenericOnly,

@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { beginTurn, finishTurn } from "../src/lib/director.ts";
 import { defaultPacing, nextPhase } from "../src/lib/pacing.ts";
-import { mergePlanPeople, parseVolumePlan, volumePlanOverlap } from "../src/lib/volumePlan.ts";
+import { mergePlanPeople, parseVolumePlan, volumePlanOverlap } from "../src/services/volumePlan.ts";
 import { emptyPeople } from "../src/lib/people.ts";
 import { genericStagesForBase, stagesForBase } from "../src/lib/randomness/baseStages.ts";
 import { STAGES } from "../src/lib/randomness/stagePool.ts";

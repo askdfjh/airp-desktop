@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
 import { Modal } from "@/components/motion";
 import { Download, Upload, ShieldAlert, CheckCircle2, Loader2, Check, Globe, CloudUpload, CloudDownload, RefreshCw, Clock, Bug } from "lucide-react";
-import { buildDebugExport } from "@/lib/debugExport";
+import { buildDebugExport } from "@/services/debugExport";
 import { bg } from "@/lib/bg";
-import { testConnection, listCloudBackups, uploadCloudBackup, downloadCloudBackup, cleanupCloudBackups, findLatestCloudBackup, type CloudBackupMeta } from "@/lib/webdavClient";
+import { testConnection, listCloudBackups, uploadCloudBackup, downloadCloudBackup, cleanupCloudBackups, findLatestCloudBackup, type CloudBackupMeta } from "@/services/webdavClient";
 import { loadSyncConfig, saveSyncConfig, loadBackupRetention, saveBackupRetention, type SyncConfig, type BackupRetention } from "@/lib/webdavSync";
 import { save, open } from "@tauri-apps/plugin-dialog";
 import { writeTextFile, readTextFile } from "@tauri-apps/plugin-fs";
@@ -23,7 +23,7 @@ import {
   type SettingsBackup,
   type EncryptedBackupEnvelope,
   type BackupGroupKey,
-} from "@/lib/settingsBackup";
+} from "@/services/settingsBackup";
 import { useUIStore } from "@/stores/uiStore";
 import { loadAskBackupPassword, saveAskBackupPassword } from "@/lib/simpleBackupPref";
 import { ComplianceNotice } from "./ComplianceNotice";

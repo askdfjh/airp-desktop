@@ -8,7 +8,7 @@ import { useMcpStore } from "@/stores/mcpStore";
 import { useWorldStore } from "@/stores/worldStore";
 import { useProviderStore } from "@/stores/providerStore";
 import { initDb } from "@/lib/db";
-import { migrateStyleScopeOnce } from "@/lib/styleScopeMigration";
+import { migrateStyleScopeOnce } from "@/services/styleScopeMigration";
 import { flushPendingWrites } from "@/lib/pendingWrites";
 import { readerFontStack } from "@/lib/simpleSettingsMap";
 import { bg } from "@/lib/bg";

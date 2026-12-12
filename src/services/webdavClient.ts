@@ -23,7 +23,7 @@ import {
   BACKUP_GROUP_LABELS,
   type SettingsBackup,
   type BackupGroupKey,
-} from "@/lib/settingsBackup";
+} from "@/services/settingsBackup";
 import { pruneSyncTombstones } from "@/lib/db";
 
 /** WebDAV 客户端：上传/下载/冲突检测（AIRP-移动端开发日志 P1 架构） */

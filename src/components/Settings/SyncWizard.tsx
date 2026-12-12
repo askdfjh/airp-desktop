@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, Check, Cloud, Loader2, RefreshCw } from "lucide-react";
 import { useUIStore } from "@/stores/uiStore";
 import { saveSyncConfig, loadSyncConfig, type SyncConfig } from "@/lib/webdavSync";
-import { testConnection, runSync, type ConflictChoice, type SyncOutcome } from "@/lib/webdavClient";
+import { testConnection, runSync, type ConflictChoice, type SyncOutcome } from "@/services/webdavClient";
 import { openExternalUrl } from "@/lib/friendlyError";
 import { registerBackHandler } from "@/lib/androidBack";
 

@@ -20,7 +20,7 @@ import { useGenerationStore } from "@/stores/generationStore";
 import { resolveGenerationPreset } from "@/lib/generationPreset";
 import { sessionProfile } from "@/lib/sessionProfile";
 import { useWorldStore } from "@/stores/worldStore";
-import { estimateOccupancyTokens, getContextWindowTokens } from "@/lib/contextCompress";
+import { estimateOccupancyTokens, getContextWindowTokens } from "@/services/contextCompress";
 import { pickCollapsibleToolIds, toolPlaceholder, dedupeParagraphs } from "@/lib/contextPrune";
 
 /** 回复长度指令（追加到第一条 system 消息末尾，并注明"以本条为准"）；medium 不追加 */

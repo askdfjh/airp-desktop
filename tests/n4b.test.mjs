@@ -12,7 +12,7 @@ import {
 import { applyCardThoughts, cleanGenericPeopleWithCards, filterBaselineCards, makePerson } from "../src/lib/people.ts";
 import { fallbackExtractBySceneFields } from "../src/lib/characterExtract.ts";
 import { defaultPacing } from "../src/lib/pacing.ts";
-import * as compressModule from "../src/lib/contextCompress.ts";
+import * as compressModule from "../src/services/contextCompress.ts";
 
 const { compressHintFor, maybePromptCompress, REMIND_COOLDOWN_MS } = compressModule;
 const { useUIStore } = await import("../src/stores/uiStore.ts");
