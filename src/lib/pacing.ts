@@ -40,6 +40,12 @@ export interface PacingRoundRecord {
   eventSource?: string;
   /** 没出事件的原因 */
   eventBlocked?: string;
+  /** N4d/R50：模型对 onArc 的初判（解析缺失时没有） */
+  onArcModel?: boolean;
+  /** N4d/R50：模型初判 + 地点/输入/对手三项证据后的最终判定 */
+  onArc?: boolean;
+  /** N4d/R50：三项本地证据的命中情况 */
+  arcHits?: { location: boolean; input: boolean; antagonist: boolean };
 }
 
 export interface PacingState {
@@ -61,6 +67,8 @@ export interface PacingState {
   phaseStartTurn: number;
   /** 连续偏离主线的轮数（1.7，N4 起生效） */
   offArcRounds: number;
+  /** N4d/R51：连续判定在主线的轮数（要连续 2 轮才清零偏离计数） */
+  onArcStreak: number;
   /** 上一轮场景分析报告的是否还在主线上（没卷纲 / 没问时 undefined） */
   lastOnArc?: boolean;
   /** 本卷卷纲重排次数（N4） */
@@ -129,6 +137,7 @@ export function defaultPacing(volume = 1, hooks: string[] = []): PacingState {
     usedWorldEntryIds: [],
     phaseStartTurn: 1,
     offArcRounds: 0,
+    onArcStreak: 0,
     lastOnArc: undefined,
     replans: 0,
     riseBeatsUsed: 0,
@@ -173,6 +182,16 @@ export function normalizePacing(raw: unknown, fallback?: { volume?: number; hook
       event: typeof r.event === "string" && r.event ? r.event : undefined,
       eventSource: typeof r.eventSource === "string" && r.eventSource ? r.eventSource : undefined,
       eventBlocked: typeof r.eventBlocked === "string" && r.eventBlocked ? r.eventBlocked : undefined,
+      onArcModel: typeof r.onArcModel === "boolean" ? r.onArcModel : undefined,
+      onArc: typeof r.onArc === "boolean" ? r.onArc : undefined,
+      arcHits:
+        r.arcHits && typeof r.arcHits === "object"
+          ? {
+              location: (r.arcHits as Record<string, unknown>).location === true,
+              input: (r.arcHits as Record<string, unknown>).input === true,
+              antagonist: (r.arcHits as Record<string, unknown>).antagonist === true,
+            }
+          : undefined,
     }))
     .slice(-40);
   return {
@@ -186,6 +205,7 @@ export function normalizePacing(raw: unknown, fallback?: { volume?: number; hook
     usedWorldEntryIds: strs(d.usedWorldEntryIds),
     phaseStartTurn: Math.max(1, Math.round(num(d.phaseStartTurn, 1))),
     offArcRounds: Math.max(0, Math.round(num(d.offArcRounds, 0))),
+    onArcStreak: Math.max(0, Math.round(num(d.onArcStreak, 0))),
     lastOnArc: typeof d.lastOnArc === "boolean" ? d.lastOnArc : undefined,
     replans: Math.max(0, Math.round(num(d.replans, 0))),
     riseBeatsUsed: Math.max(0, Math.round(num(d.riseBeatsUsed, 0))),

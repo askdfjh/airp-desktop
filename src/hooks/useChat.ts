@@ -42,6 +42,7 @@ import { buildApiMessageList, toolsOnForSession } from "@/lib/apiMessageBuilder"
 import { modelCaps } from "@/lib/modelCaps";
 import { normalizePacing, volumeBudget, volumeProgress } from "@/lib/pacing";
 import { beginTurn, finishTurn } from "@/lib/director";
+import { decideOnArc } from "@/lib/arcWatch";
 import { requestVolumePlan } from "@/lib/volumePlan";
 import { splitCastNames, splitCastPersons, isGenericName } from "@/lib/castWatch";
 import { decayBonds } from "@/lib/bond";
@@ -743,19 +744,35 @@ export function useChat() {
             const pacing = normalizePacing(cur.pacing, { volume: cur.chainIndex ?? 1 });
             const last = pacing.rounds[pacing.rounds.length - 1];
             if (last && last.tension === undefined) {
+              // R50：模型初判 + 地点 / 玩家输入 / 对手本人三项本地证据，程序给最终 onArc
+              const arc = cur.storyArc?.current ?? null;
+              const playerInput =
+                [...messagesRef.current].reverse().find((m) => m.role === "user")?.content ?? "";
+              const decided = arc
+                ? decideOnArc({
+                    modelOnArc: result.onArc,
+                    location: result.location,
+                    playerInput,
+                    castNames: split.names,
+                    arc,
+                  })
+                : null;
+              const finalOnArc = decided && decided.model !== undefined ? decided.onArc : undefined;
               const updated = finishTurn(pacing, {
                 tension: result.tension,
                 arcResolved: result.arcResolved,
                 location: result.location,
                 // 让步统计只算有名字的人（extras 里的路人不算）
                 castNames: split.names,
-                onArc: result.onArc,
+                onArc: finalOnArc,
+                onArcModel: decided?.model,
+                arcHits: decided?.hits,
               });
               let final = updated;
               // N4c/C3：连续 12 轮偏离主线 → 以玩家现在做的事重排卷纲；每卷最多 2 次
               if (
-                cur.storyArc?.current &&
-                result.onArc === false &&
+                arc &&
+                finalOnArc === false &&
                 updated.offArcRounds >= 12 &&
                 updated.offArcRounds % 12 === 0 &&
                 updated.replans < 2

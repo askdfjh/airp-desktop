@@ -244,6 +244,10 @@ export interface FinishTurnInput {
   castNames?: string[];
   /** N4c/C3：这一段和本卷主线有没有关系（没有卷纲时不传） */
   onArc?: boolean;
+  /** N4d/R50：模型对 onArc 的初判，仅写进调试记录 */
+  onArcModel?: boolean;
+  /** N4d/R50：地点 / 玩家输入 / 对手本人三项命中情况，仅写进调试记录 */
+  arcHits?: { location: boolean; input: boolean; antagonist: boolean };
 }
 
 /**
@@ -280,9 +284,25 @@ export function finishTurn(prev: PacingState | undefined, input: FinishTurnInput
     state.seenNames = merged.slice(-60);
   }
 
+  if (last && (typeof input.onArcModel === "boolean" || input.arcHits)) {
+    if (typeof input.onArcModel === "boolean") last.onArcModel = input.onArcModel;
+    if (input.arcHits) last.arcHits = { ...input.arcHits };
+  }
+
   if (typeof input.onArc === "boolean") {
     state.lastOnArc = input.onArc;
-    state.offArcRounds = input.onArc ? 0 : state.offArcRounds + 1;
+    if (last) last.onArc = input.onArc;
+    if (input.onArc) {
+      // R51：连续 2 轮 true 才清零；只夹了 1 轮 true 时计数原地不动
+      state.onArcStreak += 1;
+      if (state.onArcStreak >= 2) {
+        state.offArcRounds = 0;
+        state.onArcStreak = 0;
+      }
+    } else {
+      state.offArcRounds += 1;
+      state.onArcStreak = 0;
+    }
   }
 
   if (state.phase === "climax" && input.arcResolved) {

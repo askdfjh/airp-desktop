@@ -108,10 +108,14 @@ test("C2 上行→高潮：有卷纲要 2 条节拍；撞主线可提前；p≥0
   assert.equal(nextPhase(s, { p: 0.72, turn: 20, hasPlan: false }), "climax");
 });
 
-test("C3 偏离计数：onArc=false 累加，true 清零", () => {
+test("C3/R51 偏离计数：false 累加；单轮 true 不清零，连续 2 轮 true 才清零", () => {
   let s = defaultPacing(2);
   for (let i = 0; i < 6; i += 1) s = finishTurn(s, { onArc: false });
   assert.equal(s.offArcRounds, 6);
+  s = finishTurn(s, { onArc: true });
+  assert.equal(s.offArcRounds, 6);
+  s = finishTurn(s, { onArc: false });
+  s = finishTurn(s, { onArc: true });
   s = finishTurn(s, { onArc: true });
   assert.equal(s.offArcRounds, 0);
 });
