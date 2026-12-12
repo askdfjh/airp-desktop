@@ -46,3 +46,7 @@ scripts/tmp-*.mjs
 scripts/probe-*.mjs
 # 实测/调试时留在根目录的临时脚本与截图
 .tmp-*
+
+# AI 工具临时产物
+.qwenwork-*
+.trae-*

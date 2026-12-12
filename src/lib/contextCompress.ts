@@ -664,8 +664,7 @@ export async function runCompression(targetSessionId?: string): Promise<Compress
     const ac = new AbortController();
     compressAbort = ac;
     let timedOut = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    timer = setTimeout(() => {
+    const timer: ReturnType<typeof setTimeout> = setTimeout(() => {
       timedOut = true;
       ac.abort(new DOMException("整理超时", "TimeoutError"));
     }, timeoutMs);

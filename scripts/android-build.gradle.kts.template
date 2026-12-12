@@ -1,3 +1,5 @@
+// 模板：src-tauri/gen/android/app/build.gradle.kts 属于生成目录（gen/ 已忽略），不再入库。
+// 重新执行 tauri android init 后，用本文件覆盖生成物，保留正式签名与 Android 配置。
 import java.util.Properties
 
 plugins {
