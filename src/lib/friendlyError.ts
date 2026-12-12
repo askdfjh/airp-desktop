@@ -208,6 +208,14 @@ export async function openExternalUrl(url: string): Promise<boolean> {
   const target = url?.trim();
   if (!target) return false;
 
+  let parsed: URL;
+  try {
+    parsed = new URL(target);
+  } catch {
+    return false;
+  }
+  if (!["http:", "https:", "mailto:"].includes(parsed.protocol)) return false;
+
   // opener 是 Tauri 官方跨平台实现：桌面交给默认浏览器，安卓用 ACTION_VIEW 唤起系统浏览器。
   try {
     const { openUrl } = await import("@tauri-apps/plugin-opener");
@@ -221,14 +229,8 @@ export async function openExternalUrl(url: string): Promise<boolean> {
   if (isAndroid) return false;
 
   try {
-    const { open } = await import("@tauri-apps/plugin-shell");
-    await open(target);
-    return true;
+    return window.open(target, "_blank", "noopener,noreferrer") !== null;
   } catch {
-    try {
-      return window.open(target, "_blank", "noopener,noreferrer") !== null;
-    } catch {
-      return false;
-    }
+    return false;
   }
 }
