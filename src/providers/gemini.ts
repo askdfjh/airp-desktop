@@ -70,6 +70,7 @@ export async function* chatStreamGemini(args: GeminiStreamArgs): AsyncGenerator<
     return body;
   };
 
+  let lastError: unknown = null;
   for (let attempt = 0; attempt <= 6; attempt++) {
     const body = build();
     const decoder = createGeminiDecoder();
@@ -101,6 +102,7 @@ export async function* chatStreamGemini(args: GeminiStreamArgs): AsyncGenerator<
       for (const chunk of decoder.finish()) yield chunk;
       return;
     } catch (e) {
+      lastError = e;
       const msg = e instanceof Error ? e.message : String(e);
       const is400 = /\bAPI error 400\b/.test(msg) || /invalid_argument|INVALID_ARGUMENT/i.test(msg);
       if (!is400) {
@@ -136,7 +138,8 @@ export async function* chatStreamGemini(args: GeminiStreamArgs): AsyncGenerator<
       logWarn("chatStream", "Gemini 400 降级重试", { step: next, reason: msg.slice(0, 300) });
     }
   }
-  yield { content: "", done: true };
+  // 重试次数耗尽仍未成功：把最后一次错误抛出去，别让调用方拿到空回复
+  throw lastError;
 }
 
 /** top_k / 惩罚参数在部分模型上不被接受，降级时先删掉 */

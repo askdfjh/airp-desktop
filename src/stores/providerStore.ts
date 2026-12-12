@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import type { ProviderConfig } from "@/types";
-import { inferVisionModels } from "@/lib/vision";
+import { migrateProviderState } from "./providerMigration";
 
 interface ProviderState {
   providers: ProviderConfig[];
@@ -69,19 +69,8 @@ export const useProviderStore = create<ProviderState>()(
        */
       migrate: (persistedState: any, version: number) => {
         if (version >= PROVIDER_STORE_VERSION) return persistedState;
-        const st = persistedState?.state ?? {};
-        const providers: unknown[] = Array.isArray(st.providers) ? st.providers : [];
-        const migratedProviders = providers.map((raw) => {
-          const p = (raw ?? {}) as Partial<ProviderConfig>;
-          const vm = inferVisionModels(Array.isArray(p.models) ? p.models : []);
-          const { supportsImages: _drop, ...rest } = p;
-          return { ...rest, visionModels: vm };
-        });
-        return {
-          ...persistedState,
-          version: PROVIDER_STORE_VERSION,
-          state: { ...st, providers: migratedProviders },
-        };
+        // Zustand v5 传进来的是内层 state；直接迁移并返回扁平结果，不能再套 { state, version }
+        return migrateProviderState(persistedState);
       },
     },
   ),

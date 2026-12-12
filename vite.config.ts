@@ -4,7 +4,7 @@ import { fileURLToPath } from "url";
 
 const host = process.env.TAURI_DEV_HOST;
 
-export default defineConfig(async () => ({
+export default defineConfig(async ({ mode }) => ({
   plugins: [react()],
   resolve: { alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) } },
   clearScreen: false,
@@ -12,7 +12,7 @@ export default defineConfig(async () => ({
   build: {
     rolldownOptions: {
       output: {
-        minify: process.env.NODE_ENV === "production"
+        minify: mode === "production"
           ? { compress: { dropConsole: true, dropDebugger: true } }
           : false,
       },

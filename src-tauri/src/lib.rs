@@ -100,7 +100,25 @@ fn get_http_client() -> reqwest::Client {
     get_http_state().read().unwrap().client.clone()
 }
 
-fn build_set_cookie(name: &str, value: &str, domain: Option<&str>, path: Option<&str>) -> String {
+fn build_set_cookie(
+    name: &str,
+    value: &str,
+    domain: Option<&str>,
+    path: Option<&str>,
+) -> Result<String, String> {
+    let bad = |v: &str| v.contains('\r') || v.contains('\n') || v.contains(';');
+    for (label, v) in [
+        ("name", Some(name)),
+        ("value", Some(value)),
+        ("domain", domain),
+        ("path", path),
+    ] {
+        if let Some(v) = v {
+            if bad(v) {
+                return Err(format!("非法 cookie 字段 {}: 不能包含换行或分号", label));
+            }
+        }
+    }
     let mut s = format!("{}={}", name, value);
     if let Some(d) = domain {
         s.push_str(&format!("; Domain={}", d));
@@ -108,12 +126,14 @@ fn build_set_cookie(name: &str, value: &str, domain: Option<&str>, path: Option<
     if let Some(p) = path {
         s.push_str(&format!("; Path={}", p));
     }
-    s
+    Ok(s)
 }
 
 const MAX_HTTP_BODY: usize = 20 * 1024 * 1024;
 /// WebDAV 下载的是用户备份文件，可能合法超过 20MB，放宽到 100MB
 const MAX_WEBDAV_BODY: usize = 100 * 1024 * 1024;
+/// 流式响应单行上限：正常 SSE 一行只有几 KB，16MB 已经足够，超过说明对端异常
+const MAX_SSE_LINE: usize = 16 * 1024 * 1024;
 
 /// 读取响应体，超过上限直接报错（避免拉取超大内容撑爆内存）。
 async fn read_body_limited(resp: reqwest::Response, limit: usize) -> Result<String, String> {
@@ -279,7 +299,7 @@ async fn webdav_request(args: WebdavArgs) -> Result<(u16, String), String> {
 
     let resp = req.send().await.map_err(|e| format!("请求失败: {}", e))?;
     let status = resp.status().as_u16();
-    let body = read_body_limited(resp, MAX_WEBDAV_BODY).await.unwrap_or_default();
+    let body = read_body_limited(resp, MAX_WEBDAV_BODY).await?;
     // 只打印主机名：用户可能把账号密码写进地址，完整 URL 不能进日志
     let host = Url::parse(&args.url)
         .ok()
@@ -301,7 +321,7 @@ fn http_set_cookie(args: SetCookieArgs) -> Result<String, String> {
         &args.value,
         domain.as_deref(),
         args.path.as_deref(),
-    );
+    )?;
     let jar = get_cookie_jar();
     jar.add_cookie_str(&set_cookie, &parsed_url);
     let after = jar.cookies(&parsed_url);
@@ -509,6 +529,12 @@ async fn run_stream(
     headers: Option<HashMap<String, String>>,
     auth: Option<String>,
 ) -> Result<(), String> {
+    // 与 http_fetch 一致：只允许 http/https，防止借流式请求访问 file: 等本地协议
+    let parsed = Url::parse(url).map_err(|e| format!("无效 URL: {}", e))?;
+    match parsed.scheme() {
+        "http" | "https" => {}
+        other => return Err(format!("不支持的协议: {}（仅允许 http/https）", other)),
+    }
     if token.is_cancelled() {
         return Ok(());
     }
@@ -539,7 +565,7 @@ async fn run_stream(
     };
     let status = resp.status();
     if !status.is_success() {
-        let text = resp.text().await.unwrap_or_default();
+        let text = read_body_limited(resp, 1024 * 1024).await.unwrap_or_default();
         return Err(format!(
             "API error {}: {}",
             status,
@@ -557,11 +583,20 @@ async fn run_stream(
                     line_buf.push_str(&decoder.push(&bytes));
                     while let Some(pos) = line_buf.find('\n') {
                         let line: String = line_buf.drain(..=pos).collect();
+                        if line.len() > MAX_SSE_LINE {
+                            return Err(format!("单行 SSE 数据超过 {} MB 限制", MAX_SSE_LINE / 1024 / 1024));
+                        }
                         emit_sse_line(ch, line.trim_end_matches(['\r', '\n']))?;
+                    }
+                    if line_buf.len() > MAX_SSE_LINE {
+                        return Err(format!("单行 SSE 数据超过 {} MB 限制", MAX_SSE_LINE / 1024 / 1024));
                     }
                 }
                 Ok(Ok(None)) => {
                     line_buf.push_str(&decoder.finish());
+                    if line_buf.len() > MAX_SSE_LINE {
+                        return Err(format!("单行 SSE 数据超过 {} MB 限制", MAX_SSE_LINE / 1024 / 1024));
+                    }
                     let rest = line_buf.trim_end_matches(['\r', '\n']);
                     if !rest.is_empty() {
                         emit_sse_line(ch, rest)?;
@@ -586,10 +621,11 @@ fn chat_stream_abort(request_id: String) {
     }
     let token = CancellationToken::new();
     token.cancel();
-    cancels.insert(request_id, token);
+    // 先清理旧令牌再插入：否则刚插进来的当前 request_id 会立刻被 retain 删掉
     if cancels.len() > 128 {
         cancels.retain(|_, token| !token.is_cancelled());
     }
+    cancels.insert(request_id, token);
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]

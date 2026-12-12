@@ -53,6 +53,7 @@ export async function* chatStreamAnthropic(args: AnthropicStreamArgs): AsyncGene
       thinkingStyle,
     });
 
+  let lastError: unknown = null;
   for (let attempt = 0; attempt <= 5; attempt++) {
     const body = makeBody();
     const decoder = createAnthropicDecoder();
@@ -84,6 +85,7 @@ export async function* chatStreamAnthropic(args: AnthropicStreamArgs): AsyncGene
       for (const chunk of decoder.finish()) yield chunk;
       return;
     } catch (e) {
+      lastError = e;
       const msg = e instanceof Error ? e.message : String(e);
       const is400 =
         /\bAPI error 400\b/.test(msg) ||
@@ -120,7 +122,8 @@ export async function* chatStreamAnthropic(args: AnthropicStreamArgs): AsyncGene
       logWarn("chatStream", "Claude 400 降级重试", { step: next, reason: msg.slice(0, 300) });
     }
   }
-  yield { content: "", done: true };
+  // 重试次数耗尽仍未成功：把最后一次错误抛出去，别让调用方拿到空回复
+  throw lastError;
 }
 
 /* ---------- 模型列表 ---------- */
