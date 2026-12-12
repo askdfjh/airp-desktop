@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Plus, ArrowUp, Square, Image as ImageIcon, FileText, Globe, Check, X, Brain } from "lucide-react";
 import { AttachmentPicker, type Attachment } from "./AttachmentPicker";
-import { fitTextarea } from "@/lib/autoGrow";
+import { DraftTextarea, type DraftTextareaHandle } from "./DraftTextarea";
 import { keyboardInset, subscribeKeyboard } from "@/lib/motion/keyboardInset";
 import { Popover, Sheet } from "@/components/motion";
 import { THINKING_LEVELS, type ThinkingLevel } from "@/types";
@@ -22,8 +22,6 @@ const THINKING_LABEL: Record<ThinkingLevel, string> = {
  */
 export function Composer({
   isChat,
-  value,
-  onChange,
   onSend,
   onStop,
   busy,
@@ -42,9 +40,7 @@ export function Composer({
   onGoLatest,
 }: {
   isChat: boolean;
-  value: string;
-  onChange: (v: string) => void;
-  onSend: () => void;
+  onSend: (text: string) => void;
   onStop: () => void;
   busy: boolean;
   disabled: boolean;
@@ -63,9 +59,9 @@ export function Composer({
   onGoLatest: () => void;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
-  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const [hasDraft, setHasDraft] = useState(false);
+  const inputRef = useRef<DraftTextareaHandle>(null);
   const pickerRef = useRef<HTMLDivElement>(null);
-  const composingRef = useRef(false);
   // UI6-5：Android 上「+」菜单用底部弹层，返回键先关菜单；支持下滑关闭
   const isAndroid = typeof navigator !== "undefined" && /Android/i.test(navigator.userAgent);
   const plusBtnRef = useRef<HTMLButtonElement>(null);
@@ -81,7 +77,7 @@ export function Composer({
         const now = keyboardInset();
         if (now === last) return;
         last = now;
-        if (now > 0) inputRef.current?.scrollIntoView({ block: "nearest" });
+        if (now > 0) inputRef.current?.scrollIntoView();
       }, 100);
     });
     return () => {
@@ -90,44 +86,13 @@ export function Composer({
     };
   }, []);
 
-  useEffect(() => {
-    if (readOnly) return;
-    const el = inputRef.current;
-    if (el) fitTextarea(el, 144);
-  }, [value, readOnly]);
-
   const send = () => {
     if (busy || disabled) return;
-    if (!value.trim() && attachments.length === 0) return;
-    onSend();
-  };
-
-  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === "Escape") {
-      if (menuOpen || levelsOpen) {
-        setMenuOpen(false);
-        setLevelsOpen(false);
-        e.preventDefault();
-        return;
-      }
-      if (busy) {
-        onStop();
-        e.preventDefault();
-      }
-      return;
-    }
-    if (e.ctrlKey && e.key === "Enter") {
-      // UI6-7：Ctrl+Enter 直接发送（不打断输入法组字）
-      if (composingRef.current || e.nativeEvent.isComposing) return;
-      e.preventDefault();
-      send();
-      return;
-    }
-    if (e.key !== "Enter" || e.shiftKey) return;
-    // 输入法组字中的 Enter 不发送
-    if (composingRef.current || e.nativeEvent.isComposing) return;
-    e.preventDefault();
-    send();
+    const text = (inputRef.current?.getText() ?? "").trim();
+    if (!text && attachments.length === 0) return;
+    inputRef.current?.clear();
+    setHasDraft(false);
+    onSend(text);
   };
 
   const pick = (kind: "image" | "file") => {
@@ -312,24 +277,27 @@ export function Composer({
           )}
         </div>
 
-        <textarea
+        <DraftTextarea
           ref={inputRef}
           className="nx-composer-input"
-          rows={1}
-          value={value}
           placeholder={
             busy
               ? "AI 正在回复..."
               : "可以描述行为，也可以直接对话…"
           }
-          onChange={(e) => onChange(e.target.value)}
-          onInput={(e) => fitTextarea(e.currentTarget, 144)}
-          onKeyDown={handleKeyDown}
-          onCompositionStart={() => {
-            composingRef.current = true;
-          }}
-          onCompositionEnd={() => {
-            composingRef.current = false;
+          onDraftChange={setHasDraft}
+          onSend={(text) => onSend(text)}
+          onEscape={() => {
+            if (menuOpen || levelsOpen) {
+              setMenuOpen(false);
+              setLevelsOpen(false);
+              return true;
+            }
+            if (busy) {
+              onStop();
+              return true;
+            }
+            return false;
           }}
           disabled={disabled}
         />
@@ -343,7 +311,7 @@ export function Composer({
             type="button"
             className="nx-sendbtn"
             onClick={send}
-            disabled={disabled || (!value.trim() && attachments.length === 0)}
+            disabled={disabled || (!hasDraft && attachments.length === 0)}
             aria-label="发送"
           >
             <ArrowUp size={18} />

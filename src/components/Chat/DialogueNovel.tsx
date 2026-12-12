@@ -19,7 +19,7 @@ import { deriveChapterInfo } from "@/lib/chapterInfo";
 import type { SceneInfo } from "@/lib/sceneTemplate";
 import { stopCompress, estimateOccupancyTokens, runCompression, declineCompressHint, COMPRESS_HINT_TEXT } from "@/lib/contextCompress";
 import { bg } from "@/lib/bg";
-import { fitTextarea } from "@/lib/autoGrow";
+import { DraftTextarea, type DraftTextareaHandle } from "./DraftTextarea";
 import { AttachmentPicker, type Attachment } from "./AttachmentPicker";
 import { SimpleChat } from "./SimpleChat";
 import { ctxHandler } from "@/lib/contextMenu";
@@ -42,7 +42,7 @@ function ClassicDialogue() {
   const compressStage = useUIStore((s) => s.compressStage);
   // 对话页是否在显示（隐藏时滚动位置不可信，交给下面的恢复逻辑）
   const onChatRoute = useUIStore((s) => s.simpleRoute === "chat");
-  const [inputValue, setInputValue] = useState("");
+  const [hasDraft, setHasDraft] = useState(false);
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   // 长故事提示条只对当前会话生效
   const longStoryHintForThis = !!longStoryHint && !!activeSession && longStoryHint.sessionId === activeSession.id;
@@ -58,7 +58,7 @@ function ClassicDialogue() {
   const [sceneOverflow, setSceneOverflow] = useState(false);
   const sceneMeasureRef = useRef<HTMLDivElement>(null);
   const sceneUserToggledRef = useRef(false);
-  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const inputRef = useRef<DraftTextareaHandle>(null);
   // 动态章节名/章节号：由消息历史推导（标题变化即 +1），重启或切换会话后保持一致
   // 重新生成时只是替换该位置的消息，章节号会随历史自动修正，无需额外锁定
   // 流式完成过渡动画：正文从模板全文切换到解析 body 时淡入，避免「突然截断」的突兀感
@@ -191,8 +191,8 @@ function ClassicDialogue() {
   // 组件卸载（切会话/关闭对话）时中止仍在进行的请求，避免后台流继续消耗与写库
   useEffect(() => () => stopStreaming(), [stopStreaming]);
 
-  const handleSend = () => {
-    const text = inputValue.trim();
+  const handleSend = (rawText: string) => {
+    const text = rawText.trim();
     if ((!text && attachments.length === 0) || busy) return;
     const blocker = getSendBlocker();
     if (blocker) {
@@ -200,8 +200,7 @@ function ClassicDialogue() {
       return;
     }
     // 新轮次：无需清理章节锁定（章节号由消息历史推导）
-    setInputValue("");
-    
+
     // 提取图片和文件内容
     const images = attachments
       .filter((a) => a.type === "image")
@@ -221,18 +220,10 @@ function ClassicDialogue() {
     sendMessage(finalText, images.length > 0 ? images : undefined);
   };
 
-  const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === "Enter" && !e.shiftKey) {
-      e.preventDefault();
-      handleSend();
-    }
-  };
-
+  // 切换会话时输入框重新挂载，草稿状态一并复位
   useEffect(() => {
-    const el = inputRef.current;
-    if (!el) return;
-    requestAnimationFrame(() => fitTextarea(el, 160));
-  }, [inputValue, activeSession?.id]);
+    setHasDraft(false);
+  }, [activeSession?.id]);
 
   // Copy message content
   const handleCopy = (msg: typeof messages[0]) => {
@@ -512,12 +503,12 @@ function ClassicDialogue() {
       notify(blocker, "settings");
       return;
     }
-    setInputValue(text.trim());
+    inputRef.current?.setText(text.trim());
     // 选择推荐后自动收回推荐条
     setSuggestBarOpen(false);
     if (inputRef.current) {
       inputRef.current.focus();
-      inputRef.current.scrollIntoView({ block: "nearest" });
+      inputRef.current.scrollIntoView();
     }
   };
 
@@ -641,6 +632,8 @@ function ClassicDialogue() {
             return visibleMessages.map((msg, idx) => {
               // 搜索结果跳转：目标消息正文内高亮匹配关键词
               const hl = highlightId === msg.id && targetKeyword ? targetKeyword : "";
+              // 屏外消息跳过排版；最后三条与流式期间不动
+              const skip = !streaming && idx < visibleMessages.length - 3;
               // 空内容的 assistant 消息（未完成的流式占位）不渲染，避免空白条；工具调用/错误消息除外
               if (msg.role === "assistant" && !msg.content && !msg.error && !(msg.tools && msg.tools.length > 0)) return null;
               // 请求失败：显示"人话"错误卡片（错误不进故事、不入库，重新加载会话后自动消失）
@@ -678,7 +671,7 @@ function ClassicDialogue() {
                   <div
                     key={msg.id}
                     data-msg-id={msg.id}
-                    className={"seed-msg-wrapper" + (highlightId === msg.id ? " seed-msg-highlight" : "")}
+                    className={"seed-msg-wrapper" + (highlightId === msg.id ? " seed-msg-highlight" : "") + (skip ? " nx-msg-skip" : "")}
                     style={{ animationDelay: `${Math.min(idx * 0.05, 0.5)}s` }}
                     onContextMenu={ctxHandler(() => [
                       { label: "复制", onClick: () => handleCopy(msg) },
@@ -799,7 +792,7 @@ function ClassicDialogue() {
                 <div
                   key={msg.id}
                   data-msg-id={msg.id}
-                  className={"seed-msg-wrapper" + (highlightId === msg.id ? " seed-msg-highlight" : "")}
+                  className={"seed-msg-wrapper" + (highlightId === msg.id ? " seed-msg-highlight" : "") + (skip ? " nx-msg-skip" : "")}
                   style={{ animationDelay: `${Math.min(idx * 0.05, 0.5)}s` }}
                   onContextMenu={ctxHandler(() => [
                     { label: "复制", onClick: () => handleCopy(msg) },
@@ -991,25 +984,24 @@ function ClassicDialogue() {
               disabled={busy}
               compact
             />
-            <textarea
+            <DraftTextarea
+              key={activeSession?.id}
               ref={inputRef}
               className="seed-text-input"
               placeholder={busy ? "AI 正在回复..." : "可以描述行为，也可以直接对话…"}
-              value={inputValue}
-              onChange={(e) => setInputValue(e.target.value)}
-              onKeyDown={handleKeyDown}
-              onInput={(e) => fitTextarea(e.currentTarget, 160)}
-              onFocus={() => setInputHidden(false)}
-              rows={1}
               disabled={busy}
-              style={{ resize: "none" }}
+              allowEmpty={attachments.length > 0}
+              onSend={handleSend}
+              onDraftChange={setHasDraft}
+              onFocus={() => setInputHidden(false)}
+              maxHeight={160}
             />
             {busy ? (
               <button className="seed-send-btn" onClick={stopStreaming} style={{ background: "var(--danger, #ef4444)" }}>
                 <svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2" /></svg>
               </button>
             ) : (
-              <button className="seed-send-btn" onClick={handleSend} disabled={!inputValue.trim() && attachments.length === 0}>
+              <button className="seed-send-btn" onClick={() => inputRef.current?.submit()} disabled={!hasDraft && attachments.length === 0}>
                 <svg viewBox="0 0 24 24">
                   <line x1="12" y1="19" x2="12" y2="5" />
                   <polyline points="5 12 12 5 19 12" />

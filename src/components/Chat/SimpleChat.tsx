@@ -24,11 +24,12 @@ import { parseSceneAnalysis, type SceneAnalysis } from "@/lib/sceneAnalyzer";
 import { groupSessions } from "@/lib/storyGroups";
 import { exportStoryToFile } from "@/lib/exportStory";
 import { setPendingGroupUndo } from "@/lib/groupUndo";
-import { stopCompress, runCompression, declineCompressHint, COMPRESS_HINT_TEXT } from "@/lib/contextCompress";
+import { stopCompress, runCompression, declineCompressHint, COMPRESS_HINT_TEXT, estimateOccupancyTokens, getContextWindowTokens } from "@/lib/contextCompress";
 import { registerPendingWrite } from "@/lib/pendingWrites";
 import { modelSupportsImages } from "@/lib/vision";
 import { modelCaps } from "@/lib/modelCaps";
 import { normalizeThinkingLevel } from "@/lib/thinkingParams";
+import { ringPct } from "@/lib/contextRing";
 import { registerBackHandler } from "@/lib/androidBack";
 import { FREE_CHAT_EMPTY_TITLE, FREE_CHAT_EMPTY_SUB } from "@/components/Chat/freeChatCopy";
 import type { Message } from "@/types";
@@ -77,7 +78,6 @@ export function SimpleChat() {
   const seenSessionRef = useRef<string | null>(null);
   const firstLoadDoneRef = useRef(false);
   const [newMsgIds, setNewMsgIds] = useState<Set<string>>(new Set());
-  const [input, setInput] = useState("");
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [storyOpen, setStoryOpen] = useState(false);
   const [modelOpen, setModelOpen] = useState(false);
@@ -126,6 +126,16 @@ export function SimpleChat() {
   const profile = sessionProfile(activeSession, null);
   const isChat = (activeSession?.kind ?? "adventure") === "blank";
   const hasFormat = profile.format;
+
+  // 上下文占用：与「快满了」提示、整理判定同一口径；只在条数/流式结束/切会话/换模型时重算
+  const occupancy = useMemo(() => {
+    if (!activeSession || isChat || activeSession.locked) return null;
+    const used = estimateOccupancyTokens(activeSession, messages);
+    const total = getContextWindowTokens();
+    if (total <= 0) return null;
+    return { used, total, pct: ringPct(used, total) };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeSession?.id, activeSession?.locked, isChat, messages.length, streaming, activeModel]);
   // 正文基础字号：novel 原样、chat 由 MessageBody 自己 −2
   const baseFontSize = FONT_SIZE_MAP[messageFontSize] || 15;
   const fontSize = baseFontSize - 2;
@@ -483,9 +493,9 @@ export function SimpleChat() {
     }),
   [storyOpen, modelOpen, readingOpen, renameOpen, menuMsgId, setSimpleRoute, onChatRoute]);
 
-  const handleSend = () => {
+  const handleSend = (rawText: string) => {
     if (!activeSession || busy || readOnly) return;
-    const text = input.trim();
+    const text = rawText.trim();
     const images = attachments.filter((a) => a.type === "image").map((a) => a.dataUrl);
     const files = attachments.filter((a) => a.type === "file").map((a) => ({ name: a.name, content: a.dataUrl }));
     if (!text && images.length === 0 && files.length === 0) return;
@@ -497,7 +507,6 @@ export function SimpleChat() {
         rename(activeSession.id, next);
       }
     }
-    setInput("");
     // 主动发送＝要看新内容，恢复跟随
     followBottomRef.current = true;
     setAttachments([]);
@@ -683,6 +692,9 @@ export function SimpleChat() {
         onSwitchVolume={(id) => setActive(id)}
         onOpenReading={() => setReadingOpen(true)}
         onOpenSetup={() => setStoryOpen(true)}
+        occupancy={occupancy}
+        canCompress={hasFormat && !compressing}
+        onNewVolume={() => setConfirmNewVolume(true)}
       />
 
       <ReadingSheet
@@ -729,7 +741,7 @@ export function SimpleChat() {
             </div>
           )}
 
-          {chapterRows.map(({ m, chapterNo, chapterTitle }) => (
+          {chapterRows.map(({ m, chapterNo, chapterTitle }, index) => (
             <MessageRow
               key={m.id}
               m={m}
@@ -750,6 +762,7 @@ export function SimpleChat() {
               suggestions={m.id === lastAssistantId ? suggestions : EMPTY_SUGGESTIONS}
               chapterNo={chapterNo}
               chapterTitle={chapterTitle}
+              skipLayout={!streaming && index < chapterRows.length - 3}
             />
           ))}
 
@@ -808,9 +821,8 @@ export function SimpleChat() {
       )}
 
       <Composer
+        key={activeSession.id}
         isChat={isChat}
-        value={input}
-        onChange={setInput}
         onSend={handleSend}
         onStop={requestStop}
         busy={busy}

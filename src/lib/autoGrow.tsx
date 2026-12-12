@@ -1,11 +1,31 @@
 import { useEffect, useRef } from "react";
 
 /** textarea 高度随内容自适应（上限 maxHeight，超出出现滚动） */
+const growState = new WeakMap<HTMLTextAreaElement, { len: number; raf: number | null }>();
+
 export function fitTextarea(el: HTMLTextAreaElement, maxHeight = 320) {
-  el.style.height = "auto";
-  const target = Math.min(el.scrollHeight + 2, maxHeight);
-  el.style.height = target + "px";
-  el.style.overflowY = el.scrollHeight > maxHeight ? "auto" : "hidden";
+  // 支持 field-sizing 的环境交给 CSS，JS 不再为了量高度打断排版
+  if (typeof CSS !== "undefined" && CSS.supports?.("field-sizing", "content")) {
+    el.style.overflowY = "auto";
+    return;
+  }
+  const st = growState.get(el) ?? { len: -1, raf: null };
+  const prevLen = st.len;
+  st.len = el.value.length;
+  growState.set(el, st);
+  // 同一帧内多次输入合并成一次测量
+  if (st.raf !== null) return;
+  st.raf = requestAnimationFrame(() => {
+    st.raf = null;
+    const cur = el.value.length;
+    const client = el.clientHeight;
+    // 文字只增不减，且当前高度还装得下：不做 height=auto 的强制排版
+    if (prevLen >= 0 && cur >= prevLen && el.scrollHeight <= client) return;
+    el.style.height = "auto";
+    const target = Math.min(el.scrollHeight + 2, maxHeight);
+    el.style.height = target + "px";
+    el.style.overflowY = el.scrollHeight > maxHeight ? "auto" : "hidden";
+  });
 }
 
 /** 固定宽度 input 随内容自适应宽度（min~max，按字号测量文本宽度） */

@@ -2,10 +2,18 @@ import { useState, useRef } from "react";
 import { ArrowLeft, ChevronDown, MoreHorizontal, Check, BookOpenText } from "lucide-react";
 import type { Session } from "@/types";
 import { Popover } from "@/components/motion";
+import { ringLevel } from "@/lib/contextRing";
 
 export interface HeaderVolume {
   session: Session;
   volumeNo: number;
+}
+
+/** 顶栏上下文占用圆环：只显示百分比，点开才给数字与整理入口 */
+export interface HeaderOccupancy {
+  pct: number;
+  used: number;
+  total: number;
 }
 
 /**
@@ -22,6 +30,9 @@ export function ChatHeader({
   onSwitchVolume,
   onOpenReading,
   onOpenSetup,
+  occupancy,
+  canCompress,
+  onNewVolume,
 }: {
   session: Session;
   volumes: HeaderVolume[];
@@ -32,8 +43,15 @@ export function ChatHeader({
   onOpenReading: () => void;
   /** 故事设定（世界观 / 当前场景 / 人物 / 文风）的直达入口 */
   onOpenSetup: () => void;
+  /** 上下文占用；不传或 null 不显示（自由聊天、只读卷） */
+  occupancy?: HeaderOccupancy | null;
+  /** 当前卷是否还能整理出新卷 */
+  canCompress?: boolean;
+  onNewVolume?: () => void;
 }) {
   const [volOpen, setVolOpen] = useState(false);
+  const [ctxOpen, setCtxOpen] = useState(false);
+  const ctxBtnRef = useRef<HTMLButtonElement>(null);
   const volBtnRef = useRef<HTMLButtonElement>(null);
   const volumeNo = session.chainIndex && session.chainIndex > 0 ? session.chainIndex : 1;
   const hasVolumes = !isChat && volumes.length > 1;
@@ -45,6 +63,32 @@ export function ChatHeader({
           <ArrowLeft size={20} />
         </button>
         <div className="nx-chat-head-acts">
+          {occupancy && (
+            <button
+              ref={ctxBtnRef}
+              type="button"
+              className={"nx-ctxring is-" + ringLevel(occupancy.pct)}
+              aria-label={`上下文占用 ${occupancy.pct}%`}
+              title={`上下文 ${occupancy.pct}%`}
+              onClick={() => setCtxOpen((v) => !v)}
+            >
+              <svg viewBox="0 0 28 28" width="26" height="26" aria-hidden="true">
+                <circle cx="14" cy="14" r="10.5" fill="none" stroke="currentColor" strokeOpacity="0.16" strokeWidth="2.6" />
+                <circle
+                  cx="14"
+                  cy="14"
+                  r="10.5"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.6"
+                  strokeLinecap="round"
+                  strokeDasharray={`${Math.min(100, occupancy.pct) * 0.6597} 66`}
+                  transform="rotate(-90 14 14)"
+                />
+              </svg>
+              <span>{occupancy.pct}</span>
+            </button>
+          )}
           {/* 0.3.5：故事设定面板对聊天也开放（底座 / 文风 / 排版都在里面） */}
           <button type="button" className="nx-iconbtn" aria-label="故事设定" title="故事设定" onClick={onOpenSetup}>
             <BookOpenText size={20} />
@@ -108,6 +152,42 @@ export function ChatHeader({
           })}
         </div>
       </Popover>
+
+      <Popover
+        open={ctxOpen && !!occupancy}
+        onClose={() => setCtxOpen(false)}
+        anchor={ctxBtnRef.current}
+        maxWidth={260}
+        surface={false}
+        contentStyle={{ padding: 0, background: "transparent", border: "none", boxShadow: "none" }}
+      >
+        {occupancy && (
+          <div className="nx-ctxpop nr-mo-surface">
+            <div className="nx-ctxpop-line">
+              <span>上下文 {occupancy.pct}%</span>
+              <span className="nx-ctxpop-num">
+                {wan(occupancy.used)} 万 / {wan(occupancy.total)} 万
+              </span>
+            </div>
+            <button
+              type="button"
+              className="nx-ctxpop-btn"
+              disabled={!canCompress}
+              onClick={() => {
+                setCtxOpen(false);
+                onNewVolume?.();
+              }}
+            >
+              整理成新卷
+            </button>
+          </div>
+        )}
+      </Popover>
     </div>
   );
+}
+
+/** token 数按万显示，一位小数 */
+function wan(n: number): string {
+  return (n / 10000).toFixed(1);
 }

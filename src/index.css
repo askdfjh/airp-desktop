@@ -3482,6 +3482,8 @@ details > :not(summary) { margin-top: 6px; }
 .nx-chat-loading { text-align: center; padding: 30px 0; }
 .nx-vol-divider { margin: 6px 0 22px; text-align: center; font-size: 12px; letter-spacing: .18em; color: var(--seed-muted); }
 .nx-msg { position: relative; margin-bottom: 22px; }
+/* 屏外消息跳过排版；最后三条与流式中的那条不加（见 SimpleChat / DialogueNovel） */
+.nx-msg-skip { content-visibility: auto; contain-intrinsic-size: auto 480px; }
 .nx-msg-highlight, .nx-msg-jump { animation: nx-msg-flash 1.6s ease-out; border-radius: 10px; }
 
 .nx-msg-ai { position: relative; }
@@ -3547,11 +3549,11 @@ details > :not(summary) { margin-top: 6px; }
 .nx-chat-empty p { margin: 0; font-size: 13px; line-height: 1.7; }
 
 /* ---- 底栏 ---- */
-.nx-composer { flex: 0 0 auto; padding: 8px 12px calc(10px + env(safe-area-inset-bottom)); border-top: 1px solid var(--seed-border); background: var(--seed-glass); backdrop-filter: blur(14px); }
+.nx-composer { flex: 0 0 auto; padding: 8px 12px calc(10px + env(safe-area-inset-bottom)); border-top: 1px solid var(--seed-border); background: var(--seed-glass); backdrop-filter: blur(14px); contain: layout; }
 .nx-composer--readonly { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 16px; text-align: center; }
 .nx-composer--readonly p { margin: 0; font-size: 13px; color: var(--seed-muted); }
 .nx-composer-row { display: flex; align-items: flex-end; gap: 6px; }
-.nx-composer-input { flex: 1; min-width: 0; max-height: 144px; padding: 11px 12px; border: 1px solid var(--seed-border); border-radius: 12px; background: var(--seed-bg); color: var(--seed-fg); font-family: var(--font); font-size: 14px; line-height: 1.6; resize: none; outline: none; }
+.nx-composer-input { flex: 1; min-width: 0; max-height: 144px; padding: 11px 12px; border: 1px solid var(--seed-border); border-radius: 12px; background: var(--seed-bg); color: var(--seed-fg); font-family: var(--font); font-size: 14px; line-height: 1.6; resize: none; outline: none; field-sizing: content; }
 .nx-composer-input:focus { border-color: var(--seed-accent-border); }
 .nx-composer-note { margin: 6px 0 0 46px; font-size: 11.5px; color: var(--seed-accent); }
 .nx-pluswrap { position: relative; }

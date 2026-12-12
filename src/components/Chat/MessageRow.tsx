@@ -45,6 +45,8 @@ export interface MessageRowProps {
   suggestions: readonly string[];
   chapterNo: number;
   chapterTitle: string | null;
+  /** 屏外消息跳过排版；最后三条和正在流式的那条不传 */
+  skipLayout?: boolean;
 }
 
 /**
@@ -70,6 +72,7 @@ export const MessageRow = memo(function MessageRow({
   suggestions,
   chapterNo,
   chapterTitle,
+  skipLayout,
 }: MessageRowProps) {
   const api = apiRef.current;
   if (!api) return null;
@@ -158,7 +161,7 @@ export const MessageRow = memo(function MessageRow({
         if (e.target !== e.currentTarget) return;
         if (isNew) api.clearNew(m.id);
       }}
-      className={"nx-msg nx-msg--" + m.role + (highlight ? " nx-msg-highlight" : "")}
+      className={"nx-msg nx-msg--" + m.role + (highlight ? " nx-msg-highlight" : "") + (skipLayout ? " nx-msg-skip" : "")}
       onContextMenu={ctxHandler(() => api.menuItemsFor(m))}
       onTouchStart={() => api.startLongPress(m.id)}
       onTouchEnd={api.endLongPress}
