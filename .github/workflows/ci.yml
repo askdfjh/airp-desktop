@@ -62,6 +62,9 @@ jobs:
             libssl-dev \
             patchelf
 
+      - name: Prepare frontend dist directory
+        run: mkdir -p dist
+
       - name: Test
         working-directory: src-tauri
         run: cargo test --lib
