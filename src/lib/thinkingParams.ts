@@ -225,6 +225,18 @@ export function buildOpenAICompatThinking(input: {
   // 其他主机（中转站、Gemini 的 /openai 兼容地址…）：按模型族判断
   if (/deepseek|glm|kimi|mimo|doubao/i.test(m)) return deepseekStyle(level, m);
   if (/qwen[34]|qwq/i.test(m)) return qwenThinkingStyle(level);
+  // 中转站 Gemini：只发 reasoning_effort 时上游会思考（usage 里有 reasoning_tokens），但不回思考正文。
+  // 2026-12-12 抓包：必须同时带 OpenRouter 风格的 reasoning.effort + include_thoughts，
+  // 上游才在 delta.reasoning_content 里给思考内容（openai.ts 已能解析该字段）。
+  if (/gemini/i.test(m)) {
+    if (level === "off") return { reasoning_effort: "none" };
+    if (level === "auto") return {};
+    return {
+      reasoning_effort: level,
+      reasoning: { effort: level },
+      extra_body: { google: { thinking_config: { include_thoughts: true } } },
+    };
+  }
   if (level === "off") return { reasoning_effort: "none" };
   if (level === "auto") return {};
   return { reasoning_effort: level };

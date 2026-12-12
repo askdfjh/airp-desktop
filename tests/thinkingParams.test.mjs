@@ -222,13 +222,25 @@ test("isThinkingModel 覆盖 claude 4/5", () => {
   assert.equal(isThinkingModel("gpt-4o"), false);
 });
 
-test("自定义中转 + gemini 模型走兜底分支", () => {
+test("自定义中转 + gemini 模型：高/关闭带 reasoning_effort，高另有 reasoning.effort + include_thoughts", () => {
   const baseUrl = "https://relay.example.com/v1";
   assert.equal(hostOf(baseUrl), "relay.example.com");
   assert.equal(isThinkingModel("gemini-3.8-flash"), true);
   // 自动：opt-in 语义，不显式下发
   assert.deepEqual(map(baseUrl, "gemini-3.8-flash", "auto"), {});
-  // 高 / 关闭：兜底分支下发 reasoning_effort
-  assert.deepEqual(map(baseUrl, "gemini-3.8-flash", "high"), { reasoning_effort: "high" });
+  // 高：抓包证明只发 reasoning_effort 只思考不返回正文；要加 reasoning.effort + include_thoughts
+  assert.deepEqual(map(baseUrl, "gemini-3.8-flash", "high"), {
+    reasoning_effort: "high",
+    reasoning: { effort: "high" },
+    extra_body: { google: { thinking_config: { include_thoughts: true } } },
+  });
+  assert.deepEqual(map(baseUrl, "gemini-3.5-flash-lite", "max"), {
+    reasoning_effort: "max",
+    reasoning: { effort: "max" },
+    extra_body: { google: { thinking_config: { include_thoughts: true } } },
+  });
   assert.deepEqual(map(baseUrl, "gemini-3.8-flash", "off"), { reasoning_effort: "none" });
+  // 其他模型请求体不变
+  assert.deepEqual(map(baseUrl, "some-model", "high"), { reasoning_effort: "high" });
+  assert.deepEqual(map(baseUrl, "gpt-4o-mini", "high", "send"), { reasoning_effort: "high" });
 });
