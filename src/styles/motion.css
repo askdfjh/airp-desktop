@@ -392,7 +392,7 @@
 /* 去掉模糊后半透明面板会透出下层文字：Android 上面板底改为接近不透明的纯色。
    浮层内容统一带 .nr-mo-surface（Overlay 里加），行内 background 也一起盖掉。 */
 [data-platform="android"] .nr-mo-surface {
-  background: color-mix(in srgb, var(--nr-surface) 97%, transparent) !important;
+  background: var(--nr-surface) !important;
 }
 /* 提示条不经过 Overlay、拿不到 .nr-mo-surface（R2）。
    只补 .nx-toast / .nx-slowbar：它们原本是 --seed-glass 半透明；

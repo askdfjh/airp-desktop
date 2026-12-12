@@ -11,6 +11,7 @@ import { MessageRow, type MessageRowApi } from "./MessageRow";
 import { sessionProfile } from "@/lib/sessionProfile";
 import { ReadingSheet } from "./ReadingSheet";
 import { ChatHeader } from "./ChatHeader";
+import { SearchPanel } from "./SearchPanel";
 import { storyGroupKey } from "@/lib/storyGroups";
 import { setChatBusy, setChatReady } from "@/lib/motion/chatReady";
 import { Composer } from "./Composer";
@@ -82,6 +83,7 @@ export function SimpleChat() {
   const [storyOpen, setStoryOpen] = useState(false);
   const [modelOpen, setModelOpen] = useState(false);
   const [readingOpen, setReadingOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
   const [renameOpen, setRenameOpen] = useState(false);
   const [renameValue, setRenameValue] = useState("");
   const [confirmNewVolume, setConfirmNewVolume] = useState(false);
@@ -131,13 +133,13 @@ export function SimpleChat() {
 
   // 上下文占用：与「快满了」提示、整理判定同一口径；只在条数/流式结束/切会话/换模型时重算
   const occupancy = useMemo(() => {
-    if (!activeSession || isChat || activeSession.locked) return null;
+    if (!activeSession || activeSession.locked) return null;
     const used = estimateOccupancyTokens(activeSession, messages);
     const total = getContextWindowTokens();
     if (total <= 0) return null;
     return { used, total, pct: ringPct(used, total) };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeSession?.id, activeSession?.locked, isChat, messages.length, streaming, activeModel]);
+  }, [activeSession?.id, activeSession?.locked, messages.length, streaming, activeModel]);
   // 正文基础字号：novel 原样、chat 由 MessageBody 自己 −2
   const baseFontSize = FONT_SIZE_MAP[messageFontSize] || 15;
   const fontSize = baseFontSize - 2;
@@ -725,10 +727,13 @@ export function SimpleChat() {
         onOpenModel={() => { setReadingOpen(false); setModelOpen(true); }}
         onNewVolume={() => { setReadingOpen(false); setConfirmNewVolume(true); }}
         onRename={() => { setReadingOpen(false); setRenameValue(activeSession.title); setRenameOpen(true); }}
+        onSearch={() => { setReadingOpen(false); setSearchOpen(true); }}
         onExport={() => { setReadingOpen(false); void handleExport(); }}
         onDelete={() => { setReadingOpen(false); setDeleting(true); }}
         isChat={isChat}
       />
+
+      <SearchPanel open={searchOpen} onClose={() => setSearchOpen(false)} />
 
       {compressing && (
         <div className="nx-chat-progress">
@@ -783,7 +788,7 @@ export function SimpleChat() {
               suggestions={m.id === lastAssistantId ? suggestions : EMPTY_SUGGESTIONS}
               chapterNo={chapterNo}
               chapterTitle={chapterTitle}
-              skipLayout={!streaming && index < chapterRows.length - 3}
+              skipLayout={index < chapterRows.length - 3}
             />
           ))}
 
@@ -898,9 +903,12 @@ export function SimpleChat() {
           onChange={(e) => setRenameValue(e.target.value)}
           onKeyDown={(e) => { if (e.key === "Enter") handleSaveRename(); }}
         />
-        <button type="button" className="nx-btn nx-btn--primary" onClick={handleSaveRename} disabled={!renameValue.trim()}>
-          保存
-        </button>
+        <div className="nx-sheet-ops">
+          <button type="button" className="nx-btn" onClick={() => setRenameOpen(false)}>取消</button>
+          <button type="button" className="nx-btn nx-btn--primary" onClick={handleSaveRename} disabled={!renameValue.trim()}>
+            保存
+          </button>
+        </div>
       </Sheet>
 
       <ConfirmDialog

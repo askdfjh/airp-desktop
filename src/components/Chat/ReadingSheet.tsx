@@ -16,6 +16,7 @@ export function ReadingSheet({
   onOpenModel,
   onNewVolume,
   onRename,
+  onSearch,
   onExport,
   onDelete,
   isChat,
@@ -26,6 +27,7 @@ export function ReadingSheet({
   onOpenModel: () => void;
   onNewVolume: () => void;
   onRename: () => void;
+  onSearch: () => void;
   onExport: () => void;
   onDelete: () => void;
   isChat: boolean;
@@ -121,6 +123,7 @@ export function ReadingSheet({
           {!isChat && (
             <button type="button" onClick={onNewVolume}>整理成新卷</button>
           )}
+          <button type="button" onClick={onSearch}>搜索消息</button>
           <button type="button" onClick={onRename}>重命名</button>
           {!isChat && (
             <button type="button" onClick={onExport}>导出这个故事</button>

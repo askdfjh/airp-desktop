@@ -1513,8 +1513,10 @@ body {
   transition: border-color var(--motion-3) var(--ease-out);
 }
 .nx-chat-head.scrolled { border-bottom-color: var(--nr-line-soft); }
-.nx-chat-head-row { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 2px; height: 58px; padding: 0 8px 0 6px; }
-.nx-chat-head-acts { display: flex; align-items: center; gap: 2px; flex: 0 0 auto; }
+/* R62：三栏网格。右栏至少容纳圆环和两个图标，中栏可收缩，超长标题省略号截断，任何宽度都不压图标 */
+.nx-chat-head-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(120px, 1fr); align-items: center; gap: 6px; height: 58px; padding: 0 8px 0 6px; }
+.nx-chat-head-row > .nx-iconbtn { justify-self: start; }
+.nx-chat-head-acts { display: flex; align-items: center; gap: 2px; justify-self: end; min-width: 0; }
 /* 上下文占用圆环：<65 次要色，65~80 主色，>=80 警示色 */
 .nx-ctxring {
   position: relative;
@@ -1577,6 +1579,8 @@ body {
 }
 .nx-ctxpop-btn:disabled { opacity: .45; cursor: default; }
 .nx-chat-title {
+  width: 100%;
+  min-width: 0;
   max-width: 100%;
   padding: 0;
   border: 0;
@@ -1592,8 +1596,8 @@ body {
   cursor: pointer;
   pointer-events: auto;
 }
-/* 标题层覆盖整行并居中：左侧一个图标、右侧两个图标，用 flex 居中会整体偏左几个字 */
-.nx-chat-head-title { position: absolute; left: 0; right: 0; top: 50%; transform: translateY(-50%); min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 1px; padding: 0 100px; pointer-events: none; }
+/* 标题在中栏内居中并截断；左右两侧等分剩余空间，标题保持视觉居中 */
+.nx-chat-head-title { grid-column: 2; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 1px; padding: 0; pointer-events: none; }
 .nx-chat-sub { display: flex; align-items: center; gap: 4px; min-width: 0; font-size: 11px; color: var(--nr-ink-3); pointer-events: auto; }
 .nx-volbtn { height: 24px; padding: 0 4px; border: 0; background: none; color: var(--nr-ink-3); font-size: 11.5px; cursor: pointer; }
 
@@ -2109,15 +2113,6 @@ body {
   border-radius: 22px 22px 0 0;
   background: var(--nr-surface);
   box-shadow: var(--nr-shadow-sheet);
-}
-.nx-sheet::before {
-  content: "";
-  display: block;
-  width: 36px;
-  height: 4px;
-  margin: 0 auto 14px;
-  border-radius: 2px;
-  background: var(--nr-line);
 }
 .nx-sheet h3 { margin: 0 0 4px; font-family: var(--nr-serif); font-size: 19px; font-weight: 600; color: var(--seed-fg); }
 .nx-sheet p { margin: 8px 0 16px; font-size: 12.5px; line-height: 1.65; color: var(--nr-ink-3); }

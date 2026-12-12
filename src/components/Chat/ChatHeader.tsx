@@ -1,9 +1,8 @@
 import { useState, useRef } from "react";
-import { ArrowLeft, ChevronDown, MoreHorizontal, Check, BookOpenText, Search } from "lucide-react";
+import { ArrowLeft, ChevronDown, MoreHorizontal, Check, BookOpenText } from "lucide-react";
 import type { Session } from "@/types";
 import { Popover } from "@/components/motion";
 import { ringLevel } from "@/lib/contextRing";
-import { SearchPanel } from "./SearchPanel";
 
 export interface HeaderVolume {
   session: Session;
@@ -52,7 +51,6 @@ export function ChatHeader({
 }) {
   const [volOpen, setVolOpen] = useState(false);
   const [ctxOpen, setCtxOpen] = useState(false);
-  const [searchOpen, setSearchOpen] = useState(false);
   const ctxBtnRef = useRef<HTMLButtonElement>(null);
   const volBtnRef = useRef<HTMLButtonElement>(null);
   const volumeNo = session.chainIndex && session.chainIndex > 0 ? session.chainIndex : 1;
@@ -64,6 +62,28 @@ export function ChatHeader({
         <button type="button" className="nx-iconbtn" aria-label="返回书架" onClick={onBack}>
           <ArrowLeft size={20} />
         </button>
+        <div className="nx-chat-head-title">
+          <button type="button" className="nx-chat-title" data-vt-chat="title" onClick={onRenameRequest} title="点击重命名">
+            {session.title || (isChat ? "新的聊天" : "未命名故事")}
+          </button>
+          {(isChat || hasVolumes) && (
+            <div className="nx-chat-sub">
+              {isChat ? (
+                <span>自由聊天</span>
+              ) : (
+                <button
+                  ref={volBtnRef}
+                  type="button"
+                  className="nx-volbtn"
+                  aria-expanded={volOpen}
+                  onClick={() => setVolOpen((v) => !v)}
+                >
+                  第 {volumeNo} 卷 <ChevronDown size={12} />
+                </button>
+              )}
+            </div>
+          )}
+        </div>
         <div className="nx-chat-head-acts">
           {occupancy && (
             <button
@@ -91,10 +111,6 @@ export function ChatHeader({
               <span>{occupancy.pct}</span>
             </button>
           )}
-          {/* N4e/R58：消息搜索原先只有面板没有入口，补顶栏放大镜 */}
-          <button type="button" className="nx-iconbtn" aria-label="搜索消息" title="搜索消息" onClick={() => setSearchOpen(true)}>
-            <Search size={19} />
-          </button>
           {/* 0.3.5：故事设定面板对聊天也开放（底座 / 文风 / 排版都在里面） */}
           <button type="button" className="nx-iconbtn" aria-label="故事设定" title="故事设定" onClick={onOpenSetup}>
             <BookOpenText size={20} />
@@ -102,29 +118,6 @@ export function ChatHeader({
           <button type="button" className="nx-iconbtn" aria-label="阅读设置" onClick={onOpenReading}>
             <MoreHorizontal size={20} />
           </button>
-        </div>
-        {/* 标题层绝对居中：左右两侧图标数量不同，用 flex 居中会整体偏左 */}
-        <div className="nx-chat-head-title">
-          <button type="button" className="nx-chat-title" data-vt-chat="title" onClick={onRenameRequest} title="点击重命名">
-            {session.title || (isChat ? "新的聊天" : "未命名故事")}
-          </button>
-          {(isChat || hasVolumes) && (
-            <div className="nx-chat-sub">
-              {isChat ? (
-                <span>自由聊天</span>
-              ) : (
-                <button
-                  ref={volBtnRef}
-                  type="button"
-                  className="nx-volbtn"
-                  aria-expanded={volOpen}
-                  onClick={() => setVolOpen((v) => !v)}
-                >
-                  第 {volumeNo} 卷 <ChevronDown size={12} />
-                </button>
-              )}
-            </div>
-          )}
         </div>
       </div>
 
@@ -175,21 +168,22 @@ export function ChatHeader({
                 {wan(occupancy.used)} 万 / {wan(occupancy.total)} 万
               </span>
             </div>
-            <button
-              type="button"
-              className="nx-ctxpop-btn"
-              disabled={!canCompress}
-              onClick={() => {
-                setCtxOpen(false);
-                onNewVolume?.();
-              }}
-            >
-              整理成新卷
-            </button>
+            {!isChat && (
+              <button
+                type="button"
+                className="nx-ctxpop-btn"
+                disabled={!canCompress}
+                onClick={() => {
+                  setCtxOpen(false);
+                  onNewVolume?.();
+                }}
+              >
+                整理成新卷
+              </button>
+            )}
           </div>
         )}
       </Popover>
-      <SearchPanel open={searchOpen} onClose={() => setSearchOpen(false)} />
     </div>
   );
 }
