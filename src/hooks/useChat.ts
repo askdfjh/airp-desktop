@@ -3,10 +3,9 @@ import type { Message, AttachedFile, ToolDefinition, ToolCall, ProviderConfig, C
 import { streamChat } from "@/providers";
 import { bookForSession, sessionProfile } from "@/lib/sessionProfile";
 import type { ApiMessage } from "@/providers/openai";
-import { analyzeScene, parseSceneAnalysis, buildAnalyzePrompt } from "@/lib/sceneAnalyzer";
+import { parseSceneAnalysis } from "@/lib/sceneAnalyzer";
 import { estimateTokens } from "@/lib/characterExtract";
 import { logError } from "@/lib/appLog";
-import { enqueueSerialWrite } from "@/lib/writeQueue";
 import { SessionRequestLifecycle } from "@/lib/sessionRequestLifecycle";
 import { resolveGenerationPreset } from "@/lib/generationPreset";
 import { createNativeReplyCleaner } from "@/lib/nativeReplyCleaner";
@@ -14,47 +13,35 @@ import { normalizeThinkingLevel } from "@/lib/thinkingParams";
 import { bg } from "@/lib/bg";
 import { useProviderStore } from "@/stores/providerStore";
 import { useSessionStore, ensureSessionHydrated } from "@/stores/sessionStore";
-import { loadMessages, insertMessage, updateMessageContent, updateMessageThinking, updateMessageSceneAnalysis, updateMessageTokenUsage, deleteMessage as deleteMessageDb, loadCharacterStates, loadStageState } from "@/lib/db";
+import { loadMessages, insertMessage, updateMessageContent, updateMessageThinking, updateMessageTokenUsage, deleteMessage as deleteMessageDb, loadCharacterStates, loadStageState } from "@/lib/db";
 import type { CharacterState } from "@/lib/randomness/characterState";
 import type { StageState } from "@/lib/randomness/stageState";
 import { refreshStatesForTurn, refreshStageForTurn } from "@/lib/randomness/stateWiring";
 import { detectKeyDeed, bondPassDue } from "@/lib/keyDeed";
 import { shouldRewrite } from "@/lib/randomness/repetition";
-import { getBuiltinTools, executeBuiltinTool } from "@/tools/builtinTools";
-import { useMcpStore } from "@/stores/mcpStore";
-import { callTool as callMcpTool } from "@/lib/mcpClient";
-import { useUIStore, surfaceAiBlocker } from "@/stores/uiStore";
+import { useUIStore } from "@/stores/uiStore";
 import { useWorldStore } from "@/stores/worldStore";
 import { modelSupportsImages } from "@/lib/vision";
-import { pickWorldEvent } from "@/lib/worldPulse";
-import { completeAgenda } from "@/lib/offstage";
 import { useGenerationStore } from "@/stores/generationStore";
 import { usePromptInjectionStore } from "@/stores/promptInjectionStore";
 import { loadSessionCharacterCards } from "@/lib/db";
 import type { LoadedExtractedCard } from "@/lib/characterExtract";
-
-// 场景分析失败提示节流（模型服务不可用时避免每次回复都弹 toast）
-let lastSceneFailNotifyAt = 0;
-import { maybePromptCompress, isPostCompress, estimateHistoryTokens, COMPRESS_BUSY_TEXT } from "@/lib/contextCompress";
+import { maybePromptCompress, isPostCompress, COMPRESS_BUSY_TEXT } from "@/services/contextCompress";
 import { classifyChatError } from "@/lib/friendlyError";
 import { generationParamsOf } from "@/lib/simpleSettingsMap";
-import { buildApiMessageList, toolsOnForSession } from "@/lib/apiMessageBuilder";
-import { modelCaps } from "@/lib/modelCaps";
-import { normalizePacing, volumeBudget, volumeProgress } from "@/lib/pacing";
-import { beginTurn, finishTurn } from "@/lib/director";
-import { decideOnArc } from "@/lib/arcWatch";
-import { requestVolumePlan } from "@/lib/volumePlan";
-import { splitCastNames, splitCastPersons, isGenericName } from "@/lib/castWatch";
+import { buildApiMessageList, toolsOnForSession } from "@/services/apiMessageBuilder";
+import { normalizePacing } from "@/lib/pacing";
+import { isGenericName } from "@/lib/castWatch";
 import { decayBonds } from "@/lib/bond";
 import { stripOffstageLeak } from "@/lib/offstage";
-import { collectPeople, emptyPeople, migrateCharacterStates, normalizePeople, pickComplianceCard, trackExtras, updateToward } from "@/lib/people";
+import { emptyPeople, migrateCharacterStates, normalizePeople } from "@/lib/people";
+import { blockSend, collectTools, executeTool, getSendBlocker, modelToolsUnsupported, persistMessageWrite } from "./chat/chatTools";
+import { usePacingAndPeople } from "./chat/usePacingAndPeople";
+import { useSceneAnalysis } from "./chat/useSceneAnalysis";
+
+export { getSendBlocker };
 
 const MAX_TOOL_ROUNDS = 3;
-
-/** 人名兜底身份：角色卡描述的第一句（人物表里当 identity 用） */
-function cardIdentity(card: LoadedExtractedCard): string {
-  return (card.description || "").split(/[。！？!?\n]/)[0]?.trim().slice(0, 30) ?? "";
-}
 
 /**
  * 流式正文提交间隔（ms）。原来 20ms：一帧一次 setMessages，整页跟着重渲染；
@@ -70,112 +57,6 @@ const STREAM_FLUSH_MS = 55;
 const SEARCH_ANSWER_RULE =
   "\n\n【回答要求】以上是最新搜索结果。请直接据此回答用户的问题，引用具体信息与来源，不要凭自身知识编造；若结果不足以回答，请说明缺少什么。不要再调用 web_search 工具。";
 
-/** 关键写入（消息落库）失败：记日志并提示用户，避免静默丢消息。 */
-async function persistMessageWrite(key: string, run: () => Promise<void>, tag: string): Promise<boolean> {
-  try {
-    await enqueueSerialWrite(key, run);
-    return true;
-  } catch (e) {
-    logError(tag, e instanceof Error ? e.message : String(e), e);
-    useUIStore.getState().notify("消息保存失败，请检查运行日志");
-    return false;
-  }
-}
-
-// 检查当前是否配置了可用的模型服务；未配置时返回提示文案，配置正常返回 null
-export function getSendBlocker(): string | null {
-  const ps = useProviderStore.getState();
-  // 压缩续集锁定：原会话只读，禁止继续写（分支不受限）
-  const ss = useSessionStore.getState();
-  const cur = ss.activeId ? ss.sessions.find((x) => x.id === ss.activeId) : null;
-  if (cur?.locked) {
-    return `该会话已整理锁定（第 ${cur.chainIndex ?? 1} 卷），请从续集会话继续，或创建分支独立发展`;
-  }
-  const provider = ps.providers.find((p) => p.id === ps.activeProviderId);
-  if (!provider) return "未配置模型服务，请先在设置中配置";
-  if (ps.enabledProviders[provider.id] === false) return "当前模型服务已停用，请在设置中启用";
-  if (!provider.baseUrl) return "模型服务缺少 API 地址，请在设置中补充";
-  if (!provider.apiKey || !provider.apiKey.trim()) return "模型服务缺少 API Key，请在设置中填写";
-  if (!ps.activeModel) return "未选择模型，请在设置中选择";
-  return null;
-}
-
-function blockSend(reason: string) {
-  // 规范 UI2-4：简洁模式下“未配置服务”不再弹 toast，改弹底部引导；其余维持 toast
-  surfaceAiBlocker(reason);
-}
-
-async function collectTools(includeBuiltin: boolean): Promise<ToolDefinition[]> {
-  const defs: ToolDefinition[] = [];
-  if (includeBuiltin) {
-    defs.push(...getBuiltinTools(["web_search"]));
-  }
-  try {
-    const state = useMcpStore.getState();
-    for (const sid of state.activeServerIds) {
-      if (!state.hasToolsForServer(sid)) {
-        await state.fetchTools(sid);
-      }
-    }
-    defs.push(...state.getActiveToolDefs());
-  } catch {}
-  return defs;
-}
-
-function safeParseArgs(raw: string): { ok: true; value: Record<string, unknown> } | { ok: false; error: string } {
-  try {
-    return { ok: true, value: raw?.trim() ? JSON.parse(raw) : {} };
-  } catch (e) {
-    return { ok: false, error: `工具参数不是合法 JSON：${(e as Error).message}；原始参数：${String(raw).slice(0, 200)}` };
-  }
-}
-
-/** 当前模型是否已被标记为不支持 tools（降级成功后写入配置） */
-function modelToolsUnsupported(model: string): boolean {
-  const ps = useProviderStore.getState();
-  const provider = ps.providers.find((p) => p.id === ps.activeProviderId);
-  return !!provider?.toolsUnsupportedModels?.includes(model);
-}
-
-/** 工具结果统一上限，避免大段正文/JSON 撑爆上下文 */
-const TOOL_RESULT_LIMIT = 6000;
-
-function truncateToolResult(result: string): string {
-  if (result.length <= TOOL_RESULT_LIMIT) return result;
-  return result.slice(0, TOOL_RESULT_LIMIT) + "\n…（已截断）";
-}
-
-async function executeToolRaw(tc: ToolCall): Promise<string> {
-  const parsed = safeParseArgs(tc.function.arguments);
-  // Built-in tools
-  if (tc.function.name === "web_search") {
-    if (!parsed.ok) return parsed.error;
-    try {
-      return await executeBuiltinTool(tc.function.name, parsed.value);
-    } catch (e) {
-      return "工具执行失败: " + (e instanceof Error ? e.message : String(e));
-    }
-  }
-  // MCP tools（通过暴露名映射表定位真实服务器与工具名，不再按冒号拆分）
-  const binding = useMcpStore.getState().resolveTool(tc.function.name);
-  if (!binding) return "未知工具: " + tc.function.name;
-  if (!parsed.ok) return parsed.error;
-  try {
-    const { servers } = useMcpStore.getState();
-    const server = servers.find(s => s.id === binding.serverId);
-    if (!server) return "工具服务器未找到";
-    const result = await callMcpTool(server.url, binding.toolName, parsed.value);
-    return typeof result === "string" ? result : JSON.stringify(result, null, 2);
-  } catch (e) {
-    return "工具调用失败: " + (e instanceof Error ? e.message : String(e));
-  }
-}
-
-/** 统一出口：所有工具结果截断到 6000 字符（含内置搜索与 MCP）。 */
-async function executeTool(tc: ToolCall): Promise<string> {
-  return truncateToolResult(await executeToolRaw(tc));
-}
-
 export function useChat() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [streaming, setStreaming] = useState(false);
@@ -183,8 +64,6 @@ export function useChat() {
   const [loadingMessages, setLoadingMessages] = useState(false);
   // busy：整轮（正文 + 工具执行）进行中；streaming 仅表示正在读正文流（兼容旧 UI）
   const [busy, setBusy] = useState(false);
-  // 格式分析（章节/场景/对话推荐独立请求）进行中
-  const [analysingScene, setAnalysingScene] = useState(false);
   const busyRef = useRef(false);
   const busySessionRef = useRef<string | null>(null);
   const requestLifecycleRef = useRef(new SessionRequestLifecycle());
@@ -280,6 +159,27 @@ export function useChat() {
         .filter(Boolean),
     [allInjections, activeModel],
   );
+  const { collectScenePeople, runPacingTurn } = usePacingAndPeople({
+    messagesRef,
+    pendingBeatRef,
+    pendingWorldEventRef,
+    stageStateRef,
+    antiRepeatRef,
+    activeProvider,
+    activeModel,
+    activeWorldBook,
+    worldBooks,
+    sessionCards,
+  });
+
+  const { analysingScene, runSceneAnalysis } = useSceneAnalysis({
+    messagesRef,
+    isCurrentSession,
+    updateMessagesForSession,
+    collectScenePeople,
+    sessionCards,
+  });
+
   useEffect(() => { messagesRef.current = messages; }, [messages]);
 
   useEffect(() => {
@@ -385,7 +285,7 @@ export function useChat() {
 
   const buildApiMessages = useCallback(
     (sessionId: string, history: Message[], lastUserContent: string, images?: string[], toolHint?: boolean, forceCharacterCards?: boolean): ApiMessage[] => {
-      // 组装逻辑在 lib/apiMessageBuilder（诊断导出复用同一份）；这里只负责把 ref 里的一次性状态交出去
+      // 组装逻辑在 services/apiMessageBuilder（诊断导出复用同一份）；这里只负责把 ref 里的一次性状态交出去
       const current = useSessionStore.getState().sessions.find((s) => s.id === sessionId) ?? activeSession;
       const profile = sessionProfile(current, activeWorldBook?.id ?? null);
       // 底座按会话取：每个故事用自己的规则书，空白会话不注入
@@ -418,395 +318,6 @@ export function useChat() {
     },
     [activeSession, activeWorldBook, worldBooks, activeGenPreset, activeInjections, sessionCards, sessionStates, sessionStage],
   );
-
-  /**
-   * 人物表（N2 第 1 节）：从这一轮的 cast 收人。
-   * cast 里漏网的泛称由 castWatch 移进 extras（不进人物表、不参与让步统计）；
-   * 泛称连续 3 轮出现才进升格候选，等补全请求里让模型给起称呼。
-   */
-  const collectScenePeople = useCallback(
-    (
-      sessionId: string,
-      castNames: string[],
-      extrasNames: string[],
-      toward: Record<string, "yield" | "hold" | "none"> = {},
-    ) => {
-      if (!useUIStore.getState().peopleOn) return;
-      const ss = useSessionStore.getState();
-      const session = ss.sessions.find((s) => s.id === sessionId);
-      if (!session) return;
-      const rounds = normalizePacing(session.pacing, { volume: session.chainIndex ?? 1 }).rounds;
-      const turn = Math.max(1, rounds[rounds.length - 1]?.turn ?? 1);
-      const state = normalizePeople(session.people);
-      const cards = sessionCards.map((c) => ({ name: c.name, identity: cardIdentity(c) }));
-      const whitelist = [
-        ...state.people.map((p) => p.name),
-        ...state.people.flatMap((p) => p.aliases),
-        ...cards.map((c) => c.name),
-      ];
-      const split = splitCastPersons(castNames, extrasNames, { whitelist });
-      const tracked = trackExtras(state.extraWatch, split.extras, turn);
-      const collected = collectPeople(state.people, split.names, turn, { cards, dropped: state.dropped });
-      // N2 第 3 节：记下每个人这一段的姿态（让步检测用）
-      const withToward = collected.people.map((p) =>
-        updateToward(p, toward[p.name] ?? p.aliases.map((a) => toward[a]).find((t) => Boolean(t))),
-      );
-      const watchChanged = JSON.stringify(tracked.watch) !== JSON.stringify(state.extraWatch ?? {});
-      if (collected.added.length === 0 && !watchChanged && JSON.stringify(withToward) === JSON.stringify(state.people)) return;
-      ss.setSessionPeople(sessionId, { ...state, people: withToward, extraWatch: tracked.watch });
-      if (collected.added.length > 0) {
-        console.log(`[people] 第 ${turn} 轮收人：${collected.added.map((p) => p.name).join("、")}`);
-      }
-    },
-    [sessionCards, cardIdentity],
-  );
-
-  /**
-   * 叙事节奏（N1）：本轮开场先算阶段/目标/节拍卡。
-   * 只读已经回来的场景分析（不等后台），发送不被阻塞；节奏状态写库在后台。
-   */
-  const runPacingTurn = useCallback(
-    (sessionId: string) => {
-      pendingBeatRef.current = null;
-      const ui = useUIStore.getState();
-      const session = useSessionStore.getState().sessions.find((s) => s.id === sessionId);
-      if (!session || !ui.pacingOn) return;
-      const profile = sessionProfile(session, activeWorldBook?.id ?? null);
-      // 节奏靠场景分析的报告，排版关掉 / 执行模型关掉时没有紧张度可用
-      if (!profile.format || ui.formatModel.mode === "off") return;
-      if (!activeProvider || !activeModel) return;
-      const budget = volumeBudget(modelCaps(activeProvider, activeModel).contextWindow);
-      // 本卷进度只算正文：注入（规则书 / 档案 / 摘要）随卷数增长，算进来会让新卷一开局 p 就虚高
-      const used = estimateHistoryTokens(messagesRef.current);
-      const p = volumeProgress(used, budget);
-      const state = normalizePacing(session.pacing, { volume: session.chainIndex ?? 1 });
-      // 轮次以节奏状态自己记的为准：不受 messagesRef 是否已同步到最新一条的影响
-      const turn = Math.max(1, (state.rounds[state.rounds.length - 1]?.turn ?? 0) + 1);
-      // 上一条场景分析的出场人数：判断「同屏太多人」（第 1 轮不看开局那一堆人）
-      let lastCastCount = 0;
-      let lastCastNames: string[] = [];
-      if (state.rounds.length > 0) {
-        for (let i = messagesRef.current.length - 1; i >= 0; i--) {
-          const sa = messagesRef.current[i]?.sceneAnalysis;
-          if (!sa) continue;
-          const parsed = parseSceneAnalysis(sa);
-          // R11：人数按 cast[]（有名字的人）算；characters 里混着「窗口工作人员」这类路人描述，
-          // 只在没有 cast 的旧数据上兜底。
-          // N2 第 0 节：cast 里漏网的泛称也不算人（在里的是人物表/角色卡名单，白名单放行）。
-          const peopleState = normalizePeople(session.people);
-          const whitelist = [
-            ...peopleState.people.map((p) => p.name),
-            ...peopleState.people.flatMap((p) => p.aliases),
-            ...sessionCards.map((c) => c.name),
-          ];
-          const castNames = (parsed?.cast ?? [])
-            .map((c) => (c?.name ?? "").trim())
-            .filter((n) => n && n !== "你" && n !== "我" && n !== "主角")
-            .filter((n) => !isGenericName(n, whitelist));
-          lastCastCount = castNames.length > 0 ? castNames.length : splitCastNames(parsed?.characters).length;
-          lastCastNames = castNames;
-          break;
-        }
-      }
-      // N2 第 3 节：上一段一直在顺着主角的人，按概率点他一次「按自己的打算行事」
-      let compliance: { name: string; card: string } | undefined;
-      if (ui.peopleOn) {
-        const peopleState = normalizePeople(session.people);
-        if (peopleState.people.length > 0 && lastCastNames.length > 0) {
-          const picked = pickComplianceCard(peopleState.people, lastCastNames, turn);
-          if (JSON.stringify(picked.people) !== JSON.stringify(peopleState.people)) {
-            useSessionStore.getState().setSessionPeople(sessionId, { ...peopleState, people: picked.people });
-          }
-          if (picked.card && picked.target) compliance = { name: picked.target, card: picked.card };
-        }
-      }
-      const book = bookForSession(profile, worldBooks, activeWorldBook);
-      const entries = (book?.entries ?? [])
-        .filter((e) => !e.disable)
-        .map((e) => ({ id: e.id, title: e.title }));
-      const result = beginTurn(state, {
-        p,
-        turn,
-        budget,
-        antiRepeat: antiRepeatRef.current,
-        worldEntries: entries,
-        lastCastCount,
-        compliance,
-        plan: session.storyArc?.current,
-      });
-      // N4c/C1：第 1 卷没有卷纲时，熟悉阶段结束这一轮补跑一次（用开局简报 + 已写正文）
-      if (!session.storyArc?.current && state.phase === "familiar" && result.phase === "rise" && (session.chainIndex ?? 1) === 1) {
-        const recent = messagesRef.current.slice(-6).map((m) => m.content).join("\n");
-        void requestVolumePlan(sessionId, { mode: "first", recent }).catch((e) =>
-          console.warn("[volumePlan] 第 1 卷补写失败：", e),
-        );
-      }
-      // 世界事件（N3）：和节拍卡同一轮算，来源按「浮出议程 → 局势 / 规则书轮流」
-      const peopleForPulse = normalizePeople(session.people);
-      const agendaForPulse = peopleForPulse.people
-        .filter((person) => person.agenda)
-        .map((person) => ({
-          name: person.name,
-          goal: person.agenda?.goal,
-          move: person.agenda?.lastMove,
-          surfaced: person.agenda?.surfaced,
-        }));
-      const recentText = [...messagesRef.current.slice(-2).map((m) => m.content)].join("\n");
-      // N4c/C3：连续 6 轮偏离主线后，暂停对手议程推进，只按平淡 / 激烈规则调节奏
-      const planPaused = !!session.storyArc?.current && result.state.offArcRounds >= 6;
-      const pulse = pickWorldEvent({
-        state: result.state,
-        turn,
-        phase: result.phase,
-        flatRounds: result.state.flatRounds,
-        hot: result.hot,
-        // R33：只看开关——空白底座没有规则书，但局势 / 议程 / 风声照样能出事件
-        enabled: ui.randomWorldEventOn,
-        avoidNames: compliance ? [compliance.name] : [],
-        castNames: lastCastNames,
-        location: result.state.recentLocations[result.state.recentLocations.length - 1] ?? "",
-        recentText,
-        agenda: planPaused ? [] : agendaForPulse,
-        stage: stageStateRef.current,
-        // 空白底座不传规则书（builder 也不再把 baseId 当注入条件）
-        book: profile.baseId !== null ? book : null,
-        rng: Math.random,
-      });
-      useSessionStore.getState().setSessionPacing(sessionId, pulse.state);
-      pendingBeatRef.current = { sessionId, card: result.card };
-      pendingWorldEventRef.current = pulse.line ? { sessionId, line: pulse.line } : null;
-      // R32：浮出的议程被世界事件用掉 = 这件办完（清进度、记 doneGoal、进入 12 轮冷却）
-      if (pulse.surfacedName) {
-        const latest = normalizePeople(useSessionStore.getState().sessions.find((s) => s.id === sessionId)?.people);
-        const cleared = latest.people.map((person) =>
-          person.name === pulse.surfacedName && person.agenda ? completeAgenda(person, turn) : person,
-        );
-        useSessionStore.getState().setSessionPeople(sessionId, { ...latest, people: cleared });
-      }
-      console.log(
-        `[pacing] 第 ${turn} 轮 · ${result.phase} · 目标 ${result.target} / 实际 ${result.actual} · ` +
-          `${result.card ? `节拍卡「${result.card}」` : "无节拍卡"}（${result.reason}）`,
-      );
-      if (pulse.line) {
-        console.log(
-          `[pulse] 第 ${turn} 轮 · 概率 ${pulse.probability} · ` +
-            `${pulse.fermenting ? "仍在发酵" : `来源 ${pulse.source ?? "?"}`} · ${pulse.line}`,
-        );
-      } else {
-        console.log(
-          `[pulse] 第 ${turn} 轮 · 概率 ${pulse.probability} · 不出事件（${pulse.blocked ?? "?"}${
-            typeof pulse.roll === "number" ? ` · 掷出 ${pulse.roll.toFixed(2)}` : ""
-          }）`,
-        );
-      }
-    },
-    [activeProvider, activeModel, activeWorldBook, worldBooks, sessionCards],
-  );
-
-  // 格式分析（独立请求）：按设置解析执行模型 → analyzeScene → 更新消息内存 + 入库。
-  // 关闭/未配置/失败时静默（前端隐藏场景与推荐，章节名回落第一章）
-  const runSceneAnalysis = useCallback(async (sessionId: string, msgId: string, body: string) => {
-    if (!isCurrentSession(sessionId)) return;
-    const fm = useUIStore.getState().formatModel;
-    if (fm?.mode === "off") return;
-    const ps = useProviderStore.getState();
-    let provider = ps.providers.find((p) => p.id === ps.activeProviderId);
-    let model = ps.activeModel;
-    // 指定了快速模型才视为「专用分析模型」：才生成幕后进展、才允许失败重试
-    // auto：服务商配置了 fastModel（且在可用模型列表里）就用它；否则跟随正文模型
-    let dedicated = false;
-    if (fm?.mode === "custom") {
-      const cp = ps.providers.find((p) => p.id === fm?.providerId);
-      if (!cp || !fm?.model) return;
-      provider = cp;
-      model = fm.model;
-      dedicated = true;
-    } else if (fm?.mode === "auto") {
-      const fast = provider?.fastModel;
-      if (fast && provider && (provider.models.includes(fast) || fast === ps.activeModel)) {
-        model = fast;
-        dedicated = true;
-      }
-    }
-    if (!provider || !model) return;
-
-    // 当前章节名：最近一条带 sceneAnalysis 的消息
-    let prevChapter: string | undefined;
-    for (let i = messagesRef.current.length - 1; i >= 0; i--) {
-      const sa = messagesRef.current[i]?.sceneAnalysis;
-      if (sa) {
-        const parsed = parseSceneAnalysis(sa);
-        if (parsed?.chapterTitle) {
-          prevChapter = parsed.chapterTitle;
-          break;
-        }
-      }
-    }
-
-    setAnalysingScene(true);
-    try {
-      // 未配置专用快速模型时只生成推荐/章节等基础信息，不生成 hiddenProgress（省一半输出）
-      const includeHidden = useUIStore.getState().hiddenProgressOn && dedicated;
-      // 规范 UI3-6：会话标题还是默认值时，顺带让 AI 起一个故事书名
-      const store = useSessionStore.getState();
-      const sid = sessionId;
-      if (!isCurrentSession(sid)) return;
-      const sessionTitle = store.sessions.find((s) => s.id === sid)?.title ?? "";
-      const isDefaultTitle = !sessionTitle || sessionTitle === "新冒险" || /^.+的冒险$/.test(sessionTitle);
-      const currentPlan = store.sessions.find((s) => s.id === sid)?.storyArc?.current;
-      const arcBrief = currentPlan
-        ? { goal: currentPlan.goal, antagonist: currentPlan.antagonist.name, place: currentPlan.newPlace }
-        : undefined;
-      const analysisParams = {
-        baseUrl: provider.baseUrl,
-        apiKey: provider.apiKey,
-        body,
-        currentChapterTitle: prevChapter,
-        includeHiddenProgress: includeHidden,
-        withTitle: isDefaultTitle,
-        withArc: !!arcBrief,
-        arc: arcBrief,
-      };
-      // auto 模式下快速模型是连接时自动选的；用户换掉正文模型后它可能已失效。
-      // 快速模型失败时回落到当前正文模型，避免「换了模型，场景就不出」。
-      const hasScene = (r: typeof result) =>
-        !!r && (r.suggestions.length > 0 || Boolean(r.chapterTitle || r.location || r.characters));
-      let { analysis: result, error: analyzeError } = await analyzeScene({
-        ...analysisParams,
-        model,
-        retry: dedicated,
-      });
-      if (!hasScene(result) && fm?.mode === "auto" && model !== ps.activeModel) {
-        const fallback = await analyzeScene({ ...analysisParams, model: ps.activeModel, retry: false });
-        if (hasScene(fallback.analysis)) {
-          console.warn(`[sceneAnalyze] 快速模型 ${model} 失败，已回落正文模型 ${ps.activeModel}`);
-          result = fallback.analysis;
-          analyzeError = undefined;
-        } else if (fallback.error) {
-          analyzeError = fallback.error;
-        }
-      }
-      // 注意：正文请求结束后 runTurn 会立刻 releaseTurn 清空 busySessionRef，
-      // 而场景分析是独立异步请求，此时通常还没返回；若在这里校验 busy，结果会被全部丢弃。
-      // 只需要确认会话没被切走，结果按 msgId 回填即可。
-      if (!isCurrentSession(sessionId)) return;
-      if (result?.storyTitle && sid) {
-        // 只在标题仍是默认值时写入（用户手动改过名就不覆盖）
-        const current = useSessionStore.getState().sessions.find((s) => s.id === sid)?.title ?? "";
-        const stillDefault = !current || current === "新冒险" || /^.+的冒险$/.test(current);
-        if (stillDefault) {
-          try {
-            useSessionStore.getState().rename(sid, result.storyTitle);
-          } catch (e) {
-            console.warn("[useChat] 自动命名失败:", e);
-          }
-        }
-        delete result.storyTitle;
-      }
-      if (result && (result.suggestions.length > 0 || result.chapterTitle || result.location || result.characters)) {
-        const json = JSON.stringify(result);
-        // 分析请求消耗并入该消息 tokenUsage（↑ 分析 prompt，↓ 分析输出）
-        const prevUsage = messagesRef.current.find((m) => m.id === msgId)?.tokenUsage;
-        const usage = {
-          input: (prevUsage?.input ?? 0) + estimateTokens(buildAnalyzePrompt(body, prevChapter, includeHidden, isDefaultTitle, !!analysisParams.withArc, analysisParams.arc)),
-          output: (prevUsage?.output ?? 0) + estimateTokens(json),
-        };
-        updateMessagesForSession(sessionId, (prev) => prev.map((m) => m.id === msgId ? { ...m, sceneAnalysis: json, tokenUsage: usage } : m));
-        await persistMessageWrite(`message:${msgId}`, () => updateMessageSceneAnalysis(msgId, json), "useChat:saveSceneAnalysis");
-        await persistMessageWrite(`message:${msgId}`, () => updateMessageTokenUsage(msgId, JSON.stringify(usage)), "useChat:saveTokenUsage");
-        // 人物表（N2 第 1 节）：先按 cast/extras 口径过滤，再收人（路人只进 extras）
-        const peopleBefore = normalizePeople(
-          useSessionStore.getState().sessions.find((s) => s.id === sessionId)?.people,
-        );
-        const whitelist = [
-          ...peopleBefore.people.map((p) => p.name),
-          ...peopleBefore.people.flatMap((p) => p.aliases),
-          ...sessionCards.map((c) => c.name),
-        ];
-        const split = splitCastPersons(
-          (result.cast ?? []).map((c) => (c?.name ?? "").trim()),
-          result.extras ?? [],
-          { whitelist },
-        );
-        // 这一段的姿态（yield / hold / none）跟着名字一起记进人物（N2 第 3 节）
-        const toward: Record<string, "yield" | "hold" | "none"> = {};
-        for (const c of result.cast ?? []) {
-          const name = (c?.name ?? "").trim();
-          if (name && split.names.includes(name)) toward[name] = c.toward ?? "none";
-        }
-        collectScenePeople(sessionId, split.names, split.extras, toward);
-        // 叙事节奏：把这一段的报告写进状态（紧张度 / 地点 / 出场人物 / 主线是否解决）
-        // 只认「刚发出去那一轮」的报告：开局、重生分析、重复分析都不再改动节奏
-        if (useUIStore.getState().pacingOn) {
-          const ss = useSessionStore.getState();
-          const cur = ss.sessions.find((s) => s.id === sessionId);
-          if (cur) {
-            const pacing = normalizePacing(cur.pacing, { volume: cur.chainIndex ?? 1 });
-            const last = pacing.rounds[pacing.rounds.length - 1];
-            if (last && last.tension === undefined) {
-              // R50：模型初判 + 地点 / 玩家输入 / 对手本人三项本地证据，程序给最终 onArc
-              const arc = cur.storyArc?.current ?? null;
-              const playerInput =
-                [...messagesRef.current].reverse().find((m) => m.role === "user")?.content ?? "";
-              const decided = arc
-                ? decideOnArc({
-                    modelOnArc: result.onArc,
-                    location: result.location,
-                    playerInput,
-                    castNames: split.names,
-                    arc,
-                  })
-                : null;
-              const finalOnArc = decided && decided.model !== undefined ? decided.onArc : undefined;
-              const updated = finishTurn(pacing, {
-                tension: result.tension,
-                arcResolved: result.arcResolved,
-                location: result.location,
-                // 让步统计只算有名字的人（extras 里的路人不算）
-                castNames: split.names,
-                onArc: finalOnArc,
-                onArcModel: decided?.model,
-                arcHits: decided?.hits,
-              });
-              let final = updated;
-              // N4c/C3：连续 12 轮偏离主线 → 以玩家现在做的事重排卷纲；每卷最多 2 次
-              if (
-                arc &&
-                finalOnArc === false &&
-                updated.offArcRounds >= 12 &&
-                updated.offArcRounds % 12 === 0 &&
-                updated.replans < 2
-              ) {
-                final = { ...updated, replans: updated.replans + 1 };
-                const recent = messagesRef.current.slice(-10).map((m) => m.content).join("\n");
-                void requestVolumePlan(sessionId, { mode: "replan", recent }).catch((e) =>
-                  console.warn("[volumePlan] 重排失败，沿用旧卷纲：", e),
-                );
-              }
-              ss.setSessionPacing(sessionId, final);
-            }
-          }
-        }
-      } else if (!result) {
-        const now = Date.now();
-        logError("useChat.runSceneAnalysis", "场景分析未产出结果", {
-          model,
-          provider: provider.baseUrl,
-          reason: analyzeError ?? "模型未返回有效内容",
-        });
-        if (now - lastSceneFailNotifyAt > 60_000) {
-          lastSceneFailNotifyAt = now;
-          useUIStore.getState().notify(
-            analyzeError
-              ? `场景生成失败：${analyzeError}`
-              : "场景生成失败：模型服务未返回结果，已跳过场景信息",
-          );
-        }
-      }
-    } finally {
-      if (isCurrentSession(sessionId)) setAnalysingScene(false);
-    }
-  }, [isCurrentSession, updateMessagesForSession, collectScenePeople, sessionCards]);
 
   const startStream = useCallback(
     (sessionId: string, apiMessages: ApiMessage[], tools: ToolDefinition[] | undefined, signal: AbortSignal): Promise<{
@@ -1239,7 +750,7 @@ export function useChat() {
         })();
       });
     },
-    [activeModel, activeProvider, activeGenPreset, activeWorldBook, runSceneAnalysis, isCurrentSession, updateMessagesForSession],
+    [activeModel, activeProvider, activeGenPreset, activeWorldBook, runSceneAnalysis, isCurrentSession, updateMessagesForSession, sessionCards],
   );
 
   // 工具清单：该模型已被标记为不支持工具时直接跳过（避免每次 400 重试）
@@ -1489,7 +1000,7 @@ export function useChat() {
         if (!handedOff) releaseClaim(sessionId);
       }
     },
-    [activeProvider, activeModel, activeSession, activeWorldBook, worldBooks, buildApiMessages, runTurn, claimTurn, releaseClaim, isCurrentSession, updateMessagesForSession, runPacingTurn],
+    [activeProvider, activeModel, activeSession, activeWorldBook, buildApiMessages, runTurn, claimTurn, releaseClaim, isCurrentSession, updateMessagesForSession, runPacingTurn],
   );
 
   // 开局自动发送：OnboardingFlow 设置 pendingOpeningMessage 后，等消息加载完成再发
