@@ -179,7 +179,7 @@ export async function* chatStream(
     // 是否把 assistant 的 reasoning_content 带回上游（DeepSeek 工具往返必须带，否则 400）：
     // 规则收在 lib/thinkingParams 的纯函数里，见 R6
     const host = hostOf(baseUrl);
-    const sendsThinking = shouldKeepReasoning({ host, fields, level: effectiveLevel, omitThinking });
+    const sendsThinking = shouldKeepReasoning({ host, model, fields, level: effectiveLevel, omitThinking });
     const sentMessages = messages.map((m) => {
       const { _replay, ...rest } = m as ApiMessage & Record<string, unknown>;
       void _replay;

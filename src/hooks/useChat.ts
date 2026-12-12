@@ -35,7 +35,7 @@ import type { LoadedExtractedCard } from "@/lib/characterExtract";
 
 // 场景分析失败提示节流（模型服务不可用时避免每次回复都弹 toast）
 let lastSceneFailNotifyAt = 0;
-import { maybePromptCompress, isPostCompress, estimateHistoryTokens } from "@/lib/contextCompress";
+import { maybePromptCompress, isPostCompress, estimateHistoryTokens, COMPRESS_BUSY_TEXT } from "@/lib/contextCompress";
 import { classifyChatError } from "@/lib/friendlyError";
 import { generationParamsOf } from "@/lib/simpleSettingsMap";
 import { buildApiMessageList, toolsOnForSession } from "@/lib/apiMessageBuilder";
@@ -1433,7 +1433,10 @@ export function useChat() {
         // 长故事检查（不拦截发送）：提示阈值起挂提示条，自动阈值记一笔"本轮结束后自动整理"；只有正在整理时才放弃本次发送
         // 跟提示条一样按「排版」判断（计划第 1 节）：故事把底座设成空白也要能整理成新卷
         if (profile.format && maybePromptCompress(sessionId, messagesRef.current)) return;
-      if (useUIStore.getState().compressing) return;
+      if (useUIStore.getState().compressing) {
+        useUIStore.getState().notify(COMPRESS_BUSY_TEXT);
+        return;
+      }
 
       // 世界事件（N3）：由叙事节奏那一轮一起算（lib/worldPulse），这里只清掉上一轮的残留
       pendingWorldEventRef.current = null;

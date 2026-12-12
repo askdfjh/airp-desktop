@@ -207,13 +207,18 @@ test("R6：DeepSeek 官方接口不靠模型名判断，deepseek-flash 也能拿
 
 test("R6：shouldKeepReasoning —— DeepSeek 兜底保留，openai.com 与 off 不保留", () => {
   const fields = { thinking: { type: "enabled" } };
-  assert.equal(shouldKeepReasoning({ host: "api.deepseek.com", fields, level: "auto", omitThinking: false }), true);
-  assert.equal(shouldKeepReasoning({ host: "api.deepseek.com", fields: {}, level: "auto", omitThinking: false }), true);
-  assert.equal(shouldKeepReasoning({ host: "relay.example.com", fields, level: "high", omitThinking: false }), true);
-  assert.equal(shouldKeepReasoning({ host: "relay.example.com", fields: {}, level: "auto", omitThinking: false }), false);
-  assert.equal(shouldKeepReasoning({ host: "api.openai.com", fields, level: "high", omitThinking: false }), false);
-  assert.equal(shouldKeepReasoning({ host: "api.deepseek.com", fields, level: "off", omitThinking: false }), false);
-  assert.equal(shouldKeepReasoning({ host: "api.deepseek.com", fields, level: "auto", omitThinking: true }), false);
+  const keep = (host, level, f = fields, omitThinking = false, model = "deepseek-v4") =>
+    shouldKeepReasoning({ host, model, fields: f, level, omitThinking });
+  assert.equal(keep("api.deepseek.com", "auto"), true);
+  assert.equal(keep("api.deepseek.com", "auto", {}), true);
+  assert.equal(keep("relay.example.com", "high"), true);
+  assert.equal(keep("relay.example.com", "auto", {}), false);
+  assert.equal(keep("api.openai.com", "high", fields, false, "gpt-5"), false);
+  assert.equal(keep("api.deepseek.com", "off"), false);
+  assert.equal(keep("api.deepseek.com", "auto", fields, true), false);
+  // N4e/R57：中转 Gemini 不回传思考正文
+  assert.equal(keep("relay.example.com", "high", { reasoning_effort: "high" }, false, "gemini-3.5-flash-lite"), false);
+  assert.equal(keep("relay.example.com", "high", { reasoning_effort: "high" }, false, "gemini-3.8-flash"), false);
 });
 
 test("isThinkingModel 覆盖 claude 4/5", () => {
@@ -235,10 +240,18 @@ test("自定义中转 + gemini 模型：高/关闭带 reasoning_effort，高另�
     extra_body: { google: { thinking_config: { include_thoughts: true } } },
   });
   assert.deepEqual(map(baseUrl, "gemini-3.5-flash-lite", "max"), {
-    reasoning_effort: "max",
-    reasoning: { effort: "max" },
+    reasoning_effort: "high",
+    reasoning: { effort: "high" },
     extra_body: { google: { thinking_config: { include_thoughts: true } } },
   });
+  assert.deepEqual(map(baseUrl, "gemini-3.8-flash", "xhigh"), {
+    reasoning_effort: "high",
+    reasoning: { effort: "high" },
+    extra_body: { google: { thinking_config: { include_thoughts: true } } },
+  });
+  // N4e/R57 实测：自动档只发 include_thoughts、或再加 reasoning.enabled / effort low，
+  // 都 200 但 thoughts=0、没有 reasoning_content；所以自动保持不发
+  assert.deepEqual(map(baseUrl, "gemini-3.5-flash-lite", "auto"), {});
   assert.deepEqual(map(baseUrl, "gemini-3.8-flash", "off"), { reasoning_effort: "none" });
   // 其他模型请求体不变
   assert.deepEqual(map(baseUrl, "some-model", "high"), { reasoning_effort: "high" });

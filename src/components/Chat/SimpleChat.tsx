@@ -103,6 +103,8 @@ export function SimpleChat() {
   const thinkStartRef = useRef<Record<string, number>>({});
   const undoRef = useRef<{ ids: string[]; timer: number; unregister: () => void } | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const jumpTimerRef = useRef<number | null>(null);
+  const streamWasRef = useRef(false);
   const longPressRef = useRef<{ timer: number; id: string } | null>(null);
 
   // 规范 UR2：5 秒撤销期内离开（切会话/回书架/关窗口）时，把待删除项立刻写进数据库
@@ -365,8 +367,10 @@ export function SimpleChat() {
     }
     if (wasOnChatRoute) return;
     const m = chatScrollMemo.current;
-    // 离开时就在底部、或者当时还在流式输出（期间可能来了新内容）→ 直接回到底部
-    const toBottom = m.atBottom || m.streaming;
+    // 离开时就在底部、或者当时还在流式输出（期间可能来了新内容）→ 直接回到底部。
+    // N4e/R58：回来时仍在流式输出也必须贴底；否则路由/过渡的一次短暂 false→true
+    // 会把滚动恢复成进入对话页时的旧位置，表现为生成到一半突然跳回上面。
+    const toBottom = streaming || m.atBottom || m.streaming;
     el.scrollTop = toBottom ? el.scrollHeight : m.top;
     followBottomRef.current = toBottom;
   }, [onChatRoute, streaming]);
@@ -451,16 +455,33 @@ export function SimpleChat() {
       if (nearBottom) stickToBottom();
     });
   }, [stickToBottom]);
+  // 收尾再贴一次：流式结束后组件可能因工具栏/推荐位出现而重排，
+  // 浏览器滚动锚定会留下几十到几百像素的缺口。只在原本就跟底时补。
+  useEffect(() => {
+    const was = streamWasRef.current;
+    streamWasRef.current = streaming;
+    if (was && !streaming && followBottomRef.current) {
+      const raf = requestAnimationFrame(() => stickToBottom());
+      return () => cancelAnimationFrame(raf);
+    }
+  }, [streaming, stickToBottom]);
   // 搜索跳转：滚到目标消息并短暂高亮
   useEffect(() => {
     if (!targetMessageId) return;
     const el = scrollRef.current?.querySelector<HTMLElement>(`[data-msg-id="${targetMessageId}"]`);
     if (el) {
       el.scrollIntoView({ block: "center" });
-      clearTargetMessage();
-      el.classList.add("nx-msg-jump");
-      window.setTimeout(() => el.classList.remove("nx-msg-jump"), 2000);
+      // 高亮 class 由 targetMessageId 渲染（nx-msg-highlight），保留 2 秒再清；
+      // 立即清 target 会在下一帧把高亮冲掉，用户根本看不到。
+      if (jumpTimerRef.current) window.clearTimeout(jumpTimerRef.current);
+      jumpTimerRef.current = window.setTimeout(() => {
+        jumpTimerRef.current = null;
+        clearTargetMessage();
+      }, 2000);
     }
+    return () => {
+      if (jumpTimerRef.current) window.clearTimeout(jumpTimerRef.current);
+    };
   }, [targetMessageId, clearTargetMessage]);
 
   // Android 返回：面板/菜单逐层关闭，最后回书架

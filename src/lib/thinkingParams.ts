@@ -231,9 +231,11 @@ export function buildOpenAICompatThinking(input: {
   if (/gemini/i.test(m)) {
     if (level === "off") return { reasoning_effort: "none" };
     if (level === "auto") return {};
+    // N4e/R57：上游只认到 high；xhigh / max 原样发会被拒或当成未知档，与 OpenAI 分支一致夹到 high
+    const effort = level === "xhigh" || level === "max" ? "high" : level;
     return {
-      reasoning_effort: level,
-      reasoning: { effort: level },
+      reasoning_effort: effort,
+      reasoning: { effort },
       extra_body: { google: { thinking_config: { include_thoughts: true } } },
     };
   }
@@ -250,13 +252,17 @@ export function buildOpenAICompatThinking(input: {
  */
 export function shouldKeepReasoning(input: {
   host: string;
+  model: string;
   fields: Record<string, unknown>;
   level: ThinkingLevel;
   omitThinking: boolean;
 }): boolean {
-  const { host, fields, level, omitThinking } = input;
+  const { host, model, fields, level, omitThinking } = input;
   if (omitThinking) return false;
   if (level === "off") return false;
+  // N4e/R57：中转 Gemini 的思考只用于本轮展示，不需要像 DeepSeek 工具往返那样回传；
+  // 回传会白占上下文、拖慢首字，还可能被上游拒。
+  if (/gemini/i.test(model)) return false;
   if (host === "api.openai.com") return false;
   return Object.keys(fields).length > 0 || host === "api.deepseek.com";
 }

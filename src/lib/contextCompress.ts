@@ -463,6 +463,9 @@ export const COMPRESS_HINT_TEXT: Record<CompressHintKind, string> = {
 /** N4a：没有可整理内容（最近的轮次都要保留）时的提示 */
 export const COMPRESS_EMPTY_TEXT = "最近几轮都要保留，再写几轮再整理";
 
+/** N4e/R56：已有整理在跑时的统一提示（不再静默丢弃点击/发送） */
+export const COMPRESS_BUSY_TEXT = "正在整理上一次，请稍等";
+
 /** 窗口占用达到这个百分比就提示整理（A2 第三条） */
 const COMPRESS_FULL_PCT = 80;
 
@@ -498,7 +501,10 @@ export function compressHintFor(
  */
 export function maybePromptCompress(sessionId: string, messages: Message[]): boolean {
   const ui = useUIStore.getState();
-  if (ui.compressing) return true;
+  if (ui.compressing) {
+    ui.notify(COMPRESS_BUSY_TEXT);
+    return true;
+  }
   const ss = useSessionStore.getState();
   const session = ss.sessions.find((x) => x.id === sessionId);
   if (!session) return false;
@@ -541,55 +547,108 @@ export function declineCompressHint(sessionId: string, kind: CompressHintKind) {
   ss.setSessionPacing(sessionId, { ...pacing, hintsDeclined: [...pacing.hintsDeclined, kind] });
 }
 
-/** 执行压缩（手动按钮 / 自动确认后）。targetSessionId 优先于当前活跃会话，避免弹窗期间切会话压缩错对象。 */
-export async function runCompression(targetSessionId?: string): Promise<CompressResult> {
-  const ui = useUIStore.getState();
-  if (ui.compressing) return { ok: false, reason: "正在保存记忆中，请稍候", charactersSaved: 0, windowCount: 0, keptCount: 0, estimatedTokens: 0 };
+function failedCompress(reason: string): CompressResult {
+  return { ok: false, reason, charactersSaved: 0, windowCount: 0, keptCount: 0, estimatedTokens: 0 };
+}
 
-  // 模型服务检查（与发送拦截一致）
-  const ps = useProviderStore.getState();
-  const provider = ps.providers.find((p) => p.id === ps.activeProviderId);
-  if (!provider || !provider.baseUrl || !provider.apiKey || !ps.activeModel) {
-    // 规范 UI2-4：简洁模式下“未配置服务”走统一引导弹窗，其余维持 toast
-    surfaceAiBlocker("未配置可用的模型服务，请先在设置中配置");
-    return { ok: false, reason: "未配置模型服务", charactersSaved: 0, windowCount: 0, keptCount: 0, estimatedTokens: 0 };
-  }
-
-  const ss = useSessionStore.getState();
-  const session = ss.sessions.find((x) => x.id === (targetSessionId ?? ss.activeId));
-  if (!session) {
-    ui.notify("没有可整理的会话");
-    return { ok: false, reason: "无活跃会话", charactersSaved: 0, windowCount: 0, keptCount: 0, estimatedTokens: 0 };
-  }
-
-  // 锁定会话不可再整理：手动入口此前绕过了 maybePromptCompress 的锁定拦截，
-  // 会对已锁定卷再次生成 parentId/chainIndex 相同的重复续集
-  if (session.locked) {
-    ui.notify("该会话已锁定只读，无法再整理；请切换到续集会话继续");
-    return { ok: false, reason: "会话已锁定", charactersSaved: 0, windowCount: 0, keptCount: 0, estimatedTokens: 0 };
-  }
-
-  // 先占位再加载消息：compressing 标志必须在任何 await 之前生效。自动压缩由 useChat
-  // void runCompression 触发后立即释放 busyRef，若等 loadMessages 之后再占位，
-  // 存在竞态窗口：用户可在拦截生效前发送，压缩会用旧快照建续集并锁定仍在回复中的会话
-  const ac = new AbortController();
-  compressAbort = ac;
-  let timedOut = false;
+/** 加载消息加超时：SQLite/IPC 卡住时不能把「正在整理」永远挂住（N4e/R56）。 */
+const LOAD_MESSAGES_TIMEOUT_MS = 20_000;
+async function loadMessagesForCompress(sessionId: string): Promise<Message[]> {
   let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      loadMessages(sessionId),
+      new Promise<Message[]>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new DOMException("加载会话超时", "TimeoutError")),
+          LOAD_MESSAGES_TIMEOUT_MS,
+        );
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+/**
+ * 压缩任务的统一锁与兜底（N4e/R56）：
+ * - 已在整理时不再静默返回，明确提示「正在整理上一次」；
+ * - 任何分支（成功/失败/超时/中止/抛错）都在 finally 复位 compressing；
+ * - 失败一定有 toast，调用方不需要看返回值。
+ */
+export async function runCompressionJob(job: () => Promise<CompressResult>): Promise<CompressResult> {
+  const ui = useUIStore.getState();
+  if (ui.compressing) {
+    ui.notify(COMPRESS_BUSY_TEXT);
+    return failedCompress("正在整理上一次");
+  }
   ui.setCompressing(true);
   ui.setCompressStage("extracting");
   try {
+    return await job();
+  } catch (e) {
+    // 顺序不能反：超时也是 AbortError 的一种表现，先认 TimeoutError
+    if (e instanceof Error && e.name === "TimeoutError") {
+      console.warn("[compress] timed out:", e);
+      ui.notify("整理超时，已中止（未保存任何变更）。手机弱网下整理可能需要较长时间，可稍后重试");
+      return failedCompress("整理超时");
+    }
+    if (isAbort(e)) {
+      console.warn("[compress] aborted:", e);
+      ui.notify("已取消整理");
+      return failedCompress("已取消");
+    }
+    console.warn("[compress] failed:", e);
+    const detail = (e instanceof Error ? e.message : String(e)).slice(0, 120);
+    ui.notify(`整理失败：${detail || "未知错误"}（未保存任何变更，可重试）`);
+    return failedCompress("整理失败");
+  } finally {
+    if (compressAbort) compressAbort = null;
+    useUIStore.getState().setCompressing(false);
+    useUIStore.getState().setCompressStage("");
+  }
+}
+
+/** 执行压缩（手动按钮 / 自动确认后）。targetSessionId 优先于当前活跃会话，避免弹窗期间切会话压缩错对象。 */
+export async function runCompression(targetSessionId?: string): Promise<CompressResult> {
+  return runCompressionJob(async () => {
+    const ui = useUIStore.getState();
+
+    // 模型服务检查（与发送拦截一致）
+    const ps = useProviderStore.getState();
+    const provider = ps.providers.find((p) => p.id === ps.activeProviderId);
+    if (!provider || !provider.baseUrl || !provider.apiKey || !ps.activeModel) {
+      // 规范 UI2-4：简洁模式下“未配置服务”走统一引导弹窗，其余维持 toast
+      surfaceAiBlocker("未配置可用的模型服务，请先在设置中配置");
+      return failedCompress("未配置模型服务");
+    }
+
+    const ss = useSessionStore.getState();
+    const session = ss.sessions.find((x) => x.id === (targetSessionId ?? ss.activeId));
+    if (!session) {
+      ui.notify("没有可整理的会话");
+      return failedCompress("无活跃会话");
+    }
+
+    // 锁定会话不可再整理：手动入口此前绕过了 maybePromptCompress 的锁定拦截，
+    // 会对已锁定卷再次生成 parentId/chainIndex 相同的重复续集
+    if (session.locked) {
+      ui.notify("该会话已锁定只读，无法再整理；请切换到续集会话继续");
+      return failedCompress("会话已锁定");
+    }
+
     let messages: Message[] = [];
     try {
-      messages = await loadMessages(session.id);
+      messages = await loadMessagesForCompress(session.id);
     } catch (e) {
+      if (e instanceof Error && e.name === "TimeoutError") throw e;
       console.error("[compress] loadMessages failed:", e);
       ui.notify("加载会话失败，无法整理");
-      return { ok: false, reason: "加载会话失败", charactersSaved: 0, windowCount: 0, keptCount: 0, estimatedTokens: 0 };
+      return failedCompress("加载会话失败");
     }
     if (messages.length === 0) {
       ui.notify("该会话还没有消息，无需整理");
-      return { ok: false, reason: "会话无消息", charactersSaved: 0, windowCount: 0, keptCount: 0, estimatedTokens: 0 };
+      return failedCompress("会话无消息");
     }
 
     const ws = useWorldStore.getState();
@@ -601,62 +660,58 @@ export async function runCompression(targetSessionId?: string): Promise<Compress
     );
     const chunkRounds = Math.max(1, Math.ceil(plannedChunks / COMPRESS_CONCURRENCY));
     const timeoutMs = COMPRESS_TIMEOUT_MS * (chunkRounds + COMPRESS_EXTRA_SERIAL_STAGES);
+
+    const ac = new AbortController();
+    compressAbort = ac;
+    let timedOut = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     timer = setTimeout(() => {
       timedOut = true;
-      ac.abort();
+      ac.abort(new DOMException("整理超时", "TimeoutError"));
     }, timeoutMs);
-    const result = await compressSession({
-      session,
-      messages,
-      playerCharacterName: useUIStore.getState().selectedCharacterName ?? undefined,
-      worldBookName: useUIStore.getState().selectedWorldName ?? undefined,
-      worldBookId:
-        bookForSession(sessionProfile(session, ws.activeBook?.id ?? null), ws.books, ws.activeBook)?.id ?? null,
-      provider: { model: ps.activeModel, baseUrl: provider.baseUrl, apiKey: provider.apiKey },
-      signal: ac.signal,
-      onStage: (stage) => useUIStore.getState().setCompressStage(stage),
-    });
-    if (result.ok) {
-      const contId = result.continuationSessionId ?? session.id;
-      markCompressDone(contId);
-      // 整理完成后收起"故事很长了"提示条
-      useUIStore.getState().setLongStoryHint(null);
-      const cont = useSessionStore.getState().sessions.find((s) => s.id === contId);
-      ui.notify(
-        `整理完成：已新建续集会话（第 ${cont?.chainIndex ?? 1} 卷），记住 ${result.charactersSaved} 位角色；原会话已锁定只读，可创建分支继续`
-      );
-    } else {
-      // A3：窗口为空（最近几轮都要保留）时不能静默失败，也不收掉提示条
-      if (result.reason && result.reason.includes("没有可整理的内容")) {
-        ui.notify(COMPRESS_EMPTY_TEXT);
-        const cur = useSessionStore.getState().sessions.find((s) => s.id === session.id);
-        const kind = cur ? compressHintFor(cur, messages) : null;
-        if (cur && kind) useUIStore.getState().setLongStoryHint({ sessionId: cur.id, kind });
-      } else {
-        ui.notify(result.reason || "整理失败，请重试");
+    try {
+      let result: CompressResult;
+      try {
+        result = await compressSession({
+          session,
+          messages,
+          playerCharacterName: useUIStore.getState().selectedCharacterName ?? undefined,
+          worldBookName: useUIStore.getState().selectedWorldName ?? undefined,
+          worldBookId:
+            bookForSession(sessionProfile(session, ws.activeBook?.id ?? null), ws.books, ws.activeBook)?.id ?? null,
+          provider: { model: ps.activeModel, baseUrl: provider.baseUrl, apiKey: provider.apiKey },
+          signal: ac.signal,
+          onStage: (stage) => useUIStore.getState().setCompressStage(stage),
+        });
+      } catch (e) {
+        // 有些 fetch 实现只会抛 AbortError，用计时器标记补回超时语义
+        if (timedOut) throw new DOMException("整理超时", "TimeoutError");
+        throw e;
       }
+      if (result.ok) {
+        const contId = result.continuationSessionId ?? session.id;
+        markCompressDone(contId);
+        // 整理完成后收起"故事很长了"提示条
+        useUIStore.getState().setLongStoryHint(null);
+        const cont = useSessionStore.getState().sessions.find((s) => s.id === contId);
+        ui.notify(
+          `整理完成：已新建续集会话（第 ${cont?.chainIndex ?? 1} 卷），记住 ${result.charactersSaved} 位角色；原会话已锁定只读，可创建分支继续`
+        );
+      } else {
+        // A3：窗口为空（最近几轮都要保留）时不能静默失败，也不收掉提示条
+        if (result.reason && result.reason.includes("没有可整理的内容")) {
+          ui.notify(COMPRESS_EMPTY_TEXT);
+          const cur = useSessionStore.getState().sessions.find((s) => s.id === session.id);
+          const kind = cur ? compressHintFor(cur, messages) : null;
+          if (cur && kind) useUIStore.getState().setLongStoryHint({ sessionId: cur.id, kind });
+        } else {
+          ui.notify(result.reason || "整理失败，请重试");
+        }
+      }
+      return result;
+    } finally {
+      if (timer) clearTimeout(timer);
+      if (compressAbort === ac) compressAbort = null;
     }
-    return result;
-  } catch (e) {
-    // 区分超时、用户中止与真实失败：此前非中止异常一律上报「已取消」，误导重试决策
-    if (timedOut) {
-      console.warn("[compress] timed out:", e);
-      ui.notify("整理超时，已中止（未保存任何变更）。手机弱网下整理可能需要较长时间，可稍后重试");
-      return { ok: false, reason: "整理超时", charactersSaved: 0, windowCount: 0, keptCount: 0, estimatedTokens: 0 };
-    }
-    if (isAbort(e)) {
-      console.warn("[compress] aborted:", e);
-      ui.notify("已取消整理");
-      return { ok: false, reason: "已取消", charactersSaved: 0, windowCount: 0, keptCount: 0, estimatedTokens: 0 };
-    }
-    console.warn("[compress] failed:", e);
-    const detail = (e instanceof Error ? e.message : String(e)).slice(0, 120);
-    ui.notify(`整理失败：${detail || "未知错误"}（未保存任何变更，可重试）`);
-    return { ok: false, reason: "整理失败", charactersSaved: 0, windowCount: 0, keptCount: 0, estimatedTokens: 0 };
-  } finally {
-    if (timer) clearTimeout(timer);
-    compressAbort = null;
-    useUIStore.getState().setCompressing(false);
-    useUIStore.getState().setCompressStage("");
-  }
+  });
 }

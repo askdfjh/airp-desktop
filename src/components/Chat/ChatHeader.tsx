@@ -1,8 +1,9 @@
 import { useState, useRef } from "react";
-import { ArrowLeft, ChevronDown, MoreHorizontal, Check, BookOpenText } from "lucide-react";
+import { ArrowLeft, ChevronDown, MoreHorizontal, Check, BookOpenText, Search } from "lucide-react";
 import type { Session } from "@/types";
 import { Popover } from "@/components/motion";
 import { ringLevel } from "@/lib/contextRing";
+import { SearchPanel } from "./SearchPanel";
 
 export interface HeaderVolume {
   session: Session;
@@ -51,6 +52,7 @@ export function ChatHeader({
 }) {
   const [volOpen, setVolOpen] = useState(false);
   const [ctxOpen, setCtxOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
   const ctxBtnRef = useRef<HTMLButtonElement>(null);
   const volBtnRef = useRef<HTMLButtonElement>(null);
   const volumeNo = session.chainIndex && session.chainIndex > 0 ? session.chainIndex : 1;
@@ -89,6 +91,10 @@ export function ChatHeader({
               <span>{occupancy.pct}</span>
             </button>
           )}
+          {/* N4e/R58：消息搜索原先只有面板没有入口，补顶栏放大镜 */}
+          <button type="button" className="nx-iconbtn" aria-label="搜索消息" title="搜索消息" onClick={() => setSearchOpen(true)}>
+            <Search size={19} />
+          </button>
           {/* 0.3.5：故事设定面板对聊天也开放（底座 / 文风 / 排版都在里面） */}
           <button type="button" className="nx-iconbtn" aria-label="故事设定" title="故事设定" onClick={onOpenSetup}>
             <BookOpenText size={20} />
@@ -183,6 +189,7 @@ export function ChatHeader({
           </div>
         )}
       </Popover>
+      <SearchPanel open={searchOpen} onClose={() => setSearchOpen(false)} />
     </div>
   );
 }
