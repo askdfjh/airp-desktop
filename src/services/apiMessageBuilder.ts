@@ -364,11 +364,12 @@ export function buildApiMessageList(input: ApiMessageInput): ApiMessage[] {
           text: `【当前场景】${sceneBits.join(" · ")}${prevAnalysis.cause ? `（起因：${prevAnalysis.cause}）` : ""}`,
         });
       }
-      // 议程为空时才补场景暗线，标题与【幕后动向】区分开，避免模型看到两个同名块
-      if (ui.hiddenProgressOn && prevAnalysis.hiddenProgress && offstageLines.length === 0) {
+      // 场景暗线：有【幕后动向】时不再互斥，而是降级为次级补充（优先级低于 offstage，
+      // 预算不足时先裁掉它、保【幕后动向】）；标题与【幕后动向】区分开，避免两个同名块
+      if (ui.hiddenProgressOn && prevAnalysis.hiddenProgress) {
         hintItems.push({
           key: "hidden",
-          priority: 4,
+          priority: offstageLines.length > 0 ? 4.5 : 4,
           text: `【场景暗线·正文勿直接写出】${prevAnalysis.hiddenProgress}`,
         });
       }

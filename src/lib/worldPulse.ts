@@ -2,7 +2,7 @@
  * 世界事件（N3）：出不出、出哪一条，全由程序算。
  *
  * 原来的「每 4 条 user 消息抽一次规则书条目」已经在 N3 收掉，随机只剩这一处：
- *   - 熟悉阶段：只出日常 / 信息类，概率固定 0.15，至少隔 4 轮；
+ *   - 熟悉阶段：只出日常 / 信息类，概率从 0.15 起，空档越久越稳（第 3 轮起每轮 +0.15，上限 0.75），至少隔 4 轮；
  *   - 上行、高潮：只有「太平淡」才考虑，平淡计数 n≥2 时 P = min(0.8, 0.2 + 0.15×(n−2))，
  *     永远不到 100%；出中后计数清零，至少隔 3 轮；
  *   - 收束：不出新事件；
@@ -21,7 +21,12 @@ export type WorldEventKind = "daily" | "trouble";
 
 /** 熟悉阶段的固定概率与最少间隔 */
 export const FAMILIAR_PROB = 0.15;
+/** 熟悉阶段空档保底：每多空 1 轮加 0.15，上限 0.75 */
+export const FAMILIAR_STEP = 0.15;
+export const FAMILIAR_MAX_PROB = 0.75;
 export const FAMILIAR_GAP = 4;
+/** 空档前 2 轮保持基础概率 */
+export const FAMILIAR_HOLD_ROUNDS = 2;
 /** 上行 / 高潮的最少间隔 */
 export const ACTIVE_GAP = 3;
 /** 概率上限：永远不是 100% */
@@ -30,8 +35,19 @@ export const MAX_PROB = 0.8;
 export const ACTIVE_ROUNDS = 2;
 
 /** 这条事件的概率门槛（收束与「不够平淡」都是 0） */
-export function eventProbability(phase: Phase, flatRounds: number): number {
-  if (phase === "familiar") return FAMILIAR_PROB;
+/**
+ * 这条事件的概率门槛（收束与「不够平淡」都是 0）。
+ * `gapRounds`：距上次事件（或开局）已经过了几轮。熟悉阶段用它做温和保底：
+ * 前 2 轮仍 0.15，第 3 轮起每多空 1 轮 +0.15，封顶 0.75（间隔冷却仍由 FAMILIAR_GAP 管）。
+ */
+export function eventProbability(phase: Phase, flatRounds: number, gapRounds = 0): number {
+  if (phase === "familiar") {
+    const idle = Math.max(0, Math.round(gapRounds));
+    if (idle <= FAMILIAR_HOLD_ROUNDS) return FAMILIAR_PROB;
+    return Math.round(
+      Math.min(FAMILIAR_MAX_PROB, FAMILIAR_PROB + FAMILIAR_STEP * (idle - FAMILIAR_HOLD_ROUNDS)) * 100,
+    ) / 100;
+  }
   if (phase !== "rise" && phase !== "climax") return 0;
   const n = Math.max(0, Math.round(flatRounds));
   if (n < 2) return 0;
@@ -374,7 +390,9 @@ function decideWorldEvent(input: PickWorldEventInput): WorldEventResult {
   const phase = input.phase;
   const rng = input.rng ?? Math.random;
   const state = normalizePacing(input.state, { volume: input.state?.volume ?? 1, hooks: input.state?.hooks ?? [] });
-  const probability = eventProbability(phase, input.flatRounds);
+  // 熟悉阶段的空档：距上次事件（没有事件就按开局算起）已经过了几轮
+  const idle = state.lastEventTurn > 0 ? Math.max(0, turn - state.lastEventTurn) : turn;
+  const probability = eventProbability(phase, input.flatRounds, idle);
 
   // 开关关掉：顺手清掉没发酵完的那一段，别在关掉之后还冒出来
   if (input.enabled === false) {

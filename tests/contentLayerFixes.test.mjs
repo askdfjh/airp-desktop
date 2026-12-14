@@ -93,7 +93,8 @@ test("有程序议程时不再注入场景分析的 hiddenProgress，标题区�
   });
   const all = list.map((m) => String(m.content)).join("\n");
   assert.match(all, /【幕后动向】/, "有议程时应注入程序跟踪的幕后动向");
-  assert.doesNotMatch(all, /【场景暗线·正文勿直接写出】/, "议程非空时不该再注入场景暗线");
+  // 阶段 B 卡点④：不再互斥，hiddenProgress 降级成次级补充一起送
+  assert.match(all, /【场景暗线·正文勿直接写出】/, "有议程时场景暗线应降级保留，而不是整块丢掉");
 
   // 同一份输入、议程为空时，hiddenProgress 才以「场景暗线」出现
   const noAgenda = normalizePeople({ people: [{ name: "执事师兄", want: "把新人的差事攥在自己手里" }] });
@@ -172,4 +173,91 @@ test("连续 buildOpeningBrief + rememberOpeningBrief 不重复同一签名", ()
     sigs.push(openingSignature(brief));
   }
   assert.equal(new Set(sigs).size, sigs.length, `连续开局出现了重复签名：${sigs.join(" / ")}`);
+});
+
+test("细粒度去重：连续 4 次开局不重复同一 incident，最近 3 个 scene 也不撞", () => {
+  resetRecentOpeningsForTests();
+  let n = 0;
+  const rng = (max) => (n = (n * 41 + 7) % 100000) % max;
+  const incidents = [];
+  const scenes = [];
+  for (let i = 0; i < 4; i++) {
+    const brief = buildOpeningBrief({ worldBaseId: "modern", rng });
+    rememberOpeningBrief(brief);
+    incidents.push(brief.incident);
+    scenes.push(brief.scene);
+  }
+  assert.equal(new Set(incidents).size, incidents.length, `连续开局撞了同一异动：${incidents.join(" / ")}`);
+  // 最近 3 个场景互不相同（第 4 次只跟前面 3 次比）
+  for (let i = 0; i < scenes.length; i++) {
+    const prev = scenes.slice(Math.max(0, i - 3), i);
+    assert.ok(!prev.includes(scenes[i]), `第 ${i + 1} 次开局场景与最近 3 次重复：${scenes[i]}`);
+  }
+});
+
+// ===== 5. offstage 与 hiddenProgress 同时存在：优先级保留 / 降级 =====
+
+test("预算不足时保【幕后动向】、先裁【场景暗线】", async () => {
+  const longHidden = "守门弟子已经把名册送到内门执事手里，二门那边正在核对每个人的来历。";
+  const history = historyWithCast.map((m) =>
+    m.role === "assistant"
+      ? {
+          ...m,
+          sceneAnalysis: JSON.stringify({
+            ...JSON.parse(m.sceneAnalysis),
+            hiddenProgress: longHidden,
+          }),
+        }
+      : m,
+  );
+  const session = { ...SESSIONS.adventureBlankStyle, pacing: { rounds: [{ turn: 3 }] } };
+  const { useSessionStore } = await import("../src/stores/sessionStore.ts");
+  const { useUIStore } = await import("../src/stores/uiStore.ts");
+  const { buildApiMessageList } = await import("../src/services/apiMessageBuilder.ts");
+  const { BOOK } = await import("./helpers/builderFixture.mjs");
+  useSessionStore.setState({ sessions: [session], activeSessionId: session.id, messages: {} });
+  useUIStore.setState({ webSearchOn: false, pacingOn: true, peopleOn: true, hiddenProgressOn: true, uiMode: "simple" });
+  const people = normalizePeople({
+    people: [
+      {
+        name: "执事师兄",
+        want: "把新人的差事攥在自己手里",
+        agenda: {
+          goal: "清点杂役名册",
+          steps: ["调走名册", "换人"],
+          filled: 0,
+          lastMove: "把名册从执事房取走，顺手把两个不听话的名字划掉",
+          lastMoveTurn: 3,
+          quiet: false,
+        },
+      },
+      ...CAST_NAMES.slice(1).map((name) => ({
+        name,
+        identity: "青云山外门管事",
+        want: "把这一批新人的差事分清楚",
+      })),
+    ],
+  });
+  const list = buildApiMessageList({
+    sessionId: session.id,
+    history,
+    lastUserContent: "我站在山门前。",
+    fallbackSession: session,
+    activeWorldBook: BOOK,
+    activeGenPreset: undefined,
+    activeInjections: [],
+    sessionCards: [],
+    sessionStates: [],
+    people,
+    stageState: null,
+    parentMessages: [],
+    // 把预算先吃掉，让 hidden 挤不进来
+    pacingHint: "熟悉阶段·目标：".padEnd(420, "让主角先摸清山门的规矩"),
+    worldEventLine: "山巅传来三声钟响。".padEnd(320, "山门今日提前关闭，各房都要派人去二门听差遣。"),
+  });
+  const hint = String(list.find((m) => m.role === "system" && String(m.content).includes("【幕后动向】"))?.content ?? "");
+  const joined = list.map((m) => String(m.content)).join("\n");
+  assert.match(joined, /【幕后动向】/, "预算紧张时【幕后动向】必须保留");
+  assert.doesNotMatch(joined, /【场景暗线·正文勿直接写出】/, "预算紧张时应先裁掉【场景暗线】");
+  assert.ok(hint.length <= 1200, `本轮提示不应无限膨胀，实际 ${hint.length} 字`);
 });

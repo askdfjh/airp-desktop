@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   applyMindFill,
+  cleanGenericPeople,
   collectPeople,
   dropPerson,
   emptyPeople,
@@ -9,6 +10,7 @@ import {
   migrateCharacterStates,
   normalizePeople,
   parseMindFill,
+  promoteWatchedExtras,
   setPersonIdentity,
   setPersonTier,
   tierFromScore,
@@ -218,3 +220,52 @@ test("第 1 节：解析容错 + 持久化清洗", () => {
   assert.deepEqual(norm.people[0].aliases, ["嬷嬷"]);
   assert.deepEqual(normalizePeople(undefined).people, []);
 });
+
+// ===== 阶段 B 卡点①：泛称即时升格 =====
+
+test("泛称出场满 2 次这一轮同步升格进 people，并从 extraWatch 移除", () => {
+  // 第 1 轮：便利店老板只出现一次 → 不升格
+  const t1 = trackExtras(undefined, ["便利店老板"], 2);
+  const p1 = promoteWatchedExtras({ ...emptyPeople(), extraWatch: t1.watch }, 2);
+  assert.deepEqual(p1.promoted, []);
+  assert.equal(p1.people.length, 0);
+
+  // 第 2 轮：同一泛称再出现一次 → 这一轮场景分析后就升格
+  const t2 = trackExtras(p1.extraWatch, ["便利店老板"], 3);
+  const p2 = promoteWatchedExtras({ ...emptyPeople(), extraWatch: t2.watch }, 3);
+  assert.deepEqual(p2.promoted, ["便利店老板"]);
+  const person = p2.people.find((p) => p.name === "便利店老板");
+  assert.ok(person, "升格后必须进人物表");
+  assert.equal(person.lastSeenTurn, 3);
+  assert.equal(person.firstTurn, 3);
+  assert.equal(person.promoted, true, "打上程序升格标记");
+  assert.equal(tierOf(person), "中立", "默认陌生档（中立，0 分）");
+  assert.equal("便利店老板" in p2.extraWatch, false, "升格后应从 extraWatch 移除");
+  // 升格后不算路人：载入清洗（cleanGenericPeople）不会把它改记为路人
+  const kept = cleanGenericPeople(normalizePeople({ people: p2.people }));
+  assert.equal(kept.removed.length, 0, "升格占位人不该被当成路人清掉");
+  assert.equal(kept.state.people.length, 1);
+});
+
+test("泛称升格：每轮最多 1 人、已删/已在表内/主角类名字不再升格", () => {
+  const watch = { 便利店老板: [1, 2], 中年老板: [1, 2], 七中校服的学生: [1, 2], 你: [1, 2] };
+  const res = promoteWatchedExtras({ ...emptyPeople(), extraWatch: watch }, 3, { max: 1 });
+  assert.equal(res.promoted.length, 1, "每轮最多升格 1 人，防止路人刷屏");
+  assert.ok(["便利店老板", "中年老板", "七中校服的学生"].includes(res.promoted[0]));
+  assert.ok(!res.promoted.includes("你"), "主角类名字不升格");
+  assert.equal("你" in res.extraWatch, false, "主角类名字的泛称记账顺手清掉");
+
+  const dropped = promoteWatchedExtras(
+    { ...emptyPeople(), extraWatch: { 中年老板: [1, 2] }, dropped: ["中年老板"] },
+    3,
+  );
+  assert.deepEqual(dropped.promoted, [], "玩家删掉的名字不再自动收");
+
+  const existing = promoteWatchedExtras(
+    { ...emptyPeople(), people: [makePerson("中年老板", 1)], extraWatch: { 中年老板: [1, 2] } },
+    3,
+  );
+  assert.deepEqual(existing.promoted, [], "已在人物表里的不重复升格");
+  assert.ok(!("中年老板" in existing.extraWatch), "已在表内的泛称顺手清出 extraWatch");
+});
+

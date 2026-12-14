@@ -193,9 +193,31 @@ export const WORLD_BRIEF_POOLS: Record<string, BriefPool> = {
 
 const recentSignatures: string[] = [];
 const RECENT_LIMIT = 8;
+/** 单条异动 / 场景的去重记忆：比整条签名更细，避免连续几次开局都撞同一条异动 */
+const recentIncidents: string[] = [];
+const RECENT_INCIDENT_LIMIT = 6;
+const recentScenes: string[] = [];
+const RECENT_SCENE_LIMIT = 3;
 
 export function openingSignature(brief: OpeningBrief) {
   return `${brief.scene}|${brief.situation}|${brief.incident}|${brief.relation}`;
+}
+
+/** 抽签时优先避开最近用过的条目；池子被避开光了就回退到原池 */
+function pickAvoiding(
+  pool: readonly string[],
+  recent: readonly string[],
+  rng: Rng,
+): string | undefined {
+  const fresh = pool.filter((item) => !recent.includes(item));
+  return pickRandom(fresh.length > 0 ? fresh : pool, rng);
+}
+
+function rememberRecent(list: string[], value: string, limit: number) {
+  const idx = list.indexOf(value);
+  if (idx >= 0) list.splice(idx, 1);
+  list.push(value);
+  while (list.length > limit) list.shift();
 }
 
 export function rememberOpeningBrief(brief: OpeningBrief) {
@@ -204,15 +226,21 @@ export function rememberOpeningBrief(brief: OpeningBrief) {
   if (idx >= 0) recentSignatures.splice(idx, 1);
   recentSignatures.push(sig);
   while (recentSignatures.length > RECENT_LIMIT) recentSignatures.shift();
+  if (brief.incident) rememberRecent(recentIncidents, brief.incident, RECENT_INCIDENT_LIMIT);
+  if (brief.scene) rememberRecent(recentScenes, brief.scene, RECENT_SCENE_LIMIT);
 }
 
 export function resetRecentOpeningsForTests() {
   recentSignatures.length = 0;
+  recentIncidents.length = 0;
+  recentScenes.length = 0;
 }
 
 /**
  * 生成一份不重复的随机开局简报。
- * 同一份简报会连续重试若干次，避免用户连续点“开始”时看到完全相同的约束。
+ * 同一份简报会连续重试若干次，避免用户连续点“开始”时看到完全相同的约束；
+ * 抽签时还会避开最近 6 条异动、最近 3 个场景（池子耗尽才回退），
+ * 避免连续几次开局都撞同一条异动（阶段 B 实测：「没人愿意接的差事被当众点名」）。
  */
 export function buildOpeningBrief(params: {
   worldBaseId?: string | null;
@@ -227,18 +255,18 @@ export function buildOpeningBrief(params: {
   for (let attempt = 0; attempt < 10; attempt++) {
     const brief: OpeningBrief = {
       seed: randomSeed(6, rng),
-      scene: pickRandom(pool.scene, rng) ?? "一处陌生地方",
+      scene: pickAvoiding(pool.scene, recentScenes, rng) ?? "一处陌生地方",
       situation: pickRandom(pool.situation, rng) ?? "刚抵达这里",
-      incident: pickRandom(COMMON_INCIDENTS, rng) ?? COMMON_INCIDENTS[0],
+      incident: pickAvoiding(COMMON_INCIDENTS, recentIncidents, rng) ?? COMMON_INCIDENTS[0],
       relation: pickRandom(pool.relation, rng) ?? "一个陌生人",
     };
     if (!recentSignatures.includes(openingSignature(brief))) return withSub(brief);
   }
   return withSub({
     seed: randomSeed(6, rng),
-    scene: pickRandom(pool.scene, rng) ?? "一处陌生地方",
+    scene: pickAvoiding(pool.scene, recentScenes, rng) ?? "一处陌生地方",
     situation: pickRandom(pool.situation, rng) ?? "刚抵达这里",
-    incident: pickRandom(COMMON_INCIDENTS, rng) ?? COMMON_INCIDENTS[0],
+    incident: pickAvoiding(COMMON_INCIDENTS, recentIncidents, rng) ?? COMMON_INCIDENTS[0],
     relation: pickRandom(pool.relation, rng) ?? "一个陌生人",
   });
 }

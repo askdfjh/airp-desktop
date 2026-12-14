@@ -38,7 +38,7 @@ function strList(value: unknown, max: number, each = MAX_MIND): string[] {
 export function makePerson(
   name: string,
   turn: number,
-  opts: { identity?: string; address?: string; known?: string[]; pending?: string[] } = {},
+  opts: { identity?: string; address?: string; known?: string[]; pending?: string[]; promoted?: boolean } = {},
 ): Person {
   return {
     name,
@@ -56,6 +56,7 @@ export function makePerson(
     address: opts.address ?? "",
     known: opts.known ?? [],
     pending: opts.pending ?? [],
+    promoted: opts.promoted ? true : undefined,
   };
 }
 
@@ -74,6 +75,8 @@ export function cleanGenericPeople(
   const removed: Person[] = [];
   const kept = state.people.filter((p) => {
     if (cards.has(p.name)) return true;
+    // 程序升格进来的占位人是有意收进表的，不算路人
+    if (p.promoted) return true;
     if (p.locked && p.locked.length > 0) return true;
     if (p.manualTier) return true;
     if (!isGenericName(p.name)) return true;
@@ -112,7 +115,7 @@ export async function cleanGenericPeopleWithCards(
   opts: { turn?: number } = {},
 ): Promise<{ state: PeopleState; removed: string[] }> {
   const suspicious = state.people.some(
-    (p) => !(p.locked && p.locked.length > 0) && !p.manualTier && isGenericName(p.name),
+    (p) => !p.promoted && !(p.locked && p.locked.length > 0) && !p.manualTier && isGenericName(p.name),
   );
   if (!suspicious) return cleanGenericPeople(state, opts);
   let cardNames: readonly string[] = [];
@@ -172,6 +175,7 @@ export function normalizePeople(raw: unknown): PeopleState {  if (!raw || typeof
       complianceHits: typeof p.complianceHits === "number" ? Math.max(0, p.complianceHits) : undefined,
       lastComplyTurn: typeof p.lastComplyTurn === "number" ? p.lastComplyTurn : undefined,
       crossings: typeof p.crossings === "number" ? p.crossings : undefined,
+      promoted: p.promoted === true ? true : undefined,
     });
   }
   return {
@@ -639,6 +643,49 @@ export function trackExtras(
     .filter(([, turns]) => turns.length >= 3)
     .map(([name]) => name);
   return { watch: next, promote };
+}
+
+/**
+ * N3b/阶段 B 卡点①：泛称即时升格。
+ *
+ * 原来只在第 3/6/9 轮补全请求里让模型起称呼，现代 / 泛称开局前 6 轮人物表一直空着，
+ * 【在场人物】整块不存在。这里改成：同一个泛称累计出场到 minTurns（默认 2）次，
+ * 就直接由程序按「陌生档」占位写进人物表（lastSeenTurn = turn），并从 extraWatch 移除；
+ * 每轮最多升格 max 个（默认 1 人），防止路人刷屏。心思由 refreshStatesForTurn 的
+ * peopleNeedingMind 后续补，不再苦等模型起名。
+ */
+export function promoteWatchedExtras(
+  state: PeopleState,
+  turn: number,
+  opts: { minTurns?: number; max?: number } = {},
+): { people: Person[]; extraWatch: Record<string, number[]>; promoted: string[] } {
+  const minTurns = Math.max(1, Math.round(opts.minTurns ?? 2));
+  const max = Math.max(0, Math.round(opts.max ?? 1));
+  const watch: Record<string, number[]> = { ...(state.extraWatch ?? {}) };
+  const people = [...state.people];
+  const dropped = new Set((state.dropped ?? []).map((n) => String(n).trim()).filter(Boolean));
+  const known = (name: string) =>
+    dropped.has(name) || people.some((p) => p.name === name || p.aliases.includes(name) || NOT_PERSON.has(name));
+  const promoted: string[] = [];
+  if (max <= 0) return { people, extraWatch: watch, promoted };
+  const candidates = Object.entries(watch)
+    .filter(([name, turns]) => name.trim() && turns.length >= minTurns && !known(name))
+    .sort((a, b) => {
+      const lastA = a[1][a[1].length - 1] ?? 0;
+      const lastB = b[1][b[1].length - 1] ?? 0;
+      if (lastB !== lastA) return lastB - lastA;
+      return b[1].length - a[1].length;
+    });
+  for (const [name] of candidates) {
+    if (promoted.length >= max) break;
+    people.push(makePerson(name, turn, { promoted: true }));
+    promoted.push(name);
+    delete watch[name];
+  }
+  // 已经在人物表 / 已删 / 主角类名字的泛称记账没有意义，顺手清掉
+  for (const name of Object.keys(watch)) if (known(name)) delete watch[name];
+  if (promoted.length === 0) return { people: state.people, extraWatch: watch, promoted };
+  return { people, extraWatch: watch, promoted };
 }
 
 // ===== 玩家操作 =====

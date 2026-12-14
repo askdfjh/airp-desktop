@@ -350,3 +350,29 @@ test("事件原文克制：带可用提示，不写成天降大祸", () => {
   assert.ok(r.line.includes("（本段内自然带出这个苗头或风声，不需强行打断主角当前动作）"));
   assert.ok(!/毁灭|末日|全军覆没/.test(r.line));
 });
+
+test("熟悉阶段空档保底：前 2 轮 0.15，第 3 轮起每轮 +0.15，封顶 0.75", () => {
+  // gap = 距上次事件（或开局）过了几轮
+  const seq = [0, 1, 2, 3, 4, 5, 6, 7, 12].map((gap) => eventProbability("familiar", 0, gap));
+  assert.deepEqual(seq, [0.15, 0.15, 0.15, 0.3, 0.45, 0.6, 0.75, 0.75, 0.75]);
+  // 上行 / 高潮不受空档参数影响
+  assert.equal(eventProbability("rise", 2, 9), 0.2);
+});
+
+test("熟悉阶段空档：真正掷骰时按递增概率命中，仍受 4 轮冷却", () => {
+  // 第 1、2 轮仍按 15%：0.2 掷不中
+  const early = pick({ state: baseState(), turn: 2, phase: "familiar", flatRounds: 0, stage: stage(), rng: rngOf(0.2) });
+  assert.equal(early.blocked, "roll");
+  assert.equal(early.probability, 0.15);
+  // 第 3 轮空档 3 轮 → 0.3，0.2 掷中
+  const mid = pick({ state: baseState(), turn: 3, phase: "familiar", flatRounds: 0, stage: stage(), rng: rngOf(0.2) });
+  assert.equal(mid.probability, 0.3);
+  assert.equal(mid.fired, true);
+  // 出中之后冷却仍生效：第 5 轮（发酵已结束）直接 blocked gap，不再掷
+  const cool = pick({ state: mid.state, turn: 5, phase: "familiar", flatRounds: 0, stage: stage(), rng: rngOf(0) });
+  assert.equal(cool.blocked, "gap");
+  // 冷却过后空档已 4 轮 → 0.45，也不再退回 0.15
+  const after = pick({ state: mid.state, turn: 7, phase: "familiar", flatRounds: 0, stage: stage(), rng: rngOf(0.5) });
+  assert.equal(after.probability, 0.45);
+  assert.equal(after.fired, false);
+});

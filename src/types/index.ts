@@ -206,6 +206,8 @@ export interface Person {
   lastComplyTurn?: number;
   /** 已经用掉的关键事次数（跨进「信任 / 亲密」各消耗一次） */
   crossings?: number;
+  /** 由程序从泛称即时升格进来的占位人（不算路人，载入清洗不再改记为路人） */
+  promoted?: boolean;
 }
 
 export interface PeopleState {

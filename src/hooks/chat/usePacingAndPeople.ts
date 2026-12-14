@@ -12,7 +12,7 @@ import { pickWorldEvent } from "@/lib/worldPulse";
 import { requestVolumePlan } from "@/services/volumePlan";
 import { completeAgenda } from "@/lib/offstage";
 import { splitCastNames, splitCastPersons, isGenericName } from "@/lib/castWatch";
-import { collectPeople, normalizePeople, pickComplianceCard, trackExtras, updateToward } from "@/lib/people";
+import { collectPeople, normalizePeople, pickComplianceCard, promoteWatchedExtras, trackExtras, updateToward } from "@/lib/people";
 import { useSessionStore } from "@/stores/sessionStore";
 import { useUIStore } from "@/stores/uiStore";
 import { cardIdentity } from "./chatTools";
@@ -45,7 +45,7 @@ export function usePacingAndPeople({
   /**
    * 人物表（N2 第 1 节）：从这一轮的 cast 收人。
    * cast 里漏网的泛称由 castWatch 移进 extras（不进人物表、不参与让步统计）；
-   * 泛称连续 3 轮出现才进升格候选，等补全请求里让模型给起称呼。
+   * 泛称累计出现 2 次就由 promoteWatchedExtras 即时升格成「陌生档」占位（每轮最多 1 人）。
    */
   const collectScenePeople = useCallback(
     (
@@ -70,15 +70,30 @@ export function usePacingAndPeople({
       const split = splitCastPersons(castNames, extrasNames, { whitelist });
       const tracked = trackExtras(state.extraWatch, split.extras, turn);
       const collected = collectPeople(state.people, split.names, turn, { cards, dropped: state.dropped });
+      // 阶段 B 卡点①：泛称出场满 2 次的这一轮就同步升格进人物表（每轮最多 1 人），
+      // 不再等第 3/6/9 轮的模型起名，现代日常开局的【在场人物】因此从第 3 轮起就有内容。
+      const promotedState = promoteWatchedExtras(
+        { ...state, people: collected.people, extraWatch: tracked.watch },
+        turn,
+      );
       // N2 第 3 节：记下每个人这一段的姿态（让步检测用）
-      const withToward = collected.people.map((p) =>
+      const withToward = promotedState.people.map((p) =>
         updateToward(p, toward[p.name] ?? p.aliases.map((a) => toward[a]).find((t) => Boolean(t))),
       );
-      const watchChanged = JSON.stringify(tracked.watch) !== JSON.stringify(state.extraWatch ?? {});
-      if (collected.added.length === 0 && !watchChanged && JSON.stringify(withToward) === JSON.stringify(state.people)) return;
-      ss.setSessionPeople(sessionId, { ...state, people: withToward, extraWatch: tracked.watch });
+      const watchChanged = JSON.stringify(promotedState.extraWatch) !== JSON.stringify(state.extraWatch ?? {});
+      if (
+        collected.added.length === 0 &&
+        promotedState.promoted.length === 0 &&
+        !watchChanged &&
+        JSON.stringify(withToward) === JSON.stringify(state.people)
+      )
+        return;
+      ss.setSessionPeople(sessionId, { ...state, people: withToward, extraWatch: promotedState.extraWatch });
       if (collected.added.length > 0) {
         console.log(`[people] 第 ${turn} 轮收人：${collected.added.map((p) => p.name).join("、")}`);
+      }
+      if (promotedState.promoted.length > 0) {
+        console.log(`[people] 第 ${turn} 轮泛称即时升格：${promotedState.promoted.join("、")}`);
       }
     },
     [sessionCards],
