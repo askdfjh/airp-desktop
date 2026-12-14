@@ -21,8 +21,8 @@ test("本轮提示：在历史之后、最后一条 user 之前，一个 system 
 });
 
 test("本轮提示：内容超上限时按优先级丢（当前场景先丢，节拍卡保留）", async () => {
-  // 用一条超长节拍卡把预算吃满：节拍卡自己就超过 600 时只留它自己
-  const longCard = "让这一段发生一件小事。".repeat(60);
+  // 用一条超长节拍卡把 900 字预算吃满：节拍卡自己就超过 900 时只留它自己
+  const longCard = "让这一段发生一件小事。".repeat(120);
   const list = await buildFor("adventureBlankStyle", { pacingHint: longCard });
   const idx = findHint(list);
   assert.ok(idx >= 0);

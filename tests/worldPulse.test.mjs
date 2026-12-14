@@ -347,6 +347,6 @@ test("洗牌本身在固定 rng 下稳定", () => {
 test("事件原文克制：带可用提示，不写成天降大祸", () => {
   const r = pick({ turn: 5, phase: "rise", flatRounds: 2, stage: stage(), rng: rngOf(0) });
   assert.equal(r.fired, true);
-  assert.ok(r.line.includes("（可作为本段剧情的一个合理小麻烦或消息自然引出，不必强行出现）"));
+  assert.ok(r.line.includes("（本段内自然带出这个苗头或风声，不需强行打断主角当前动作）"));
   assert.ok(!/毁灭|末日|全军覆没/.test(r.line));
 });

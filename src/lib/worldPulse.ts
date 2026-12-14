@@ -42,7 +42,7 @@ export function minEventGap(phase: Phase): number {
   return phase === "familiar" ? FAMILIAR_GAP : ACTIVE_GAP;
 }
 
-const SUFFIX = "（可作为本段剧情的一个合理小麻烦或消息自然引出，不必强行出现）";
+const SUFFIX = "（本段内自然带出这个苗头或风声，不需强行打断主角当前动作）";
 
 /** 洗牌：固定 rng 下结果稳定 */
 export function shuffle<T>(items: readonly T[], rng: () => number): T[] {

@@ -23,7 +23,7 @@ import {
   resolveEffectiveAudience,
   type WorldAudience,
 } from "@/lib/worldAudience";
-import { buildOpeningBrief, formatOpeningBrief, openingBriefDirective, pickRandom, randomAudience } from "@/lib/openingRandomizer";
+import { buildOpeningBrief, formatOpeningBrief, openingBriefDirective, pickRandom, randomAudience, rememberOpeningBrief } from "@/lib/openingRandomizer";
 import { defaultPacing } from "@/lib/pacing";
 import { resolveAutoStylePresetId } from "@/lib/styleMatcher";
 import { autoGenerateCast } from "@/lib/randomness/autoCast";
@@ -220,6 +220,8 @@ export async function startAdventure(opts: StartAdventureOptions): Promise<strin
         sub: openingSub,
       })
     : null;
+  // 记进最近 8 条防重复记忆：下次开局不会给出同一份场景/处境/异动/关系组合
+  if (openingBrief) rememberOpeningBrief(openingBrief);
   const openingBriefPrompt = openingBrief ? formatOpeningBrief(openingBrief, allowedHooks) : "";
   // 叠加设定提示：挂在题材引擎提示词后面，强调第一幕带出、但不喧宾夺主
   const hookLabelText = activeHookTropeIds

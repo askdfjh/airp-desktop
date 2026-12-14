@@ -45,6 +45,25 @@ export function toolsOnForSession(sessionId: string): boolean {
 /** 文风预设的相对位置注入与规则书深度注入不经过这里，诊断导出按「未标注」兜底 */
 export const UNLABELED_SYSTEM_SOURCE = "文风预设 / 规则书深度注入";
 
+/**
+ * 【在场人物】块按行裁剪：标题保留，正文按人头行收进预算，
+ * 但至少留下前 minLines 行（保底 2 位在场人物），避免整块被提示预算丢掉。
+ */
+export function trimCastBlock(block: string, budget: number, minLines = 2): string {
+  const lines = block.split("\n");
+  if (lines.length <= 1) return block;
+  const header = lines[0];
+  const body = lines.slice(1).filter((line) => line.trim());
+  const kept: string[] = [];
+  let used = header.length;
+  for (const line of body) {
+    if (kept.length >= minLines && used + line.length + 1 > budget) break;
+    kept.push(line);
+    used += line.length + 1;
+  }
+  return kept.length > 0 ? `${header}\n${kept.join("\n")}` : "";
+}
+
 export interface ApiMessageInput {
   sessionId: string;
   history: Message[];
@@ -316,6 +335,16 @@ export function buildApiMessageList(input: ApiMessageInput): ApiMessage[] {
   }
   // 本轮提示的素材：当前场景 / 幕后进展 / 防重复（位置在最后一条 user 之前，见循环之后）
   const hintItems: Array<{ key: string; text: string; priority: number }> = [];
+  // N2 第 4 节【幕后动向】先算：程序跟踪的议程非空时，不再同时注入场景分析自由发挥的「幕后进展」，
+  // 否则同一段提示里会出现两个标题相近、内容各说各话的【幕后动向】。
+  const offstageLines =
+    useOnstage && peopleState && useUIStore.getState().peopleOn
+      ? (() => {
+          const rounds = session?.pacing?.rounds ?? [];
+          const lastTurn = rounds[rounds.length - 1]?.turn ?? 0;
+          return [...buildOffstageLines(peopleState.people, lastTurn), ...buildRumorLines(peopleState.people, lastTurn)];
+        })()
+      : [];
   if (profile.format) {
     const ui = useUIStore.getState();
     let prevAnalysis: ReturnType<typeof parseSceneAnalysis> | null = null;
@@ -335,11 +364,12 @@ export function buildApiMessageList(input: ApiMessageInput): ApiMessage[] {
           text: `【当前场景】${sceneBits.join(" · ")}${prevAnalysis.cause ? `（起因：${prevAnalysis.cause}）` : ""}`,
         });
       }
-      if (ui.hiddenProgressOn && prevAnalysis.hiddenProgress) {
+      // 议程为空时才补场景暗线，标题与【幕后动向】区分开，避免模型看到两个同名块
+      if (ui.hiddenProgressOn && prevAnalysis.hiddenProgress && offstageLines.length === 0) {
         hintItems.push({
           key: "hidden",
           priority: 4,
-          text: `【幕后动向·正文不要直接写出】${prevAnalysis.hiddenProgress}`,
+          text: `【场景暗线·正文勿直接写出】${prevAnalysis.hiddenProgress}`,
         });
       }
       // N2 第 5 节：【在场人物】只写这一段 cast 里的人（第三人称、处境与利益，不给分数）
@@ -365,13 +395,8 @@ export function buildApiMessageList(input: ApiMessageInput): ApiMessage[] {
   }
   // N2 第 4 节：【幕后动向】只给最近两轮真的推进过、没被判定安静的人（最多 2 条）；
   // N3 补风声：议程走到倒数第二步的人给一行「有风声说…」，不算世界事件、不占事件间隔。
-  if (useOnstage && peopleState && useUIStore.getState().peopleOn) {
-    const rounds = session?.pacing?.rounds ?? [];
-    const lastTurn = rounds[rounds.length - 1]?.turn ?? 0;
-    const lines = [...buildOffstageLines(peopleState.people, lastTurn), ...buildRumorLines(peopleState.people, lastTurn)];
-    if (lines.length > 0) {
-      hintItems.push({ key: "offstage", priority: 2.5, text: `【幕后动向】\n${lines.join("\n")}` });
-    }
+  if (offstageLines.length > 0) {
+    hintItems.push({ key: "offstage", priority: 2.5, text: `【幕后动向】\n${offstageLines.join("\n")}` });
   }
   if (input.antiRepeat) {
     hintItems.push({
@@ -452,25 +477,45 @@ export function buildApiMessageList(input: ApiMessageInput): ApiMessage[] {
     result.push({ role: "system", content: turnBlocks.map((b) => b.text).join("\n\n") });
   }
   // 本轮提示：放在历史之后、最后一条 user 之前（原生协议里会落到最后一条 user 消息里，
-  // 不会被并进开头的 system，前缀因此逐字不变，缓存能命中）。整块不超过 600 字，
-  // 超出按「节拍卡 > 世界事件 > 在场人物 > 幕后动向 > 当前场景」的顺序保留。
+  // 不会被并进开头的 system，前缀因此逐字不变，缓存能命中）。
+  // 总预算 900 字：600 字时「节拍卡 + 世界事件 + 300 字的【在场人物】」会把在场人物整块丢掉，
+  // 模型因此不知道谁在场、谁要什么。超出仍按「节拍卡 > 世界事件 > 在场人物 > 幕后动向 > 当前场景」保留，
+  // 但【在场人物】有独立保底：预算不够时按人头行裁剪，至少留下前 2 位。
   if (hintItems.length > 0) {
-    const TURN_HINT_MAX = 600;
+    const TURN_HINT_MAX = 900;
+    const CAST_MIN_PEOPLE = 2;
     // 块内展示顺序（节拍卡在最前，世界事件紧随其后）
     const DISPLAY_ORDER = ["scene", "beat", "event", "cast", "hidden", "offstage", "antiRepeat"];
     const byPriority = [...hintItems].sort((a, b) => a.priority - b.priority);
     const keep = new Set<string>();
+    const trimmed = new Map<string, string>();
     let used = 0;
     for (const item of byPriority) {
       // 最高优先级的一项永远保留（一句话的节拍卡自己就有价值），其余按剩余预算收
-      if (keep.size > 0 && used + item.text.length + 1 > TURN_HINT_MAX) continue;
-      keep.add(item.key);
-      used += item.text.length + 1;
+      if (keep.size === 0) {
+        keep.add(item.key);
+        used += item.text.length + 1;
+        continue;
+      }
+      if (used + item.text.length + 1 <= TURN_HINT_MAX) {
+        keep.add(item.key);
+        used += item.text.length + 1;
+        continue;
+      }
+      // 【在场人物】不整块丢弃：按行裁到剩余预算，至少保留前 2 位
+      if (item.key === "cast") {
+        const fitted = trimCastBlock(item.text, TURN_HINT_MAX - used, CAST_MIN_PEOPLE);
+        if (fitted) {
+          trimmed.set(item.key, fitted);
+          keep.add(item.key);
+          used += fitted.length + 1;
+        }
+      }
     }
     const text = hintItems
       .filter((i) => keep.has(i.key))
       .sort((a, b) => DISPLAY_ORDER.indexOf(a.key) - DISPLAY_ORDER.indexOf(b.key))
-      .map((i) => i.text)
+      .map((i) => trimmed.get(i.key) ?? i.text)
       .join("\n");
     if (text) pushSystem("本轮提示", text);
   }

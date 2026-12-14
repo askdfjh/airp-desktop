@@ -840,14 +840,16 @@ export function buildOnstageBlock(
 
   const lines = chosen.map((p) => {
     const tier = tierOf(p);
+    const hostile = tier === "敌对" || tier === "厌恶";
     const parts: string[] = [];
     // R18：心思没补上就只写名字和档位，不写「有自己的盘算」这种空话
-    if (p.want) parts.push(`想的是${p.want}`);
+    // 敌对 / 厌恶只写一次目标：档位说明里已经带上「除非涉及他要的」
+    if (p.want && !hostile) parts.push(`想的是${p.want}`);
     if (p.redLine) parts.push(`底线是${p.redLine}`);
     if (p.refusal) parts.push(`分歧时会${p.refusal}`);
-    // 敌对 / 厌恶：写「他会拒绝、提条件」，另外附一句他要什么，留一条挽回的路
-    if ((tier === "敌对" || tier === "厌恶") && p.want) {
-      parts.push(`他要的是${p.want}`);
+    // 敌对 / 厌恶：明确写「拒绝、提条件」，并附一句他要什么，留一条挽回的路（不重复拼 want）
+    if (hostile) {
+      parts.push(`对主角持敌意，默认拒绝或提条件${p.want ? `，除非涉及他要的：${p.want}` : ""}`);
     }
     const st = states.find((s) => s.name === p.name);
     const address = st?.address || p.address;
