@@ -84,7 +84,7 @@ Tauri 2 · React 19 · TypeScript · Vite · Zustand · SQLite（tauri-plugin-sq
 **官方发布渠道仅以下两处**，其他渠道获取的安装包与本项目无关：
 
 - **GitHub Releases（主渠道）**：https://github.com/askdfjh/airp-desktop/releases
-- **夸克网盘（镜像）**：https://pan.quark.cn/s/ccdb7412c4f3
+- **夸克网盘（镜像）**：https://pan.quark.cn/s/40b4ff4f1319
 
 > [!WARNING]
 > 请仅从上述渠道获取安装包，警惕第三方转发、修改打包的山寨版本。下载后建议核对以下 SHA-256 校验值（与文件实际哈希一致即为官方原包）。下表对应 `v1.0.0` 正式版发布包：
