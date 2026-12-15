@@ -17,6 +17,10 @@ import {
 import { parseSceneAnalysis } from "../src/lib/sceneAnalyzer.ts";
 import { extractProtagonistFromSession } from "../src/lib/protagonistInfo.ts";
 import { splitNovelDialogue } from "../src/lib/novelDialogueHighlight.ts";
+import { sanitizeNpcIdentity } from "../src/lib/identitySanitizer.ts";
+import { drawSession, formatDrawBrief, SLOT_LABELS } from "../src/lib/randomness/draw.ts";
+import { renderSketch } from "../src/lib/randomness/skeleton.ts";
+import { buildCardPrompt, parseCardResponse } from "../src/lib/randomness/cardPrompt.ts";
 
 test("resolveStoryVoiceMode detects cross-layer genres only", () => {
   assert.equal(resolveStoryVoiceMode({ genre: "无限流", worldBaseId: "infinite" }), "infinite");
@@ -236,4 +240,71 @@ test("splitNovelDialogue separates paired quotes while leaving unclosed or multi
   assert.deepEqual(splitNovelDialogue("「第一行没闭合\n第二行」"), [
     { text: "「第一行没闭合\n第二行」", isDialogue: false },
   ]);
+});
+
+test("sanitizeNpcIdentity strips leaked slot and layer labels cleanly", () => {
+  assert.equal(sanitizeNpcIdentity("秩序掌权者"), "");
+  assert.equal(sanitizeNpcIdentity("巷口旧货铺老板兼资源交易枢纽"), "巷口旧货铺老板");
+  assert.equal(sanitizeNpcIdentity("废弃台球厅看场人兼情报操盘手"), "废弃台球厅看场人");
+  assert.equal(sanitizeNpcIdentity("街道办副主任（秩序掌权者）"), "街道办副主任");
+  assert.equal(sanitizeNpcIdentity("茶档伙计兼副本原住民"), "茶档伙计");
+  assert.equal(sanitizeNpcIdentity("刑侦支队长"), "刑侦支队长");
+  assert.equal(sanitizeNpcIdentity("资源部调度员"), "资源部调度员");
+});
+
+test("normalizePeople cleans legacy leaked identities and allows collectPeople backfill", () => {
+  const legacy = normalizePeople({
+    people: [
+      {
+        name: "陆准",
+        aliases: [],
+        identity: "秩序掌权者",
+        firstTurn: 1,
+        lastSeenTurn: 1,
+      },
+      {
+        name: "金九万",
+        aliases: [],
+        identity: "巷口旧货铺老板兼资源交易枢纽",
+        firstTurn: 1,
+        lastSeenTurn: 1,
+      },
+    ],
+  });
+  assert.equal(legacy.people[0].identity, "");
+  assert.equal(legacy.people[1].identity, "巷口旧货铺老板");
+
+  const updated = collectPeople(legacy.people, ["陆准"], 2, {
+    cards: [{ name: "陆准", identity: "城东派出所片警" }],
+  });
+  assert.equal(updated.people[0].identity, "城东派出所片警");
+});
+
+test("draw brief, sketch, and card prompt never leak internal SLOT_LABELS and soft-strip suffixes", () => {
+  const draw = drawSession({ seed: "sanitize-check" });
+  const brief = formatDrawBrief(draw);
+  const sketch = renderSketch(draw);
+  const prompt = buildCardPrompt(draw, sketch, { voiceMode: "infinite", castOrigins: ["reincarnator", "world_native"] });
+  const blob = `${brief}\n${sketch.worldState}\n${sketch.secret}\n${prompt.system}\n${prompt.user}`;
+  for (const internalLabel of Object.values(SLOT_LABELS)) {
+    assert.ok(!blob.includes(internalLabel), `内部术语泄露：${internalLabel}`);
+  }
+
+  const baseCard = {
+    name: "陆准",
+    goal: "保住片区平安",
+    redLine: "不收黑钱",
+    refusalStyle: "直接顶回去",
+    examples: ["{{user}}：通融下。\n角色：不行。", "{{user}}：算我欠你。\n角色：少来这套。"],
+    opening: "夜雨打在值班室玻璃上，他把警帽放在桌角，指节叩了叩桌面，冷眼看着推门进来躲雨的人，没急着开口。",
+    quirk: "铜打火机，思考时总在掌心转圈",
+    triggers: ["派出所"],
+  };
+  const stripped = parseCardResponse(JSON.stringify([{ ...baseCard, identity: "城中村片警兼秩序掌权者" }]), 1);
+  assert.equal(stripped.errors.length, 0);
+  assert.equal(stripped.cards[0].identity, "城中村片警");
+
+  const emptyAfterSanitize = parseCardResponse(JSON.stringify([{ ...baseCard, identity: "秩序掌权者" }]), 1);
+  assert.equal(emptyAfterSanitize.cards.length, 0);
+  assert.ok(emptyAfterSanitize.errors.some((e) => e.includes("身份")));
 });

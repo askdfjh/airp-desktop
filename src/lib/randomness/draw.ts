@@ -34,6 +34,16 @@ export const SLOT_LABELS: Readonly<Record<SlotId, string>> = {
   daily: "日常烟火连接者",
 };
 
+/** 仅用于给大模型解释人物在故事里的职责，避免把内部代号词直接喂给模型抄写 */
+export const SLOT_PROMPT_HINTS: Readonly<Record<SlotId, string>> = {
+  order: "本地握有管辖、规矩或审批权的人（按当前世界观落成真实职业/身份，如警官、堂主、街道办主管、部门总监等）",
+  resource: "掌握稀缺物资、钱粮、渠道或交易门路的人（落成真实职业/身份，如掌柜、货站老板、采购经理、黑市中间人等）",
+  intel: "消息灵通、善于打听或掌握隐秘线索的人（落成真实职业/身份，如茶楼伙计、记者、中介、线人等）",
+  crisis: "会制造麻烦、施压或与主角利益迎面相撞的对手/变数（落成真实职业/身份）",
+  anchor: "深藏不露、见识或实力远高于表象的隐世人物（落成真实职业/身份）",
+  daily: "扎根日常烟火、与主角有寻常交集的身边人（落成真实职业/身份，如店员、邻居、同门、司机等）",
+};
+
 const BASE_SLOTS: readonly SlotId[] = ["order", "resource", "intel", "crisis"];
 const EXTRA_SLOTS: readonly SlotId[] = ["anchor", "daily"];
 
@@ -345,7 +355,7 @@ export function formatDrawBrief(draw: SessionDraw): string {
   lines.push("【角色】");
   draw.cast.forEach((member, index) => {
     lines.push(
-      `${index + 1}. ${member.slotLabel}｜${member.persona.flavor}\n` +
+      `${index + 1}号角色（${SLOT_PROMPT_HINTS[member.slot]}）｜${member.persona.flavor}\n` +
         `   核心逻辑：${member.persona.logic}\n` +
         `   怪癖：${member.quirk.item}（${member.quirk.action}）`,
     );

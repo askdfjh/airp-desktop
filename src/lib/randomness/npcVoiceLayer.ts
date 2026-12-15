@@ -136,6 +136,25 @@ export function originBadgeLabel(origin: NpcOriginLayer | undefined, mode?: Stor
   return ORIGIN_META[origin]?.badge ?? "";
 }
 
+/** 面向故事档案 UI 的自然文案：避免出现「异常体/出身层」等系统感或剧透词汇 */
+export function originUiLabel(origin: NpcOriginLayer | undefined, mode?: StoryVoiceMode | null): string {
+  if (!origin) return "";
+  switch (origin) {
+    case "reincarnator":
+      return "队友口吻";
+    case "world_native":
+      return mode === "infinite" ? "副本人物" : "本土人物";
+    case "fellow_traveler":
+      return "现代视角";
+    case "insider":
+      return "知情者";
+    case "civilian":
+      return "普通人";
+    case "anomaly":
+      return "异样存在";
+  }
+}
+
 export function originVoiceRule(origin: NpcOriginLayer | undefined, mode?: StoryVoiceMode | null): string {
   if (!origin) return "";
   if (origin === "world_native" && mode === "infinite") {

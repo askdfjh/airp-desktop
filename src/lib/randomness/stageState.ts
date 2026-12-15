@@ -71,7 +71,7 @@ export function buildStageAnchor(state: StageState, maxChars = 160): string {
   let text = lines.join("\n");
   if (text.length > maxChars && state.chips.length > 0) text = lines.slice(0, 2).join("\n");
   if (text.length > maxChars) text = text.slice(0, maxChars - 1) + "…";
-  return `${text}\n要求：正文里的资源流向、压力和筹码归属要与这条局势一致，不要凭空另起一套经济或权力设定。`;
+  return `${text}\n要求：正文里的资源流向、压力和筹码归属要与这条局势一致，不要凭空另起一套经济或权力设定。（以上局势/资源/筹码词仅作设定参考，正文禁止直接复述这些内部术语）`;
 }
 
 export interface StageDiff {
@@ -190,7 +190,7 @@ export function formatStageOpeningBrief(draw: SessionDraw): string {
     lines.push(`- 机制：${draw.mechanics.map((m) => `${m.label}（${m.effect}）`).join("；")}`);
   }
   lines.push(
-    "要求：第一幕必须落在这个舞台的具体资源与压力上——谁在争什么、谁被什么逼着，都要能对上；不要写成泛化的陌生城市日常。后续资源与压力的变化由【局势】锚点给出。",
+    "要求：第一幕必须落在这个舞台的具体资源与压力上——谁在争什么、谁被什么逼着，都要能对上；不要写成泛化的陌生城市日常。后续资源与压力的变化由【局势】锚点给出。（以上舞台/资源/压力/筹码词仅作参考，正文与人物身份禁止直接复述这些内部术语）",
   );
   return lines.join("\n");
 }

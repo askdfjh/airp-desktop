@@ -6,6 +6,7 @@ import type { PeopleState, Person, PersonTier, ProtagonistArchive } from "@/type
 import { pickArray, pickKey } from "./jsonPick.ts";
 import { isGenericName } from "./castWatch.ts";
 import { secureFloat } from "./randomness/openingCooldown.ts";
+import { sanitizeNpcIdentity } from "./identitySanitizer.ts";
 import {
   mergeNpcOrigin,
   normalizeNpcOrigin,
@@ -52,7 +53,7 @@ export function makePerson(
   return {
     name,
     aliases: [],
-    identity: str(opts.identity, MAX_IDENTITY),
+    identity: sanitizeNpcIdentity(str(opts.identity, MAX_IDENTITY)),
     firstTurn: turn,
     lastSeenTurn: turn,
     want: "",
@@ -148,7 +149,7 @@ export function normalizePeople(raw: unknown): PeopleState {  if (!raw || typeof
     people.push({
       name,
       aliases: strList(p.aliases, MAX_ALIASES, 20),
-      identity: str(p.identity, MAX_IDENTITY),
+      identity: sanitizeNpcIdentity(str(p.identity, MAX_IDENTITY)),
       firstTurn: Number(p.firstTurn) || 0,
       lastSeenTurn: Number(p.lastSeenTurn) || 0,
       want: str(p.want),
@@ -297,6 +298,11 @@ export function collectPeople(
       if (incomingOrigin && !target.locked?.includes("identity")) {
         target.origin = mergeNpcOrigin(target.origin, incomingOrigin);
       }
+      if (!target.identity && !target.locked?.includes("identity")) {
+        const card = opts.cards?.find((c) => c.name === name || aliasLike(c.name, name));
+        const cleanedId = sanitizeNpcIdentity(card?.identity);
+        if (cleanedId) target.identity = cleanedId.slice(0, MAX_IDENTITY);
+      }
       continue;
     }
     const card = opts.cards?.find((c) => c.name === name || aliasLike(c.name, name));
@@ -426,8 +432,9 @@ export function applyMindFill(
       }
     }
     const identityLocked = !!target.locked?.includes("identity");
-    if (!target.identity && fill.identity && !identityLocked) {
-      target.identity = fill.identity.slice(0, MAX_IDENTITY);
+    const cleanedFillIdentity = sanitizeNpcIdentity(fill.identity);
+    if (!target.identity && cleanedFillIdentity && !identityLocked) {
+      target.identity = cleanedFillIdentity.slice(0, MAX_IDENTITY);
       changed = true;
     }
     if (!target.want && fill.want) {
@@ -1033,7 +1040,8 @@ export function seedPeopleFromCast(
     const existing = findPerson(next, name);
     if (existing) {
       const lockedIdentity = existing.locked?.includes("identity") ?? false;
-      if (!existing.identity && !lockedIdentity && draft.identity) existing.identity = str(draft.identity, MAX_IDENTITY);
+      const cleanedDraftId = sanitizeNpcIdentity(draft.identity);
+      if (!existing.identity && !lockedIdentity && cleanedDraftId) existing.identity = str(cleanedDraftId, MAX_IDENTITY);
       if (!lockedIdentity && draft.origin) existing.origin = mergeNpcOrigin(existing.origin, draft.origin);
       if (!existing.want && draft.goal) existing.want = str(draft.goal);
       if (!existing.redLine && draft.redLine) existing.redLine = str(draft.redLine);

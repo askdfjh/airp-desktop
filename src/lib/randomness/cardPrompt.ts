@@ -1,10 +1,11 @@
 // 角色卡合成：模型只负责"把抽到的硬参数写成自洽的人"，不负责想设定。
 // 设定来自代码抽取，模型越界即视为失败，避免随机性又交回给训练语料。
 
-import { formatDrawBrief, type SessionDraw } from "./draw.ts";
+import { formatDrawBrief, SLOT_PROMPT_HINTS, type SessionDraw } from "./draw.ts";
 import { renderSketch, type Sketch } from "./skeleton.ts";
 import type { CharacterCard } from "@/types";
 import { originBadgeLabel, originVoiceRule, type NpcOriginLayer, type StoryVoiceMode } from "./npcVoiceLayer.ts";
+import { sanitizeNpcIdentity } from "../identitySanitizer.ts";
 
 export interface CardDraft {
   name: string;
@@ -91,11 +92,12 @@ function buildUserPrompt(draw: SessionDraw, sketch: Sketch, context?: StoryCardC
   const voiceMode = context?.voiceMode ?? null;
   const castList = draw.cast
     .map((member, index) => {
+      const hint = SLOT_PROMPT_HINTS[member.slot];
       const origin = context?.castOrigins?.[index];
-      if (!origin) return `${index + 1}. ${member.slotLabel}`;
+      if (!origin) return `${index + 1}号角色：${hint}`;
       const badge = originBadgeLabel(origin, voiceMode);
       const rule = originVoiceRule(origin, voiceMode);
-      return `${index + 1}. ${member.slotLabel}【出身层：${badge}｜说话边界：${rule}】`;
+      return `${index + 1}号角色：${hint}（口吻边界：${badge}——${rule}；仅用于控制语气与认知，严禁把括号里的标签词写进 identity）`;
     })
     .join("\n");
   const contextBlock = formatStoryContextBlock(context);
@@ -107,14 +109,14 @@ ${formatDrawBrief(draw)}
 ${sketch.worldState}
 暗线：${sketch.secret}${contextBlock}
 
-【要写的角色】共 ${draw.cast.length} 个，顺序与下列功能位一致：
+【要写的角色】共 ${draw.cast.length} 个，顺序与下列岗位说明一致：
 ${castList}
 
 【输出格式】严格按此结构输出数组，字段一个都不能少：
 [
   {
     "name": "角色名（不要用网文高频名，不要与其它角色同姓）",
-    "identity": "具体身份，必须来自上面的功能位与舞台",
+    "identity": "贴合当前世界观的具体职业或社会身份（严禁使用功能位、槽位或抽象标签词）",
     "goal": "独立目标，与 {{user}} 无关",
     "redLine": "不可退让的底线",
     "refusalStyle": "遇到分歧时的具体做法",
@@ -168,7 +170,7 @@ export function parseCardResponse(raw: string, expected: number): ParseResult {
     const label = `第 ${index + 1} 个角色`;
     const before = errors.length;
     const name = textOf(record.name);
-    const identity = textOf(record.identity);
+    const identity = sanitizeNpcIdentity(textOf(record.identity));
     const goal = textOf(record.goal);
     const redLine = textOf(record.redLine);
     const refusalStyle = textOf(record.refusalStyle);
@@ -178,7 +180,7 @@ export function parseCardResponse(raw: string, expected: number): ParseResult {
     const triggers = Array.isArray(record.triggers) ? record.triggers.map(textOf).filter(Boolean) : [];
 
     if (!name) errors.push(`${label} 缺名字`);
-    if (!identity) errors.push(`${label} 缺身份`);
+    if (!identity) errors.push(`${label} 缺具体身份`);
     if (!goal) errors.push(`${label} 缺独立目标`);
     if (!redLine) errors.push(`${label} 缺底线`);
     if (!refusalStyle) errors.push(`${label} 缺拒绝方式`);
@@ -234,7 +236,7 @@ export function toCharacterCard(draft: CardDraft, draw: SessionDraw, worldBookId
     isBuiltin: false,
     origin: "synthesized",
     personality: draft.identity,
-    scenario: `${draw.stage.label}，核心资源：${draw.stage.currency}`,
+    scenario: `${draw.stage.label}（${draw.stage.currency}）`,
     firstMes: draft.opening,
     mesExample: draft.examples.join("\n\n"),
     worldBookId: worldBookId ?? null,

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { drawSession } from "../src/lib/randomness/draw.ts";
+import { drawSession, SLOT_LABELS, SLOT_PROMPT_HINTS } from "../src/lib/randomness/draw.ts";
 import { renderSketch } from "../src/lib/randomness/skeleton.ts";
 import { buildCardPrompt, parseCardResponse, toCharacterCard, BANNED_PHRASES } from "../src/lib/randomness/cardPrompt.ts";
 
@@ -30,7 +30,10 @@ test("提示词里带着全部硬参数，模型无需自己编设定", () => {
   assert.ok(all.includes(draw.stage.currency));
   assert.ok(all.includes(sketch.worldState));
   assert.ok(all.includes(sketch.secret));
-  for (const member of draw.cast) assert.ok(all.includes(member.slotLabel));
+  for (const member of draw.cast) assert.ok(all.includes(SLOT_PROMPT_HINTS[member.slot]));
+  for (const internalLabel of Object.values(SLOT_LABELS)) {
+    assert.ok(!all.includes(internalLabel), `提示词里不应泄露内部槽位词：${internalLabel}`);
+  }
   for (const phrase of BANNED_PHRASES) assert.ok(prompt.system.includes(phrase));
   assert.ok(prompt.user.includes(`共 ${draw.cast.length} 个`));
   assert.ok(!prompt.user.includes("{a."), "提示词里不该出现内部占位符");

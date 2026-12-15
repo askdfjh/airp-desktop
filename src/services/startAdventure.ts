@@ -369,7 +369,7 @@ export async function startAdventure(opts: StartAdventureOptions): Promise<strin
         "【本卷局势背景】",
         `- 舞台资源：${sessionDraw.stage.label}（核心资源：${sessionDraw.stage.currency}）`,
         `- 潜在压力：${sessionDraw.stage.pressures[0] ?? "处境随时生变"}；可动筹码：${sessionDraw.stage.chips.slice(0, 2).join("、")}`,
-        "说明：仅服务于上述世界观与开局场景，作为后续资源与矛盾参照，不覆盖已选开局场景。",
+        "说明：仅服务于上述世界观与开局场景，作为后续资源与矛盾参照，不覆盖已选开局场景。（以上舞台资源/筹码等提示词仅作背景参照，正文与人物身份严禁直接复述这些内部术语）",
       ].join("\n");
   const finalSystemPrompt = [systemPrompt, infiniteDirective, exclusionDirective, stageBriefPrompt]
     .filter(Boolean)

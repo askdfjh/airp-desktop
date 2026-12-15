@@ -16,8 +16,8 @@ import {
   upsertEdge,
 } from "@/lib/people";
 import {
-  originBadgeLabel,
   originOptionsForMode,
+  originUiLabel,
   resolveStoryVoiceMode,
 } from "@/lib/randomness/npcVoiceLayer";
 import { extractProtagonistFromSession } from "@/lib/protagonistInfo";
@@ -325,9 +325,6 @@ export function StoryPanel({
                     >
                       <span className="nx-cast-name">{p.name}</span>
                       <span className={`nx-cast-tag nx-tier nx-tier--${TIERS.indexOf(tier)}`}>{tier}</span>
-                      {voiceMode && p.origin && originBadgeLabel(p.origin, voiceMode) && (
-                        <span className="nx-cast-tag nx-cast-tag--ai">{originBadgeLabel(p.origin, voiceMode)}</span>
-                      )}
                       {p.identity && <span className="nx-cast-sub">{p.identity}</span>}
                     </button>
                     {itemOpen && (
@@ -390,31 +387,8 @@ export function StoryPanel({
                           )}
                         </div>
 
-                        {voiceMode && originOptions.length > 0 && (
-                          <div className="nx-person-row">
-                            <span className="nx-person-label">出身层</span>
-                            <div className="nx-seg nx-person-tiers">
-                              {originOptions.map((opt) => (
-                                <button
-                                  key={opt}
-                                  type="button"
-                                  className={p.origin === opt ? "on" : undefined}
-                                  onClick={() =>
-                                    savePeople({
-                                      ...peopleState,
-                                      people: setPersonOrigin(peopleState.people, p.name, opt),
-                                    })
-                                  }
-                                >
-                                  {originBadgeLabel(opt, voiceMode)}
-                                </button>
-                              ))}
-                            </div>
-                          </div>
-                        )}
-
                         <div className="nx-person-row">
-                          <span className="nx-person-label">档位</span>
+                          <span className="nx-person-label">关系</span>
                           {isChat ? (
                             <>
                               <div className="nx-seg nx-person-tiers">
@@ -444,7 +418,7 @@ export function StoryPanel({
                                 <button
                                   type="button"
                                   className="nx-iconbtn nx-person-lock"
-                                  aria-label="解锁档位"
+                                  aria-label="解锁关系"
                                   onClick={() =>
                                     savePeople({
                                       ...peopleState,
@@ -460,6 +434,29 @@ export function StoryPanel({
                             <span className={`nx-cast-tag nx-tier nx-tier--${TIERS.indexOf(tier)}`}>{tier}</span>
                           )}
                         </div>
+
+                        {voiceMode && originOptions.length > 0 && (
+                          <div className="nx-person-row">
+                            <span className="nx-person-label">说话口吻</span>
+                            <div className="nx-seg nx-person-tiers">
+                              {originOptions.map((opt) => (
+                                <button
+                                  key={opt}
+                                  type="button"
+                                  className={p.origin === opt ? "on" : undefined}
+                                  onClick={() =>
+                                    savePeople({
+                                      ...peopleState,
+                                      people: setPersonOrigin(peopleState.people, p.name, opt),
+                                    })
+                                  }
+                                >
+                                  {originUiLabel(opt, voiceMode)}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        )}
 
                         {edges.length > 0 && (
                           <div className="nx-person-edges">

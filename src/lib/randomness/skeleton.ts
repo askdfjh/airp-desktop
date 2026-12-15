@@ -78,6 +78,11 @@ function shortFlavor(flavor: string): string {
   return flavor.split("、").slice(0, 2).join("、");
 }
 
+function roleRef(draw: SessionDraw, member: CastMember): string {
+  const idx = draw.cast.indexOf(member);
+  return idx >= 0 ? `角色${idx + 1}` : "某人";
+}
+
 function fill(
   template: string,
   draw: SessionDraw,
@@ -92,15 +97,15 @@ function fill(
     anomaly,
     mechanic: mechanicLabel,
     mechanicEffect,
-    "a.slot": members.a.slotLabel,
+    "a.slot": roleRef(draw, members.a),
     "a.flavor": members.a.persona.flavor,
     "a.short": shortFlavor(members.a.persona.flavor),
     "a.item": members.a.quirk.item,
     "a.action": members.a.quirk.action,
-    "b.slot": members.b.slotLabel,
+    "b.slot": roleRef(draw, members.b),
     "b.flavor": members.b.persona.flavor,
     "b.short": shortFlavor(members.b.persona.flavor),
-    "target.slot": members.target.slotLabel,
+    "target.slot": roleRef(draw, members.target),
     "target.flavor": members.target.persona.flavor,
     "target.short": shortFlavor(members.target.persona.flavor),
   };
