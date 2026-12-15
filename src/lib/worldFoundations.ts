@@ -37,7 +37,7 @@ export const WORLD_FOUNDATIONS: WorldFoundation[] = [
     id: "ancient",
     label: "古代",
     description: "王朝、礼制、身份、家族与江湖秩序的通用底座。",
-    builtinBookId: "wb-builtin-palace",
+    builtinBookId: "wb-builtin-ancient",
     aliases: ["古代", "宫廷", "宅斗", "古言"],
   },
   {
@@ -58,7 +58,7 @@ export const WORLD_FOUNDATIONS: WorldFoundation[] = [
     id: "otherworld",
     label: "玄幻",
     description: "魔法、种族、王国、冒险与异文明的通用底座。",
-    builtinBookId: "wb-builtin-fantasy",
+    builtinBookId: "wb-builtin-otherworld",
     aliases: ["异世界", "奇幻", "魔法", "西幻"],
   },
   {
@@ -99,6 +99,17 @@ export function worldFoundationLabel(id: string | null | undefined): string {
   return getWorldFoundation(id).label;
 }
 
+const LEGACY_BOOK_BASE_MAP: Record<string, WorldBaseId> = {
+  "wb-builtin-palace": "ancient",
+  "wb-builtin-zhaidou": "ancient",
+  "wb-builtin-fantasy": "otherworld",
+  "wb-builtin-urban": "modern",
+  "wb-builtin-romance": "modern",
+  "wb-builtin-entertainment": "modern",
+  "wb-builtin-rulehorror": "modern",
+  "wb-builtin-folklore": "modern",
+};
+
 /**
  * 把「书身上记的底座引用」归一成底座 id。
  * 自定义书存的是内置书 id（如 wb-builtin-xianxia），不是 foundation id（cultivation）。
@@ -108,6 +119,7 @@ export function resolveWorldBaseId(ref: string | null | undefined): string {
   if (!value) return "";
   const byBook = WORLD_FOUNDATIONS.find((f) => f.builtinBookId === value);
   if (byBook) return byBook.id;
+  if (LEGACY_BOOK_BASE_MAP[value]) return LEGACY_BOOK_BASE_MAP[value];
   return getWorldFoundation(value).id;
 }
 

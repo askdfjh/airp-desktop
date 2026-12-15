@@ -413,20 +413,6 @@ function ClassicDialogue() {
   const [typingSec, setTypingSec] = useState(0);
   const typingStartRef = useRef(0);
   const thinkingMiniRef = useRef<HTMLDivElement>(null);
-  // 思考阶段主滚动即时跟随：规划中迷你窗口在消息流末尾持续增长，
-  // smooth 滚动会被高频更新反复打断追不上，改用逐帧即时滚底（与迷你窗口同步）
-  useEffect(() => {
-    if (!typingActive) return;
-    const el = scrollRef.current;
-    if (!el) return;
-    let raf: number;
-    const tick = () => {
-      el.scrollTop = el.scrollHeight;
-      raf = requestAnimationFrame(tick);
-    };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
-  }, [typingActive]);
   // 迷你思考窗口持续滚动到底部：打字机逐帧推进内容，滚动也必须逐帧跟随；
   // 每次 thinking 更新重启循环，思考结束后循环继续空转（内容不再增长即稳定在底部）
   useEffect(() => {

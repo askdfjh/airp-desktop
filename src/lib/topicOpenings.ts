@@ -28,7 +28,9 @@ export function getTopicOpeningScenarios(
       `\n题材基础：${topic.description}` +
       `\n题材条目方向：${topic.entryHints.join("、")}` +
       `\n本次开局：${seed.name}。${seed.focus}` +
-      "\n世界只负责通用规则，题材条目只负责叙事冲突；不要引用任何具体作品。",
+      (topic.tropeId === "infinite"
+        ? "\n世界规则书负责守住主神空间与副本大框架；具体副本可直接进入大众熟知的影视、动漫、游戏、小说世界观，也可原创，并把任务、倒计时与代价落到具体剧情里。"
+        : "\n世界规则书负责守住大框架不跑偏，题材条目负责驱动叙事冲突。"),
     openingMessage:
       `请从「${seed.name}」开始。` +
       `\n世界：${worldLabel}。题材：${topic.label}。` +

@@ -127,6 +127,74 @@ export function applyProviderSmartDefaults(
   return { ...patch, activeModel: nextActiveModel };
 }
 
+export interface ReconcileFetchedResult {
+  patch: Partial<ProviderConfig>;
+  nextActiveModel?: string;
+  removedModels: string[];
+  nextModels: string[];
+}
+
+/**
+ * 拉取最新 /models 列表后，清理服务商里已失效的模型及其关联标记，
+ * 同时保证可用正文模型与后台快速模型同步收敛。
+ */
+export function reconcileFetchedModels(
+  provider: ProviderConfig,
+  fetchedModels: string[],
+  activeModel?: string,
+): ReconcileFetchedResult {
+  const currentModels = Array.isArray(provider.models) ? provider.models : [];
+  if (!Array.isArray(fetchedModels) || fetchedModels.length === 0) {
+    return { patch: {}, removedModels: [], nextModels: currentModels };
+  }
+
+  const fetchedSet = new Set(fetchedModels);
+  const removedModels = currentModels.filter((m) => !fetchedSet.has(m));
+  const kept = currentModels.filter((m) => fetchedSet.has(m));
+  const activeValid = !!activeModel && fetchedSet.has(activeModel);
+  const fastValid = !!provider.fastModel && fetchedSet.has(provider.fastModel);
+  const smart = applyProviderSmartDefaults(
+    { ...provider, models: fetchedModels, fastModel: fastValid ? provider.fastModel : undefined },
+    activeValid ? activeModel : undefined,
+  );
+
+  let nextModels: string[];
+  if (kept.length === 0) {
+    const seeds = [smart.activeModel, smart.fastModel].filter((m): m is string => !!m);
+    nextModels = seeds.length > 0 ? Array.from(new Set(seeds)) : [fetchedModels[0]];
+  } else if (!activeValid && smart.activeModel && !kept.includes(smart.activeModel)) {
+    nextModels = [...kept, smart.activeModel];
+  } else {
+    nextModels = kept;
+  }
+
+  const nextActiveModel = activeValid ? undefined : (smart.activeModel ?? nextModels[0]);
+
+  const patch: Partial<ProviderConfig> = {
+    models: nextModels,
+    thinkingModels: (provider.thinkingModels ?? []).filter((m) => fetchedSet.has(m)),
+    visionModels: (provider.visionModels ?? []).filter((m) => fetchedSet.has(m)),
+    toolsUnsupportedModels: (provider.toolsUnsupportedModels ?? []).filter((m) => fetchedSet.has(m)),
+  };
+
+  if (provider.modelOverrides) {
+    const nextOverrides: NonNullable<ProviderConfig["modelOverrides"]> = {};
+    for (const [k, v] of Object.entries(provider.modelOverrides)) {
+      if (fetchedSet.has(k)) nextOverrides[k] = v;
+    }
+    patch.modelOverrides = nextOverrides;
+  }
+
+  if (provider.fastModel && !fastValid) {
+    const refModel = nextActiveModel || activeModel || nextModels[0] || "";
+    patch.fastModel = pickFastModel(fetchedModels, refModel) ?? "";
+  } else if (!provider.fastModel && smart.fastModel) {
+    patch.fastModel = smart.fastModel;
+  }
+
+  return { patch, nextActiveModel, removedModels, nextModels };
+}
+
 /* ---------- 创作风格 ↔ 内置输出预设映射（第 5 批简洁设置用） ---------- */
 
 export type Creativity = "stable" | "balanced" | "creative" | "custom";

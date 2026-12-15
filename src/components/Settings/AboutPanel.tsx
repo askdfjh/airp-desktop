@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { getVersion } from "@tauri-apps/api/app";
 import { ChevronDown, ChevronRight, ExternalLink } from "lucide-react";
 import { RuntimeLogPanel } from "./RuntimeLogPanel";
 import { openExternalUrl } from "@/lib/friendlyError";
@@ -26,17 +27,22 @@ const references = [
  */
 export function AboutPanel() {
   const [showLogs, setShowLogs] = useState(false);
+  const [appVersion, setAppVersion] = useState("");
   const uiMode = useUIStore((s) => s.uiMode);
   const setUiMode = useUIStore((s) => s.setUiMode);
   const closeSettings = useUIStore((s) => s.closeSettings);
   const setSimpleRoute = useUIStore((s) => s.setSimpleRoute);
+
+  useEffect(() => {
+    getVersion().then(setAppVersion).catch(() => setAppVersion(""));
+  }, []);
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
       <div className="nx-set-card">
         <div className="nx-set-row">
           <span className="nx-set-row-b">
-            <span className="nx-set-t">关于灵叙 Narra</span>
+            <span className="nx-set-t">关于灵叙 Narra · v{appVersion || "1.0.0"}</span>
             <span className="nx-set-d">本地运行的文字创作与排版工具，桌面端与移动端共用一套数据结构和界面。</span>
           </span>
         </div>

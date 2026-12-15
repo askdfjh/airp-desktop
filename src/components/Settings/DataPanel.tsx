@@ -1,12 +1,12 @@
 import { useEffect, useState } from "react";
 import { Modal } from "@/components/motion";
 import { Download, Upload, ShieldAlert, CheckCircle2, Loader2, Check, Globe, CloudUpload, CloudDownload, RefreshCw, Clock, Bug } from "lucide-react";
-import { buildDebugExport } from "@/services/debugExport";
+import { exportDiagnosticFile } from "@/services/diagnosticExport";
 import { bg } from "@/lib/bg";
 import { testConnection, listCloudBackups, uploadCloudBackup, downloadCloudBackup, cleanupCloudBackups, findLatestCloudBackup, type CloudBackupMeta } from "@/services/webdavClient";
 import { loadSyncConfig, saveSyncConfig, loadBackupRetention, saveBackupRetention, type SyncConfig, type BackupRetention } from "@/lib/webdavSync";
 import { save, open } from "@tauri-apps/plugin-dialog";
-import { writeTextFile, readTextFile } from "@tauri-apps/plugin-fs";
+import { open as openFile, readTextFile } from "@tauri-apps/plugin-fs";
 import {
   exportAllData,
   importAllData,
@@ -39,13 +39,17 @@ function formatTime(ts: number): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 }
 
+/** 已废弃的 worldRules 不再参与导出，仅在导入旧备份时做兼容恢复 */
+const EXPORTABLE_GROUPS = ALL_BACKUP_GROUPS.filter((k) => k !== "worldRules");
+
 export function DataPanel() {
   const notify = useUIStore((s) => s.notify);
+  const isAndroid = typeof navigator !== "undefined" && /Android/i.test(navigator.userAgent);
   const [busy, setBusy] = useState<"export" | "import" | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
   const [importSummary, setImportSummary] = useState<string[] | null>(null);
   const [selectedGroups, setSelectedGroups] = useState<Set<BackupGroupKey>>(
-    () => new Set(ALL_BACKUP_GROUPS)
+    () => new Set(EXPORTABLE_GROUPS)
   );
   // 导入确认（本地文件 / 云端备份共用）：显示内容让用户勾选后导入
   const [importTarget, setImportTarget] = useState<ImportTarget | null>(null);
@@ -77,10 +81,19 @@ export function DataPanel() {
         filters: [{ name: "JSON", extensions: ["json"] }],
       });
       if (!path) return;
-      const picked = ALL_BACKUP_GROUPS.filter((k) => selectedGroups.has(k));
+      const picked = EXPORTABLE_GROUPS.filter((k) => selectedGroups.has(k));
       const data = await exportAllData(picked);
       const payload = pwd ? await encryptBackup(data, pwd) : data;
-      await writeTextFile(path, JSON.stringify(payload, null, 2));
+      const text = JSON.stringify(payload, null, 2);
+      const handle = await openFile(
+        path,
+        isAndroid ? { write: true, create: true, truncate: false } : { write: true, create: true, truncate: true },
+      );
+      try {
+        await handle.write(new TextEncoder().encode(text));
+      } finally {
+        await handle.close();
+      }
       notify(pwd ? `已导出并加密 ${data.groups.length} 项数据（请牢记密码）` : `已导出 ${data.groups.length} 项数据`);
     } catch (e) {
       console.error("[settings] export failed:", e);
@@ -96,16 +109,8 @@ export function DataPanel() {
     setBusy("export");
     setImportError(null);
     try {
-      const data = await buildDebugExport();
-      const defaultName = `narra-debug-${new Date().toISOString().slice(0, 10)}.json`;
-      const path = await save({
-        title: "导出诊断信息",
-        defaultPath: defaultName,
-        filters: [{ name: "JSON", extensions: ["json"] }],
-      });
-      if (!path) return;
-      await writeTextFile(path, JSON.stringify(data, null, 2));
-      notify("诊断信息已导出（不含密钥），可发送给开发者分析");
+      const wrote = await exportDiagnosticFile();
+      if (wrote) notify("已导出诊断信息（不含密钥），可以发给开发者");
     } catch (e) {
       console.error("[debug] export failed:", e);
       notify("诊断导出失败：" + (e instanceof Error ? e.message : String(e)));
@@ -440,11 +445,11 @@ export function DataPanel() {
         <div className="nx-set-body">
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 8 }}>
           <span style={{ fontSize: "var(--fs-11)", fontWeight: 500, color: "var(--seed-muted)" }}>
-            选择导出内容（{selectedGroups.size}/{ALL_BACKUP_GROUPS.length}）
+            选择导出内容（{selectedGroups.size}/{EXPORTABLE_GROUPS.length}）
           </span>
           <div style={{ display: "flex", gap: 6 }}>
             <button
-              onClick={() => setSelectedGroups(new Set(ALL_BACKUP_GROUPS))}
+              onClick={() => setSelectedGroups(new Set(EXPORTABLE_GROUPS))}
               style={{ padding: "3px 10px", borderRadius: 999, border: "1px solid var(--seed-border)", background: "transparent", color: "var(--seed-muted)", fontSize: "var(--fs-11)", cursor: "pointer" }}
             >
               全选
@@ -459,7 +464,7 @@ export function DataPanel() {
         </div>
 
         <div className="nx-checklist">
-          {ALL_BACKUP_GROUPS.map((key) => {
+          {EXPORTABLE_GROUPS.map((key) => {
             const checked = selectedGroups.has(key);
             return (
               <button key={key} className={"nx-checkrow" + (checked ? " on" : "")} onClick={() => toggleGroup(key)}>
@@ -492,17 +497,28 @@ export function DataPanel() {
           </span>
         </div>
 
-        <button
-          onClick={handleExport}
-          disabled={busy !== null || selectedGroups.size === 0}
-          style={{ display: "inline-flex", alignItems: "center", gap: 7, padding: "9px 18px", borderRadius: 999, border: "none", cursor: selectedGroups.size === 0 ? "not-allowed" : "pointer", background: "var(--seed-accent)", color: "#fff", fontSize: "var(--fs-12)", fontWeight: 600, opacity: busy || selectedGroups.size === 0 ? 0.55 : 1 }}
-        >
-          {busy === "export" ? <Loader2 size={14} className="seed-spin" /> : <Download size={14} />}
-          导出所选数据（{selectedGroups.size} 项）
-        </button>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 10, marginTop: 8 }}>
+          <button
+            onClick={handleExport}
+            disabled={busy !== null || selectedGroups.size === 0}
+            style={{ display: "inline-flex", alignItems: "center", gap: 7, padding: "9px 18px", borderRadius: 999, border: "none", cursor: selectedGroups.size === 0 ? "not-allowed" : "pointer", background: "var(--seed-accent)", color: "#fff", fontSize: "var(--fs-12)", fontWeight: 600, opacity: busy || selectedGroups.size === 0 ? 0.55 : 1 }}
+          >
+            {busy === "export" ? <Loader2 size={14} className="seed-spin" /> : <Download size={14} />}
+            导出所选数据（{selectedGroups.size} 项）
+          </button>
+          <button
+            onClick={handleDebugExport}
+            disabled={busy !== null}
+            title="导出完整请求上下文与注入明细（不含密钥），供开发者定位回复异常"
+            style={{ display: "inline-flex", alignItems: "center", gap: 7, padding: "9px 18px", borderRadius: 999, border: "1px dashed var(--seed-accent-border)", cursor: "pointer", background: "transparent", color: "var(--seed-accent)", fontSize: "var(--fs-12)", fontWeight: 600, opacity: busy ? 0.55 : 1 }}
+          >
+            <Bug size={14} />
+            导出诊断信息
+          </button>
+        </div>
 
         {/* 规范 UI5-3：简洁设置「备份到文件」是否先问密码，在这里可以改回来 */}
-        <label style={{ display: "flex", alignItems: "center", gap: 8, margin: "12px 0 4px", fontSize: "var(--fs-11)", color: "var(--seed-muted)", cursor: "pointer" }}>
+        <label style={{ display: "flex", alignItems: "center", gap: 8, margin: "14px 0 4px", fontSize: "var(--fs-11)", color: "var(--seed-muted)", cursor: "pointer" }}>
           <input
             type="checkbox"
             checked={askBackupPwd}
@@ -514,15 +530,6 @@ export function DataPanel() {
           />
           简洁设置的「备份到文件」每次先询问是否设置密码
         </label>
-        <button
-          onClick={handleDebugExport}
-          disabled={busy !== null}
-          title="导出完整请求上下文与注入明细（不含密钥），供开发者定位回复异常"
-          style={{ display: "inline-flex", alignItems: "center", gap: 7, padding: "9px 18px", borderRadius: 999, border: "1px dashed var(--seed-accent-border)", cursor: "pointer", background: "transparent", color: "var(--seed-accent)", fontSize: "var(--fs-12)", fontWeight: 600, opacity: busy ? 0.55 : 1 }}
-        >
-          <Bug size={14} />
-          导出诊断信息
-        </button>
         </div>
       </div>
 
@@ -615,9 +622,9 @@ export function DataPanel() {
 
         <div style={{ display: "flex", flexDirection: "column", gap: 8, marginBottom: 12 }}>
           {syncInput("url", "WebDAV 地址（如 https://dav.jianguoyun.com/dav/）")}
-          <div style={{ display: "flex", gap: 8 }}>
-            <div style={{ flex: 1 }}>{syncInput("username", "账号")}</div>
-            <div style={{ flex: 1 }}>{syncInput("password", "应用密码", "password")}</div>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <div style={{ flex: "1 1 150px", minWidth: 0 }}>{syncInput("username", "账号")}</div>
+            <div style={{ flex: "1 1 150px", minWidth: 0 }}>{syncInput("password", "应用密码", "password")}</div>
           </div>
         </div>
 

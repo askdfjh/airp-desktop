@@ -7,8 +7,16 @@ import {
   pickRandom,
   rememberOpeningBrief,
   resetRecentOpeningsForTests,
+  resolveOpeningBriefPool,
   shuffle,
+  STAGE_BRIEF_POOLS,
+  SUB_BRIEF_POOLS,
+  TOPIC_BRIEF_POOLS,
+  WORLD_BRIEF_POOLS,
 } from "../src/lib/openingRandomizer.ts";
+import { appendOpeningPicks, emptyOpeningCooldown } from "../src/lib/randomness/openingCooldown.ts";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import {
   getCompatibleTropes,
   pickRandomCompatibleTrope,
@@ -140,3 +148,86 @@ test("formatOpeningBrief：带细分时多一行「细分方向」", () => {
 });
 
 
+
+test("resolveOpeningBriefPool 按题材/细分/舞台/底座四层精确命中，且全部池子场景 ≥ 8", () => {
+  const allPools = [
+    ...Object.entries(WORLD_BRIEF_POOLS).map(([k, v]) => [`world:${k}`, v]),
+    ...Object.entries(SUB_BRIEF_POOLS).map(([k, v]) => [`sub:${k}`, v]),
+    ...Object.entries(TOPIC_BRIEF_POOLS).map(([k, v]) => [`topic:${k}`, v]),
+    ...Object.entries(STAGE_BRIEF_POOLS).map(([k, v]) => [`stage:${k}`, v]),
+  ];
+  const FORBIDDEN_REL = ["旧怨", "旧情", "前搭档", "旧相识", "旧同学", "旧同伴", "旧同门", "旧友", "旧名", "多年前", "多年未", "许久未", "曾经闹翻"];
+  for (const [name, pool] of allPools) {
+    assert.ok(pool.scene.length >= 8, `${name} 场景不足 8 条，实际 ${pool.scene.length}`);
+    assert.ok(pool.situation.length >= 5, `${name} 处境不足 5 条`);
+    assert.ok(pool.relation.length >= 5, `${name} 关系不足 5 条`);
+    for (const s of [...pool.scene, ...pool.situation, ...pool.relation]) {
+      assert.doesNotMatch(s, /醒来/, `${name} 含禁用词「醒来」：${s}`);
+    }
+    for (const r of pool.relation) {
+      for (const bad of FORBIDDEN_REL) assert.ok(!r.includes(bad), `${name}.relation 含禁用词「${bad}」：${r}`);
+    }
+  }
+
+  for (const pool of [WORLD_BRIEF_POOLS.modern, SUB_BRIEF_POOLS["modern:city"], TOPIC_BRIEF_POOLS["female-entertainment:modern"]]) {
+    const joined = [...pool.scene, ...pool.situation, ...pool.relation].join("\n");
+    for (const bad of ["城中村", "医院", "县城", "供销社", "知青"]) {
+      assert.ok(!joined.includes(bad), `现代/都市/娱乐圈池不应含「${bad}」`);
+    }
+  }
+
+  assert.equal(
+    resolveOpeningBriefPool({ worldBaseId: "modern", topicId: "female-entertainment", subId: "city" }),
+    TOPIC_BRIEF_POOLS["female-entertainment:modern"],
+  );
+  assert.equal(
+    resolveOpeningBriefPool({ worldBaseId: "modern", topicId: "all-rebirth", subId: "campus" }),
+    SUB_BRIEF_POOLS["modern:campus"],
+  );
+  assert.equal(
+    resolveOpeningBriefPool({ worldBaseId: "ancient", subId: "jianghu" }),
+    SUB_BRIEF_POOLS["ancient:jianghu"],
+  );
+  assert.equal(
+    resolveOpeningBriefPool({ worldBaseId: "cultivation", subId: "clan" }),
+    SUB_BRIEF_POOLS["cultivation:clan"],
+  );
+  assert.equal(
+    resolveOpeningBriefPool({ worldBaseId: "modern", stageId: "esports" }),
+    STAGE_BRIEF_POOLS.esports,
+  );
+  assert.equal(
+    resolveOpeningBriefPool({ worldBaseId: "future", stageId: "cyber" }),
+    STAGE_BRIEF_POOLS.cyber,
+  );
+});
+
+test("buildOpeningBrief 四维持久化冷却：连续抽选降低近期场景/处境/关系/异动命中率", () => {
+  const pool = SUB_BRIEF_POOLS["modern:work"];
+  const hotScene = pool.scene[0];
+  const hotSit = pool.situation[0];
+  const hotRel = pool.relation[0];
+  let cooldown = emptyOpeningCooldown();
+  cooldown = appendOpeningPicks(cooldown, [
+    { kind: "scene", value: hotScene },
+    { kind: "scene", value: hotScene },
+    { kind: "situation", value: hotSit },
+    { kind: "situation", value: hotSit },
+    { kind: "relation", value: hotRel },
+    { kind: "relation", value: hotRel },
+  ]);
+  let hitHot = 0;
+  for (let i = 0; i < 40; i++) {
+    const b = buildOpeningBrief({ worldBaseId: "modern", sub: { id: "work", label: "职场", hint: "x" }, cooldown });
+    if (b.scene === hotScene) hitHot += 1;
+    assert.ok(pool.scene.includes(b.scene), `应从 modern:work 场景池抽选，实际：${b.scene}`);
+  }
+  assert.ok(hitHot < 15, `冷却后首项命中率应明显受压制，40 次命中 ${hitHot} 次`);
+});
+
+test("QuickStart 选题材默认锁定 topic.worldBaseId，不自动随机跳到其他时代", () => {
+  const src = readFileSync(resolve(process.cwd(), "src/components/Home/QuickStart.tsx"), "utf8");
+  assert.match(src, /setBaseChoice\(topic\.worldBaseId\)/);
+  assert.match(src, /setRolledBase\(topic\.worldBaseId\)/);
+  assert.match(src, /pickTopicBase\(topic,\s*cat,\s*secureFloat,\s*effectiveBase\)/);
+});

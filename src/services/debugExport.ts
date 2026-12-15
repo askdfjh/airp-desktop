@@ -139,6 +139,7 @@ export async function buildRequestPreview(): Promise<{
         activePreset: gen.activePresetId === "none" ? undefined : gen.presets.find((p) => p.id === gen.activePresetId) || gen.presets[0],
       }),
       styleBlank: profile.styleBlank,
+      presets: gen.presets,
     }),
   };
 

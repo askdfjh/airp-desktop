@@ -856,7 +856,205 @@ body {
 }
 .nx-genre.on .nx-genre-d { color: inherit; opacity: 0.8; }
 
-/* 新故事页 · 随机抽取预览（舞台 / 机制 / 主要角色功能位） */
+/* 新故事页 · 开局预览简介卡（纯色无渐变，适配现有 UI） */
+.nx-preview {
+  position: relative;
+  overflow: hidden;
+  margin-top: 14px;
+  padding: 15px 16px;
+  border: 1px solid var(--nr-line-soft);
+  border-radius: 14px;
+  background: var(--nr-surface);
+  transition: border-color var(--dur-base) var(--ease-standard);
+}
+
+.nx-preview-shimmer {
+  position: absolute;
+  top: -20%;
+  bottom: -20%;
+  left: 0;
+  width: 44%;
+  pointer-events: none;
+  opacity: 0;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    color-mix(in srgb, var(--nr-accent) 10%, rgba(255, 255, 255, 0.22)) 50%,
+    transparent 100%
+  );
+}
+
+.nx-preview-head {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.nx-preview-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.nx-preview-spark {
+  color: var(--nr-accent);
+  flex-shrink: 0;
+}
+.nx-preview-kicker {
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: var(--nr-ink-3);
+}
+.nx-preview-pill {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--nr-surface-2);
+  color: var(--nr-ink-2);
+  font-size: 11px;
+  line-height: 1.5;
+}
+.nx-preview-reroll {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  height: 29px;
+  padding: 0 11px;
+  border: 1px solid var(--nr-line);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--nr-ink-2);
+  font-family: var(--nr-ui);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color var(--dur-fast) var(--ease-standard), color var(--dur-fast) var(--ease-standard), background-color var(--dur-fast) var(--ease-standard);
+}
+@media (hover: hover) {
+  .nx-preview-reroll:hover {
+    border-color: var(--nr-accent);
+    background: var(--nr-accent-soft);
+    color: var(--nr-accent);
+  }
+}
+
+.nx-preview-title-row {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  margin-top: 10px;
+}
+.nx-preview-title {
+  margin: 0;
+  font-family: var(--nr-serif);
+  font-size: 19px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  line-height: 1.3;
+  color: var(--seed-fg);
+}
+.nx-preview-bases {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.nx-preview-base {
+  padding: 3px 10px;
+  border: 1px solid var(--nr-line);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--nr-ink-3);
+  font-family: var(--nr-ui);
+  font-size: 11.5px;
+  line-height: 1.5;
+  cursor: pointer;
+  transition: var(--tr-colors);
+}
+@media (hover: hover) {
+  button.nx-preview-base:hover {
+    border-color: var(--nr-accent);
+    color: var(--nr-accent);
+  }
+}
+.nx-preview-base.on {
+  border-color: color-mix(in srgb, var(--nr-accent) 45%, transparent);
+  background: var(--nr-accent-soft);
+  color: var(--nr-accent);
+  font-weight: 600;
+}
+span.nx-preview-base { cursor: default; }
+
+.nx-preview-desc {
+  position: relative;
+  margin: 9px 0 0;
+  font-size: 13px;
+  line-height: 1.68;
+  color: var(--nr-ink-2);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.nx-preview-scene-note {
+  margin-top: 8px;
+  padding: 8px 11px;
+  border-radius: 10px;
+  background: var(--nr-surface-2);
+  border: 1px solid var(--nr-line-soft);
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--nr-ink-2);
+}
+.nx-preview-scene-note strong {
+  color: var(--seed-fg);
+  font-weight: 600;
+  margin-right: 6px;
+}
+
+.nx-preview-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--nr-line-soft);
+}
+.nx-preview-tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+.nx-preview-tag {
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--nr-surface-2);
+  color: var(--nr-ink-3);
+  font-size: 11px;
+  line-height: 1.55;
+}
+.nx-preview-tag--accent {
+  background: var(--nr-accent-soft);
+  color: var(--nr-accent);
+  font-weight: 500;
+}
+.nx-preview-mode {
+  font-size: 11px;
+  color: var(--nr-ink-3);
+  flex-shrink: 0;
+}
+
+/* 新故事页 · 随机抽取预览（舞台 / 机制 / 主要角色功能位，保留兼容） */
 .nx-draw {
   margin-top: 14px;
   padding: 13px 14px;
@@ -1239,24 +1437,34 @@ body {
   font-size: 10.5px;
   font-weight: 400;
 }
-.nx-set-seg { display: flex; flex-wrap: wrap; gap: 4px; flex: 0 0 auto; }
+.nx-set-seg {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 11px;
+  background: var(--nr-surface-2);
+  flex: 0 0 auto;
+}
 .nx-set-seg button {
   height: 34px;
   min-width: 48px;
   padding: 0 12px;
   border: 0;
-  border-radius: 9px;
+  border-radius: 8px;
   background: transparent;
   color: var(--nr-ink-2);
   font-family: inherit;
   font-size: 12.5px;
+  white-space: nowrap;
   cursor: pointer;
   transition: background var(--motion-2) var(--ease-out), color var(--motion-2) var(--ease-out);
 }
 .nx-set-seg button.on {
-  background: var(--nr-accent-soft);
+  background: var(--nr-surface);
   color: var(--nr-accent);
   font-weight: 600;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
 }
 .nx-set-dot { width: 8px; height: 8px; flex: 0 0 auto; border-radius: 50%; background: var(--nr-line); }
 .nx-set-dot.on { background: var(--nr-accent); box-shadow: 0 0 0 3px var(--nr-accent-soft); }
@@ -1450,6 +1658,43 @@ body {
 .nx-adv-panel { flex: 1; min-width: 0; min-height: 0; display: flex; }
 .nx-adv-inner { flex: 1; min-width: 0; min-height: 0; }
 .nx-adv-foot { flex: 0 0 auto; display: flex; justify-content: center; padding: 8px 16px calc(10px + env(safe-area-inset-bottom)); border-top: 1px solid var(--nr-line-soft); background: var(--seed-glass); }
+/* 窄屏服务商横向切换条 */
+.nx-prov-strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-x: auto;
+  padding: 2px 2px 4px;
+  scrollbar-width: none;
+  flex: 0 0 auto;
+}
+.nx-prov-strip::-webkit-scrollbar { display: none; }
+.nx-prov-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 38px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid var(--nr-line);
+  background: var(--nr-surface);
+  color: var(--nr-ink-2);
+  font-family: inherit;
+  font-size: 13px;
+  white-space: nowrap;
+  flex: 0 0 auto;
+  cursor: pointer;
+}
+.nx-prov-pill.on {
+  border-color: var(--nr-accent);
+  background: var(--nr-accent-soft);
+  color: var(--nr-accent);
+  font-weight: 600;
+}
+.nx-prov-pill--add {
+  border-style: dashed;
+  color: var(--nr-ink-3);
+}
 
 .nx-help-list { margin-top: 6px; }
 .nx-help-item {
@@ -1955,7 +2200,7 @@ body {
 }
 .nx-panel-head { flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; height: 56px; padding: 0 10px 0 18px; border-bottom: 1px solid var(--nr-line-soft); }
 .nx-panel-title { font-family: var(--nr-serif); font-size: 16px; font-weight: 600; }
-.nx-panel-tabs { padding: 8px 12px; }
+.nx-panel-tabs { padding: 8px 18px; }
 .nx-panel-body { flex: 1; min-height: 0; overflow-y: auto; padding: 12px 18px 28px; }
 .nx-panel-hint { margin: 14px 0 0; font-size: 11.5px; line-height: 1.6; color: var(--nr-ink-3); }
 .nx-scene-card { display: flex; flex-direction: column; gap: 10px; padding: 14px; border: 1px solid var(--nr-line-soft); border-radius: 14px; background: var(--nr-surface-2); }
@@ -1964,8 +2209,8 @@ body {
 .nx-cast-list { display: flex; flex-direction: column; gap: 8px; }
 .nx-cast { border: 1px solid var(--nr-line-soft); border-radius: 12px; overflow: hidden; background: var(--nr-surface); }
 .nx-cast-head { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 8px 12px; border: 0; background: transparent; color: var(--seed-fg); text-align: left; cursor: pointer; }
-.nx-cast-name { font-size: 13.5px; font-weight: 600; }
-.nx-cast-tag { padding: 1px 6px; border-radius: 6px; background: var(--nr-surface-2); color: var(--nr-ink-3); font-size: 10.5px; }
+.nx-cast-name { flex: 0 0 auto; white-space: nowrap; max-width: 48%; overflow: hidden; text-overflow: ellipsis; font-size: 13.5px; font-weight: 600; }
+.nx-cast-tag { flex: 0 0 auto; white-space: nowrap; padding: 1px 6px; border-radius: 6px; background: var(--nr-surface-2); color: var(--nr-ink-3); font-size: 10.5px; }
 .nx-cast-tag--ai { color: var(--nr-accent); }
 .nx-cast-detail { margin: 0; padding: 0 12px 12px; font-size: 12px; line-height: 1.7; color: var(--nr-ink-3); }
 /* 人物详情（N2 第 6 节）：身份 / 档位 / 变化记录 */
@@ -2574,10 +2819,15 @@ body {
   .nx-genre { padding: 11px 8px; font-size: 13px; }
   .nx-quick-h { font-size: 24px; }
   .nx-shelf-acts .nx-btn { font-size: 13px; padding: 0 10px; }
-  .nx-set-wrap { padding: 4px 16px calc(24px + env(safe-area-inset-bottom)); }
-  .nx-set-row { flex-wrap: wrap; padding: 12px 14px; }
+  .nx-set-wrap { padding: 8px 14px calc(28px + env(safe-area-inset-bottom)); }
+  .nr-group { margin-bottom: 24px; }
+  .nr-group > h4 { margin: 0 0 10px 6px; font-size: 12px; }
+  .nx-set-row { padding: 14px 16px; gap: 12px; min-height: 56px; }
+  .nx-set-row--wrap { row-gap: 12px; }
+  .nx-set-t, .nx-set-label { font-size: 14px; }
+  .nx-set-d { font-size: 12px; line-height: 1.6; }
   .nx-set-seg { width: 100%; }
-  .nx-set-seg button { flex: 1 1 auto; min-width: 0; height: 40px; }
+  .nx-set-seg button { flex: 1 1 auto; min-width: 0; height: 40px; font-size: 13px; white-space: nowrap; }
   /* 行内带输入框 / 分段选项的（联网与工具、MCP）：标签单独占一行，控件整行铺开，
      不再把「密钥」两个字挤成竖排、也不让输入框和「注册」按钮在右边留缝 */
   .nx-set-row--wrap .nx-set-row-b,
@@ -2587,7 +2837,11 @@ body {
   .nx-set-row--wrap .nx-set-field .nx-btn { flex: 0 0 auto; white-space: nowrap; height: 42px; }
   .nx-set-row--wrap .nx-set-seg { flex: 1 1 100%; }
   .nx-set-btns { width: 100%; }
-  .nx-set-btns .nx-btn { flex: 1 1 46%; justify-content: center; }
+  .nx-set-btns .nx-btn { flex: 1 1 46%; justify-content: center; min-height: 42px; }
+  .nx-checklist { grid-template-columns: 1fr; gap: 0; }
+  .nx-adv-toolbar { padding: 0 14px 8px; }
+  .nx-adv-tab { height: 40px; font-size: 13px; padding: 0 4px; }
+  .nx-adv-content { padding: 8px 14px calc(28px + env(safe-area-inset-bottom)) !important; }
   .nx-cx-h { font-size: 22px; }
   .nx-set-seg--col button { height: 38px; }
   .nx-chat-body { padding: 10px 18px 32px; }
@@ -3050,7 +3304,7 @@ body {
 .seed-narration p { margin: 0 0 0.9em; }
 .seed-narration p:last-child { margin-bottom: 0; }
 
-/* 故事设定面板：开关行 / 底座选择（0.3.5） */
+/* 故事设定面板：开关行 / 只读主角卡 / 底座选择（0.3.5+） */
 .nx-panel-row {
   display: flex;
   align-items: center;
@@ -3058,10 +3312,112 @@ body {
   gap: 10px;
   padding: 2px 0 12px;
 }
+.nx-panel-switch-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  border: 1px solid var(--nr-line-soft);
+  border-radius: 12px;
+  background: var(--nr-surface);
+}
 .nx-panel-row-t {
   font-family: var(--nr-ui);
   font-size: 13px;
   color: var(--nr-ink);
+}
+.nx-hero-card {
+  padding: 12px 13px;
+  border: 1px solid var(--nr-line-soft);
+  border-radius: 12px;
+  background: var(--nr-surface);
+}
+.nx-hero-card-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.nx-hero-card-desc {
+  margin: 7px 0 0;
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--nr-ink-2);
+}
+.nx-style--readonly {
+  cursor: default;
+}
+
+/* 开局主角概念提示浮层 */
+.nx-herointro-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 260;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: var(--nr-scrim);
+  transition: opacity 320ms var(--ease-standard);
+}
+.nx-herointro-mask[data-hero-state="docking"] {
+  opacity: 0;
+  pointer-events: none;
+}
+.nx-herointro {
+  width: 100%;
+  max-width: 360px;
+  padding: 22px 20px 18px;
+  border: 1px solid var(--nr-line);
+  border-radius: 18px;
+  background: var(--nr-surface);
+  box-shadow: var(--nr-shadow-pop);
+}
+.nx-herointro-kicker {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 11.5px;
+  color: var(--nr-ink-3);
+}
+.nx-herointro-kicker svg {
+  color: var(--nr-accent);
+  flex-shrink: 0;
+}
+.nx-herointro-name-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+.nx-herointro-name {
+  margin: 0;
+  font-family: var(--nr-serif);
+  font-size: 22px;
+  font-weight: 600;
+  color: var(--seed-fg);
+}
+.nx-herointro-premise {
+  margin: 10px 0 0;
+  font-size: 13px;
+  line-height: 1.72;
+  color: var(--nr-ink-2);
+}
+.nx-herointro-tip {
+  margin: 12px 0 0;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--nr-ink-3);
+}
+.nx-herointro-cta {
+  width: 100%;
+  height: 42px;
+  margin-top: 16px;
 }
 .nx-base-pick { margin-bottom: 12px; }
 .nx-base-pick button {

@@ -23,6 +23,7 @@ export function ModelSheet({
   const providers = useProviderStore((s) => s.providers);
   const activeProviderId = useProviderStore((s) => s.activeProviderId);
   const setActiveProvider = useProviderStore((s) => s.setActiveProvider);
+  const setEnabledProvider = useProviderStore((s) => s.setEnabledProvider);
   const activeModel = useProviderStore((s) => s.activeModel);
   const setActiveModel = useProviderStore((s) => s.setActiveModel);
   const updateSessionModel = useSessionStore((s) => s.updateSessionModel);
@@ -32,6 +33,13 @@ export function ModelSheet({
   const [pid, setPid] = useState(
     () => session.providerId || activeProviderId || providers[0]?.id || "",
   );
+
+  // 常驻挂载下每次打开或切换会话时，同步当前会话绑定的服务商与模型
+  useEffect(() => {
+    if (!open) return;
+    setPid(session.providerId || activeProviderId || providers[0]?.id || "");
+    setSelected(session.model || activeModel);
+  }, [open, session.id, session.providerId, session.model, activeProviderId, activeModel, providers]);
 
   const provider =
     providers.find((p) => p.id === pid) ??
@@ -54,6 +62,7 @@ export function ModelSheet({
 
   const choose = (m: string) => {
     if (!provider) return;
+    setEnabledProvider(provider.id, true);
     if (provider.id !== activeProviderId) setActiveProvider(provider.id);
     setActiveModel(m);
     updateSessionModel(session.id, provider.id, m);

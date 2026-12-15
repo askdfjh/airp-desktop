@@ -136,7 +136,8 @@ test("R48 第一轮偏离就收卷纲卡：上一段 onArc=false 时不出，哪
 
 test("R47 通用舞台：只取通用类且都属于题材底座；没有通用项时退回该底座全部舞台", () => {
   const modern = genericStagesForBase("modern");
-  assert.deepEqual(modern, ["modern", "workplace", "mystery", "rural", "school"]);
+  assert.deepEqual(modern, ["modern", "workplace", "mystery", "school"]);
+  assert.ok(!modern.includes("rural"));
   assert.ok(!modern.includes("esports"));
   for (const id of modern) {
     const st = STAGES.find((s) => s.id === id);

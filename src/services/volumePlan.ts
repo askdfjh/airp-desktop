@@ -4,8 +4,12 @@ import type { ProviderConfig, StoryArc, StoryArcVolume, VolumePlan } from "@/typ
 import { streamChat } from "@/providers";
 import { useSessionStore } from "@/stores/sessionStore";
 import { useProviderStore } from "@/stores/providerStore";
-import { makePerson, normalizePeople } from "@/lib/people";
+import { useWorldStore } from "@/stores/worldStore";
+import { makePerson, normalizePeople, tierOf } from "@/lib/people";
 import { normalizePacing, tensionBaseline } from "@/lib/pacing";
+import { bookForSession, sessionProfile } from "@/lib/sessionProfile";
+import { loadSessionCharacterCards, loadStageState } from "@/lib/db";
+import { resourceWords, pressureWords } from "@/lib/randomness/stageState";
 
 const MAX_TEXT = 80;
 const MAX_BEAT = 60;
@@ -139,6 +143,16 @@ export interface PlanPromptInput {
   mode: "next" | "first" | "replan";
   /** replan：玩家最近在做什么；first：开局简报 + 已写正文 */
   recent?: string;
+  /** 本书题材（例如：无限流、修仙） */
+  genre?: string;
+  /** 当前规则书大框架摘要 */
+  worldSummary?: string;
+  /** 已有主要角色（人物表 + 合成/提取角色卡） */
+  existingPeople?: Array<{ name: string; identity?: string; want?: string; tier?: string }>;
+  /** 主角名（不可写进 newPeople 或 antagonist） */
+  protagonistName?: string;
+  /** 当前舞台局势（资源 / 压力 / 筹码） */
+  stageSummary?: string;
 }
 
 export function buildVolumePlanPrompt(input: PlanPromptInput): { system: string; user: string } {
@@ -163,14 +177,29 @@ export function buildVolumePlanPrompt(input: PlanPromptInput): { system: string;
         : "这是下一卷的卷纲：接着档案和上卷未完的事往下写。";
   const system = `你是长篇连载小说的卷纲策划。只输出一个 JSON 对象，不要解释、不要 Markdown 代码块。
 硬性要求：
-1. goal（本卷目标）、antagonist（本卷主要对手）、beats.climax（卷末高潮）不能和上面任何一卷相同或换皮。
+1. goal（本卷目标）、antagonist（本卷主要对手）、beats.climax（卷末高潮）不能和上面任何一卷相同或换皮，且必须贴合当前世界观大框架与题材逻辑（如无限流可规划具体副本世界与通关目标）。
 2. 上卷未完的事可以接着写，但必须换到新地点、新人物；newPlace 必须是历史里没出现过的具体地点。
-3. newPeople 写 1～3 个本卷新出场的人，name 要有名有姓，role 一句话说清身份；不要用历史人物换名顶替。
-4. antagonist 必须有独立目标 goal 和 3～5 步 steps（每步一个具体动作），不要写成「打败主角」。
+3. newPeople 写 1～3 个本卷新出场的人，name 要有名有姓，role 一句话说清身份；不要用历史人物换名顶替，不要与【已有主要角色】重名，也不要把主角本人写进 newPeople。
+4. antagonist 必须有独立目标 goal 和 3～5 步 steps（每步一个具体动作），不要写成「打败主角」；若与【已有主要角色】或【当前舞台局势】契合，可从中升格一人作对手或让新对手与之产生冲突。
 5. beats.familiar 是熟悉阶段的一句场景引子；beats.rise 给 2～4 条上行节拍（每条一句具体事件）；beats.resolve 是收束时的一句落点。
 6. avoid 写 2～4 条本卷不要重复的旧桥段。
 7. 所有字段用中文，短句，不要写散文。`;
-  const user = `【已有卷记录】
+  const contextSections = [
+    input.genre ? `【题材】\n${input.genre}` : "",
+    input.protagonistName ? `【主角】\n${input.protagonistName}（主角本人不要写入 newPeople 或 antagonist）` : "",
+    input.worldSummary ? `【世界观大框架】\n${input.worldSummary}` : "",
+    input.stageSummary ? `【当前舞台局势】\n${input.stageSummary}` : "",
+    input.existingPeople && input.existingPeople.length > 0
+      ? `【已有主要角色】\n${input.existingPeople
+          .map((p) => {
+            const parts = [p.identity, p.tier ? `关系=${p.tier}` : "", p.want ? `目标=${p.want}` : ""].filter(Boolean);
+            return `- ${p.name}${parts.length > 0 ? `（${parts.join("；")}）` : ""}`;
+          })
+          .join("\n")}`
+      : "",
+  ].filter(Boolean);
+  const contextText = contextSections.length > 0 ? `${contextSections.join("\n\n")}\n\n` : "";
+  const user = `${contextText}【已有卷记录】
 ${historyLines}
 
 【本卷档案】
@@ -276,12 +305,66 @@ export async function requestVolumePlan(
   const unfinished = history.filter((v) => v.unfinished).slice(-1)[0]?.unfinished ?? "";
   const pacing = normalizePacing(session.pacing, { volume });
   const archive = session.archive ?? "";
+  // 汇集世界观大框架、已有主要角色与舞台局势，让卷纲接得上开局抽签与规则书
+  const ws = useWorldStore.getState();
+  const profile = sessionProfile(session, ws.activeBook?.id ?? null);
+  const book = bookForSession(profile, ws.books, ws.activeBook);
+  let worldSummary = "";
+  if (profile.baseId !== null && book) {
+    const active = book.entries.filter((e) => !e.disable);
+    const core = active.filter((e) => e.constant);
+    const picked = (core.length > 0 ? core : active).slice(0, 5);
+    const detail = picked
+      .map((e) => `${e.title}：${e.content.replace(/\s+/g, " ").trim().slice(0, 90)}`)
+      .join("；");
+    worldSummary = `${book.name}${detail ? `｜${detail}` : ""}`.slice(0, 600);
+  }
+  const peopleState = normalizePeople(session.people);
+  const existingPeople: NonNullable<PlanPromptInput["existingPeople"]> = peopleState.people
+    .slice(0, 8)
+    .map((p) => ({
+      name: p.name,
+      identity: p.identity || undefined,
+      want: p.want || undefined,
+      tier: tierOf(p),
+    }));
+  try {
+    const cards = await loadSessionCharacterCards(sessionId);
+    for (const c of cards) {
+      if (existingPeople.length >= 8) break;
+      if (!c.name || existingPeople.some((p) => p.name === c.name)) continue;
+      existingPeople.push({
+        name: c.name,
+        identity: c.description?.slice(0, 60) || undefined,
+      });
+    }
+  } catch {
+    // 单测或离线内存环境无 DB 时静默跳过
+  }
+  let stageSummary = "";
+  try {
+    const stage = await loadStageState(sessionId);
+    if (stage?.stageLabel) {
+      stageSummary = `${stage.stageLabel}（资源「${stage.currency}」${resourceWords(stage.resource)}；压力「${
+        stage.pressureNotes[0] ?? "局势变动"
+      }」${pressureWords(stage.pressure)}${stage.chips.length > 0 ? `；筹码：${stage.chips.join("、")}` : ""}）`;
+    }
+  } catch {
+    // 单测或离线内存环境无 DB 时静默跳过
+  }
+  const protagonistMatch = /主角名为「([^」]+)」/.exec(session.systemPrompt ?? "");
+  const protagonistName = protagonistMatch?.[1]?.trim() || undefined;
   const prompt = buildVolumePlanPrompt({
     volume: opts.mode === "first" ? 1 : Math.max(1, volume),
     archive,
     unfinished,
     history,
     mode: opts.mode,
+    genre: session.genre ?? undefined,
+    protagonistName,
+    worldSummary: worldSummary || undefined,
+    existingPeople: existingPeople.length > 0 ? existingPeople : undefined,
+    stageSummary: stageSummary || undefined,
     recent:
       opts.recent ??
       pacing.rounds

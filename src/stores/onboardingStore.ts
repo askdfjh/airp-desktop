@@ -111,26 +111,26 @@ const defaultScenarios: OpeningScenario[] = [
     description: "系统提示音响起，你被传送到了第一个副本世界",
     keywords: ["副本", "系统", "生存"],
     theme: "infinite",
-    systemPromptTemplate: "你正在写一部无限流小说。当前场景：{characterName}被传送到了第一个副本世界。请描写副本规则、任务目标、其他玩家、以及生存挑战。",
-    openingMessage: "「叮——欢迎进入无限空间，新手任务已发布：通关『迷雾小镇』副本。」冰冷的系统提示音在耳边响起，{characterName}眼前白光一闪。请开始吧。",
+    systemPromptTemplate: "你正在写一部无限流小说。当前场景：{characterName}被传送到了第一个副本世界（可落入大众熟知的经典影视、动漫、小说或游戏世界观，也可原创）。请描写副本规则、任务目标、其他玩家、以及生存挑战。",
+    openingMessage: "「叮——欢迎进入无限空间，新手任务已发布。」冰冷的提示在意识中响起，{characterName}眼前白光一闪，已被投放到一处全新的副本世界。请开始吧。",
   },
   {
     id: "infinite-sangshi",
-    name: "丧尸围城",
-    description: "副本「末日之城」：刚落地就被丧尸潮包围",
+    name: "灾变围城",
+    description: "刚落地高危灾变副本，丧尸或怪物潮正在逼近",
     keywords: ["末日", "生存", "团队"],
     theme: "infinite",
-    systemPromptTemplate: "你正在写一部无限流小说。当前场景：丧尸围城——{characterName}与队友被传送到末日副本，落地即遭丧尸潮包围。请描写丧尸潮的压迫感、队友的配合、以及主角的求生抉择。以沉浸式小说笔法续写。",
-    openingMessage: "白光散去，{characterName}发现自己站在一座破败城市的废墟中央，四周传来低沉的嘶吼声——丧尸潮正在逼近，而系统提示：「副本『末日之城』开启」。请开始吧。",
+    systemPromptTemplate: "你正在写一部无限流小说。当前场景：灾变围城——{characterName}与队友被传送到高危丧尸或末日灾变副本（可落入熟知的灾变影视、游戏世界观，也可原创），落地即面临围城危机。请描写环境压迫感、队友配合与求生抉择。以沉浸式小说笔法续写。",
+    openingMessage: "白光散去，{characterName}发现自己置身于一座秩序崩塌的城市街道边缘，远处传来低沉的嘶吼与警报声，主神任务倒计时已同步亮起。请开始吧。",
   },
   {
     id: "infinite-xuanmen",
     name: "抉择之门",
-    description: "主神空间传送门前，三扇门通向三种命运",
+    description: "主神空间传送门前，数扇光门通向截然不同的诸天世界",
     keywords: ["抉择", "冒险", "轮回"],
     theme: "infinite",
-    systemPromptTemplate: "你正在写一部无限流小说。当前场景：抉择之门——{characterName}站在主神空间的传送门前，面前有三扇门：武侠、恐怖、科幻。请描写三扇门后的诱惑与危险、以及主角的权衡与选择。以沉浸式小说笔法续写。",
-    openingMessage: "主神空间的广场上，三扇传送门静静矗立：左门剑光凛冽，中门阴风阵阵，右门星光璀璨。系统提示：「轮回者{characterName}，请选择你的下一个世界。」请开始吧。",
+    systemPromptTemplate: "你正在写一部无限流小说。当前场景：抉择之门——{characterName}站在主神空间的传送门前，面前数扇光门通向不同的经典影视、动漫、游戏、小说或历史神话世界。请描写光门背后的诱惑与危险、以及主角的权衡与选择。以沉浸式小说笔法续写。",
+    openingMessage: "主神空间的广场上，数扇风格迥异的传送门静静矗立，光幕上闪烁着不同世界观与难度的轮回任务提示。系统提示：「轮回者{characterName}，请选择你的下一个世界。」请开始吧。",
   },
 
   // ============ apocalypse 末世求生（3 个） ============
@@ -403,7 +403,7 @@ interface OnboardingState {
   buildModePrompt: (mode: string) => string;
   buildSystemPrompt: (scenarioId: string, characterName: string, mode: string) => string;
   buildOpeningMessage: (scenarioId: string, characterName: string) => string;
-  buildAIOpeningMessage: (worldName: string, characterName: string, mode: string, audience?: WorldAudience | null, tropeId?: string | null, worldviewId?: string | null) => string;
+  buildAIOpeningMessage: (worldName: string, characterName: string, mode: string, audience?: WorldAudience | null, tropeId?: string | null, worldviewId?: string | null, skipTropeHint?: boolean) => string;
 }
 
 export const useOnboardingStore = create<OnboardingState>((_set, get) => ({
@@ -473,12 +473,12 @@ export const useOnboardingStore = create<OnboardingState>((_set, get) => ({
   },
 
   // AI 随机开局：不选预设场景，由 AI 根据世界与角色即兴创作并立刻开篇
-  buildAIOpeningMessage: (worldName: string, characterName: string, mode: string, audience: WorldAudience | null = null, tropeId: string | null = null, worldviewId: string | null = null) => {
+  buildAIOpeningMessage: (worldName: string, characterName: string, mode: string, audience: WorldAudience | null = null, tropeId: string | null = null, worldviewId: string | null = null, skipTropeHint = false) => {
     const perspective =
       mode === "novel" ? "第三人称旁观者" : mode === "player" ? "第二人称「你」" : "沉浸式小说";
-    const tropeHint = buildHotTropeHint({ audience, worldName, tropeId, worldviewId });
+    const tropeHint = skipTropeHint ? "" : buildHotTropeHint({ audience, worldName, tropeId, worldviewId }) + "\n";
     return (
-      tropeHint + "\n" +
+      tropeHint +
       "【AI 随机开局】请为【" + worldName + "】世界中的角色「" + characterName +
       "」随机设计一个开局，并立即开始故事：\n" +
       "1. 不要提问，不要列举选项，直接以" + perspective + "视角开篇；\n" +

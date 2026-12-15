@@ -5,6 +5,7 @@ import { insertCharacterCard, insertSessionCharacterCard, saveCharacterStates, l
 import { emptyState, type CharacterState } from "./characterState.ts";
 import { generateCastWithProvider, type ProviderLike } from "./castService.ts";
 import type { GenerateCastResult } from "./castGenerate.ts";
+import type { CardDraft, StoryCardContext } from "./cardPrompt.ts";
 import type { SessionDraw } from "./draw.ts";
 import type { ApiMessage } from "@/providers/openai";
 
@@ -52,17 +53,21 @@ export async function generateAndPersistCast(params: {
   provider: ProviderLike;
   sessionId: string;
   worldBookId?: string | null;
+  context?: StoryCardContext;
   stream: StreamFn;
   signal?: AbortSignal;
-}): Promise<{ cards: CharacterCard[]; errors: string[] }> {
-  const result = await generateCastWithProvider(params.draw, params.provider, params.stream, params.signal);
+}): Promise<{ cards: CharacterCard[]; drafts: CardDraft[]; errors: string[] }> {
+  const result = await generateCastWithProvider(params.draw, params.provider, params.stream, params.signal, {
+    worldBookId: params.worldBookId,
+    context: params.context,
+  });
   if (result.cards.length > 0) {
     // 幂等：该会话已有合成角色时不再写入，避免重试 / 事件重放把角色堆成两份
     const existing = await loadSessionCharacterCards(params.sessionId);
     if (existing.some((c) => c.origin === "synthesized")) {
-      return { cards: result.cards, errors: result.errors };
+      return { cards: result.cards, drafts: result.drafts, errors: result.errors };
     }
     await persistCast(result, params.sessionId, params.worldBookId);
   }
-  return { cards: result.cards, errors: result.errors };
+  return { cards: result.cards, drafts: result.drafts, errors: result.errors };
 }

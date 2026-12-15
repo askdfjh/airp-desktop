@@ -27,6 +27,15 @@ export interface SynthesisPrompt {
   user: string;
 }
 
+export interface StoryCardContext {
+  worldName?: string;
+  worldSummary?: string;
+  genre?: string;
+  hooks?: string[];
+  openingSummary?: string;
+  protagonist?: string;
+}
+
 /** 套路词与顺从句：命中即重写 */
 export const BANNED_PHRASES: readonly string[] = [
   "蝼蚁",
@@ -49,17 +58,42 @@ const SYSTEM = `你是角色卡合成器。只能把用户给出的硬参数写�
 6. 禁止使用：${BANNED_PHRASES.join("、")}。
 7. 只输出 JSON 数组，不要解释、不要 Markdown 代码块。`;
 
-function buildUserPrompt(draw: SessionDraw, sketch: Sketch): string {
+function formatStoryContextBlock(context?: StoryCardContext): string {
+  if (!context) return "";
+  const lines: string[] = [];
+  if (context.worldName || context.worldSummary) {
+    const head = context.worldName ? `世界观「${context.worldName}」` : "世界观";
+    lines.push(`- ${head}：${context.worldSummary?.trim() || "以当前规则书大框架为准"}`);
+  }
+  if (context.genre || (context.hooks && context.hooks.length > 0)) {
+    const hookText = context.hooks && context.hooks.length > 0 ? `；叠加设定：${context.hooks.join("、")}` : "";
+    lines.push(`- 题材方向：${context.genre || "自由"}${hookText}`);
+  }
+  if (context.openingSummary) {
+    lines.push(`- 开局情境：${context.openingSummary.trim()}`);
+  }
+  if (context.protagonist) {
+    lines.push(`- 主角信息：${context.protagonist.trim()}`);
+  }
+  if (lines.length === 0) return "";
+  return (
+    `\n\n【故事框架（世界观 / 题材 / 开局 / 主角）】\n${lines.join("\n")}\n` +
+    "要求：角色身份、动机与触发词必须贴合上述世界观与开局场景，不可与主角同名，避免与规则书大框架冲突。"
+  );
+}
+
+function buildUserPrompt(draw: SessionDraw, sketch: Sketch, context?: StoryCardContext): string {
   const castList = draw.cast
     .map((member, index) => `${index + 1}. ${member.slotLabel}`)
     .join("\n");
+  const contextBlock = formatStoryContextBlock(context);
 
   return `【硬参数】
 ${formatDrawBrief(draw)}
 
 【当前局势】
 ${sketch.worldState}
-暗线：${sketch.secret}
+暗线：${sketch.secret}${contextBlock}
 
 【要写的角色】共 ${draw.cast.length} 个，顺序与下列功能位一致：
 ${castList}
@@ -80,8 +114,12 @@ ${castList}
 ]`;
 }
 
-export function buildCardPrompt(draw: SessionDraw, sketch: Sketch = renderSketch(draw)): SynthesisPrompt {
-  return { system: SYSTEM, user: buildUserPrompt(draw, sketch) };
+export function buildCardPrompt(
+  draw: SessionDraw,
+  sketch: Sketch = renderSketch(draw),
+  context?: StoryCardContext,
+): SynthesisPrompt {
+  return { system: SYSTEM, user: buildUserPrompt(draw, sketch, context) };
 }
 
 function extractJsonArray(raw: string): unknown {
@@ -176,7 +214,9 @@ export function toCharacterCard(draft: CardDraft, draw: SessionDraw, worldBookId
     id: newId(),
     name: draft.name,
     description: `${draft.identity}。目标：${draft.goal}`,
-    systemPrompt: `底线：${draft.redLine}\n面对分歧：${draft.refusalStyle}\n角色个人逻辑优先于世界观常规风气；分歧时按自己的底线回应。`,
+    systemPrompt:
+      `【角色卡·${draft.name}】身份：${draft.identity}；独立目标：${draft.goal}；随身特征：${draft.quirk}\n` +
+      `底线：${draft.redLine}\n面对分歧：${draft.refusalStyle}\n角色个人逻辑优先于世界观常规风气；分歧时按自己的底线回应。`,
     emoji: "📖",
     tags: [draw.stage.label],
     isBuiltin: false,

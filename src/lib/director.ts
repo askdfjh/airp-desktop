@@ -25,6 +25,19 @@ export type DirectorReason = "太激烈" | "人物过多" | "原地打转" | "�
 export interface DirectorWorldEntry {
   id: string;
   title: string;
+  content?: string;
+}
+
+export interface DirectorCastCandidate {
+  name: string;
+  identity?: string;
+  want?: string;
+}
+
+export interface DirectorStageSummary {
+  label: string;
+  currency: string;
+  tightestPressure?: string;
 }
 
 export interface BeginTurnInput {
@@ -40,6 +53,12 @@ export interface BeginTurnInput {
   worldEntries?: DirectorWorldEntry[];
   /** 上一段场景分析的人数（判断同屏过多） */
   lastCastCount?: number;
+  /** 当前在场的有名字角色 */
+  castNames?: string[];
+  /** 已建立但尚未出场的主要角色（合成角色卡 / 人物表预置） */
+  castCandidates?: DirectorCastCandidate[];
+  /** 当前舞台局势摘要 */
+  stageSummary?: DirectorStageSummary;
   /** N2 第 3 节：这一轮被判定「一直顺着」的那个人（由调用方按概率挑好） */
   compliance?: { name: string; card: string };
   /** N4c：本卷卷纲（没有就按原来的节拍走） */
@@ -73,11 +92,15 @@ function markCard(state: PacingState, kind: CardKind, turn: number): void {
   state.lastCardTurns = { ...state.lastCardTurns, [kind]: turn };
 }
 
-/** 重生（hook id = rebirth）：主角记得前世的人，和「按初次见面写」是同一件事的两面 */
+/** 重生 / 穿越（hook id = rebirth / transmigration）：前世记忆或原身既有关系不强行按纯陌生人处理 */
 function strangerLine(state: PacingState): string {
-  return state.hooks.includes("rebirth")
-    ? "主角认得的人，对方未必认得主角。"
-    : "出现的人如果主角不认识，就按初次见面写，不要表现得早就认识主角。";
+  if (state.hooks.includes("rebirth")) {
+    return "主角认得的人，对方未必认得主角。";
+  }
+  if (state.hooks.includes("transmigration")) {
+    return "原身认识的人（亲友、同门、熟人等）会认得主角这具身体，主角需凭观察试探应对；其余无渊源的新人物按初次见面写。";
+  }
+  return "出现的人如果主角不认识，就按初次见面写，不要表现得早就认识主角。";
 }
 
 /**
@@ -174,11 +197,22 @@ export function beginTurn(prev: PacingState, input: BeginTurnInput): BeginTurnRe
     state.flatRounds = 0;
   } else if (cast.overload && cardAllowed(state, "cast", turn)) {
     reason = "人物过多";
-    card = "这一段先不要再引入新人物。";
+    const castHint =
+      input.castNames && input.castNames.length > 0
+        ? `，把戏份留在${input.castNames.slice(0, 3).join("、")}身上。`
+        : "。";
+    card = `这一段先不要再引入新人物${castHint}`;
     markCard(state, "cast", turn);
   } else if (stuck && cardAllowed(state, "stuck", turn)) {
     reason = "原地打转";
-    card = "让时间往后跳一点，或者换个地方。";
+    const pushers = [
+      input.stageSummary?.tightestPressure ? `「${input.stageSummary.tightestPressure}」` : "",
+      input.castNames?.[0] ? `${input.castNames[0]}的动向` : "",
+    ].filter(Boolean);
+    card =
+      pushers.length > 0
+        ? `让时间往后跳一点，或者换个地方，让${pushers.join("或")}逼出新变化。`
+        : "让时间往后跳一点，或者换个地方。";
     markCard(state, "stuck", turn);
   } else if (input.compliance && input.compliance.card) {
     // N2 第 3 节：有人最近 5 次里 4 次都顺着主角 → 点他一次「按自己的打算行事」。
@@ -206,7 +240,7 @@ export function beginTurn(prev: PacingState, input: BeginTurnInput): BeginTurnRe
   }
 
   // 3. 熟悉阶段（R10）：「按陌生人写」只在前 3 轮、或上一轮真的出现了新人才说；
-  //    规则书条目照旧每 2 轮铺一条。两样都没有就不出卡，别拿同一句话占满每轮。
+  //    规则书条目照旧每 2 轮铺一条。两样都没有且还有未出场主要角色时，可自然带出一人。
   if (!card && state.phase === "familiar") {
     const freshCast = (state.recentNewCast[state.recentNewCast.length - 1] ?? 0) > 0;
     const parts: string[] = [];
@@ -214,8 +248,24 @@ export function beginTurn(prev: PacingState, input: BeginTurnInput): BeginTurnRe
     if (turn % 2 === 0 && input.worldEntries && input.worldEntries.length > 0) {
       const unused = input.worldEntries.find((e) => !state.usedWorldEntryIds.includes(e.id));
       if (unused) {
-        parts.push(`这一段让主角接触到：${unused.title}。`);
+        const snippet = (unused.content ?? "").replace(/\s+/g, " ").trim().slice(0, 45);
+        parts.push(
+          snippet
+            ? `这一段让主角接触到：${unused.title}（${snippet}）。`
+            : `这一段让主角接触到：${unused.title}。`,
+        );
         state.usedWorldEntryIds = [...state.usedWorldEntryIds, unused.id].slice(-200);
+      }
+    }
+    if (parts.length === 0 && turn >= 2 && input.castCandidates && input.castCandidates.length > 0 && cardAllowed(state, "cast-intro", turn)) {
+      const seen = new Set(state.seenNames);
+      const cand = input.castCandidates.find((c) => c.name && !seen.has(c.name));
+      if (cand) {
+        const desc = [cand.identity, cand.want ? `盘算：${cand.want}` : ""].filter(Boolean).join("，");
+        parts.push(
+          `这一段可以自然带出「${cand.name}」${desc ? `（${desc}）` : ""}，${strangerLine(state)}`,
+        );
+        markCard(state, "cast-intro", turn);
       }
     }
     if (parts.length > 0) {

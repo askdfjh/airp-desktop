@@ -32,6 +32,8 @@ import { generationParamsOf } from "@/lib/simpleSettingsMap";
 import { buildApiMessageList, toolsOnForSession } from "@/services/apiMessageBuilder";
 import { normalizePacing } from "@/lib/pacing";
 import { isGenericName } from "@/lib/castWatch";
+import { extractInfiniteArchetypeId, extractLandedWorkTitle } from "@/lib/randomness/infiniteWorld";
+import { recordInfiniteLandedWork } from "@/lib/randomness/infiniteWorldStore";
 import { decayBonds } from "@/lib/bond";
 import { stripOffstageLeak } from "@/lib/offstage";
 import { emptyPeople, migrateCharacterStates, normalizePeople } from "@/lib/people";
@@ -446,6 +448,7 @@ export function useChat() {
                 replyLength: uiState.replyLength,
                 preset: p,
                 styleBlank: profile.styleBlank,
+                presets: genState.presets,
               }),
             );
             const liveProvider = resolveLiveProvider();
@@ -684,6 +687,23 @@ export function useChat() {
               updateMessagesForSession(sessionId, (prev) => prev.map((m) =>
                 m.id === placeholderMsg.id ? { ...m, tokenUsage: usage } : m,
               ));
+            }
+            // 无限流首幕落地作品提取：记录到本维度 14 天冷却池，下次抽到同维度时自动排除
+            if (!signal.aborted && finalContent.trim()) {
+              const hasPrevAssistant = messagesRef.current.some(
+                (m) => m.id !== placeholderMsg.id && m.role === "assistant" && !m.error && !!m.content.trim(),
+              );
+              if (!hasPrevAssistant) {
+                const curSession = useSessionStore.getState().sessions.find((s) => s.id === sessionId);
+                const archId = extractInfiniteArchetypeId(curSession?.systemPrompt ?? "");
+                if (archId) {
+                  const landedWork = extractLandedWorkTitle(finalContent);
+                  if (landedWork) {
+                    recordInfiniteLandedWork(archId, landedWork);
+                    console.log(`[infinite] 已记录副本落地作品：${archId} → 《${landedWork}》`);
+                  }
+                }
+              }
             }
             // 格式分析（独立请求）：正文完成后生成章节名/场景信息/对话推荐（冒险会话或空白格式会话、未中断）
             if (profile.format && !signal.aborted && finalContent.trim()) {

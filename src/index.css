@@ -3189,7 +3189,7 @@ details > :not(summary) { margin-top: 6px; }
   cursor: pointer;
 }
 .nx-readsheet-row:hover { background: var(--seed-hover-bg); }
-.nx-readsheet-k { flex: 0 0 auto; color: var(--seed-fg); font-size: 13.5px; }
+.nx-readsheet-k { flex: 0 0 auto; min-width: 64px; color: var(--seed-fg); font-size: 13.5px; }
 .nx-readsheet-v {
   flex: 1;
   min-width: 0;
@@ -3201,15 +3201,21 @@ details > :not(summary) { margin-top: 6px; }
   text-overflow: ellipsis;
 }
 .nx-readsheet-row > svg { flex: 0 0 auto; color: var(--seed-muted); opacity: .7; }
+.nx-readsheet-card {
+  margin-top: 12px;
+  border: 1px solid var(--seed-border);
+  border-radius: 14px;
+  background: var(--seed-glass);
+  overflow: hidden;
+}
 .nx-readsheet-group {
   display: flex;
   align-items: center;
   gap: 10px;
-  margin-top: 10px;
-  padding: 10px 12px 10px 14px;
-  border: 1px solid var(--seed-border);
-  border-radius: 14px;
-  background: var(--seed-glass);
+  padding: 11px 12px 11px 14px;
+}
+.nx-readsheet-group + .nx-readsheet-group {
+  border-top: 1px solid var(--seed-border);
 }
 .nx-readsheet-seg {
   flex: 1;
@@ -3221,7 +3227,7 @@ details > :not(summary) { margin-top: 6px; }
 }
 .nx-readsheet-seg > button {
   flex: 1;
-  min-height: 32px;
+  min-height: 36px;
   border: 0;
   border-radius: 8px;
   background: transparent;

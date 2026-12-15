@@ -26,13 +26,15 @@ export function PluginsPanel() {
   const setPacingOn = useUIStore((s) => s.setPacingOn);
   const peopleOn = useUIStore((s) => s.peopleOn);
   const setPeopleOn = useUIStore((s) => s.setPeopleOn);
+  const hiddenProgressOn = useUIStore((s) => s.hiddenProgressOn);
+  const setHiddenProgressOn = useUIStore((s) => s.setHiddenProgressOn);
   const randomWorldEventOn = useUIStore((s) => s.randomWorldEventOn);
   const setRandomWorldEventOn = useUIStore((s) => s.setRandomWorldEventOn);
   const autoCompress = useUIStore((s) => s.autoCompress);
   const setAutoCompress = useUIStore((s) => s.setAutoCompress);
   const providers = useProviderStore((s) => s.providers);
   const enabledProviders = useProviderStore((s) => s.enabledProviders);
-  // 这三个都靠场景分析的报告，格式化关掉时一起置灰
+  // 这四个都靠场景分析的报告，格式化关掉时一起置灰
   const formatOff = formatModel.mode === "off";
 
   return (
@@ -41,29 +43,45 @@ export function PluginsPanel() {
         <div className="nx-set-row">
           <span className="nx-set-row-b">
             <span className="nx-set-t">叙事节奏</span>
+            <span className="nx-set-d">按剧情阶段推进节拍，减少原地打转</span>
           </span>
           <Toggle on={pacingOn} onChange={setPacingOn} label="叙事节奏" disabled={formatOff} />
         </div>
 
         <div className="nx-set-row">
           <span className="nx-set-row-b">
-            <span className="nx-set-t">人物</span>
+            <span className="nx-set-t">人物与关系</span>
+            <span className="nx-set-d">记录在场人物、关系变化与角色幕后议程</span>
           </span>
-          <Toggle on={peopleOn} onChange={setPeopleOn} label="人物" disabled={formatOff} />
+          <Toggle on={peopleOn} onChange={setPeopleOn} label="人物与关系" disabled={formatOff} />
         </div>
 
         <div className="nx-set-row">
           <span className="nx-set-row-b">
-            <span className="nx-set-t">世界事件</span>
+            <span className="nx-set-t">场景暗线</span>
+            <span className="nx-set-d">每轮提炼配角暗中动向，作为下轮隐性参考</span>
           </span>
-          <Toggle on={randomWorldEventOn} onChange={setRandomWorldEventOn} label="世界事件" disabled={formatOff} />
+          <Toggle on={hiddenProgressOn} onChange={setHiddenProgressOn} label="场景暗线" disabled={formatOff} />
         </div>
+
+        <div className="nx-set-row">
+          <span className="nx-set-row-b">
+            <span className="nx-set-t">随机世界事件</span>
+            <span className="nx-set-d">按节奏随机引入世界书或局势事件，增加变数</span>
+          </span>
+          <Toggle on={randomWorldEventOn} onChange={setRandomWorldEventOn} label="随机世界事件" disabled={formatOff} />
+        </div>
+
+        {formatOff && (
+          <p className="nx-set-note">「场景与推荐执行模型」已关闭，以上功能暂不生效。</p>
+        )}
       </div>
 
       <div className="nx-set-card">
         <div className="nx-set-row">
           <span className="nx-set-row-b">
             <span className="nx-set-t">整理提示</span>
+            <span className="nx-set-d">长故事接近上下文上限或卷尾时提示整理成新卷</span>
           </span>
           <Toggle
             on={autoCompress === "hint"}

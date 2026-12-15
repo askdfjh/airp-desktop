@@ -1,5 +1,12 @@
 import type { GenerationPreset } from "@/types";
-import type { MessageFontSize, ReaderFont, ReplyLength } from "@/stores/uiStore";
+import type { MessageFontSize, ReaderFont, ReplyLength, ThemeMode } from "@/stores/uiStore";
+
+/** 主题选项：全应用唯一来源（跟随系统 / 浅色 / 深色） */
+export const THEME_OPTIONS: Array<{ id: ThemeMode; label: string }> = [
+  { id: "system", label: "跟随系统" },
+  { id: "light", label: "浅色" },
+  { id: "dark", label: "深色" },
+];
 
 /**
  * 简洁设置与底层参数的映射（规范 UI5-2 / 规划 6.5）。
@@ -124,6 +131,8 @@ export interface GenerationParamsInput {
   replyLength: ReplyLength;
   preset: GenerationPreset | undefined;
   styleBlank: boolean;
+  /** 传入预设列表后，简洁模式下优先使用对应档位在高级设置里调过的温度/Top P */
+  presets?: GenerationPreset[];
 }
 
 export function generationParamsOf(input: GenerationParamsInput): Record<string, unknown> {
@@ -134,9 +143,10 @@ export function generationParamsOf(input: GenerationParamsInput): Record<string,
   let temperature = p.temperature;
   let topP = p.topP;
   if (input.uiMode === "simple") {
+    const stylePreset = input.presets?.find((x) => x.id === input.creativity);
     const creativity = CREATIVITY_PARAMS[input.creativity] ?? CREATIVITY_PARAMS.balanced;
-    temperature = creativity.temperature;
-    topP = creativity.topP;
+    temperature = stylePreset?.temperature ?? creativity.temperature;
+    topP = stylePreset?.topP ?? creativity.topP;
   }
   out.temperature = temperature;
   if (topP > 0) out.top_p = topP;
@@ -156,13 +166,18 @@ export function generationParamsOf(input: GenerationParamsInput): Record<string,
 export type StoryAssistState = "on" | "off" | "partial";
 
 export function storyAssistStateOf(s: {
-  storyAssistOn: boolean;
+  storyAssistOn?: boolean;
   pacingOn: boolean;
+  peopleOn?: boolean;
   hiddenProgressOn: boolean;
 }): StoryAssistState {
-  if (!s.storyAssistOn) return "off";
-  const allOn = s.pacingOn && s.hiddenProgressOn;
-  return allOn ? "on" : "partial";
+  const flags =
+    s.peopleOn === undefined
+      ? [s.pacingOn, s.hiddenProgressOn]
+      : [s.pacingOn, s.peopleOn, s.hiddenProgressOn];
+  if (flags.every(Boolean)) return "on";
+  if (flags.every((flag) => !flag)) return "off";
+  return "partial";
 }
 
 export const STORY_ASSIST_HINT = "让剧情更有起伏、配角更活跃。会稍微多用一点额度";

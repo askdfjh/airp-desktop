@@ -400,7 +400,8 @@ export function buildCharacterContext(
     } catch {
       words = [c.name];
     }
-    const matched = words.some((w) => {
+    const candidates = [c.name, ...words];
+    const matched = candidates.some((w) => {
       const kw = normalizeText(w);
       return kw && kw.length >= 2 && haystack.includes(kw);
     });
@@ -411,7 +412,11 @@ export function buildCharacterContext(
   const sections: string[] = [];
   let total = 0;
   for (const c of hit) {
-    const line = c.systemPrompt || `【角色卡·${c.name}】${c.description || ""}`;
+    const line = c.systemPrompt
+      ? c.systemPrompt.includes(c.name)
+        ? c.systemPrompt
+        : `【角色卡·${c.name}】${c.description ? `${c.description}\n` : ""}${c.systemPrompt}`
+      : `【角色卡·${c.name}】${c.description || ""}`;
     if (total + line.length + 1 > maxChars) break;
     sections.push(line);
     total += line.length + 1;

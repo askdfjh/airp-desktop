@@ -30,6 +30,7 @@ export function ChatHeader({
   onSwitchVolume,
   onOpenReading,
   onOpenSetup,
+  bookPulse,
   occupancy,
   canCompress,
   onNewVolume,
@@ -41,8 +42,10 @@ export function ChatHeader({
   onRenameRequest: () => void;
   onSwitchVolume: (id: string) => void;
   onOpenReading: () => void;
-  /** 故事设定（世界观 / 当前场景 / 人物 / 文风）的直达入口 */
+  /** 故事档案 / 聊天设定的直达入口 */
   onOpenSetup: () => void;
+  /** 主角概念卡缩回书本时的微脉冲反馈 */
+  bookPulse?: boolean;
   /** 上下文占用；不传或 null 不显示（自由聊天、只读卷） */
   occupancy?: HeaderOccupancy | null;
   /** 当前卷是否还能整理出新卷 */
@@ -111,8 +114,15 @@ export function ChatHeader({
               <span>{occupancy.pct}</span>
             </button>
           )}
-          {/* 0.3.5：故事设定面板对聊天也开放（底座 / 文风 / 排版都在里面） */}
-          <button type="button" className="nx-iconbtn" aria-label="故事设定" title="故事设定" onClick={onOpenSetup}>
+          <button
+            type="button"
+            className="nx-iconbtn"
+            data-story-book-btn="true"
+            data-book-pulse={bookPulse ? "true" : undefined}
+            aria-label={isChat ? "聊天设定" : "故事档案"}
+            title={isChat ? "聊天设定" : "故事档案"}
+            onClick={onOpenSetup}
+          >
             <BookOpenText size={20} />
           </button>
           <button type="button" className="nx-iconbtn" aria-label="阅读设置" onClick={onOpenReading}>

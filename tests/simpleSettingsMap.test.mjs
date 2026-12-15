@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {
   styleStateOf, creativityCustomized, fontStateOf, fontSizeOf,
   CREATIVITY_PARAMS, generationParamsOf, maxTokensOfReplyLength, storyAssistStateOf,
-  presetForStory, shouldMigrateStyleScope, readerFontStack,
+  presetForStory, shouldMigrateStyleScope, readerFontStack, THEME_OPTIONS,
 } from "../src/lib/simpleSettingsMap.ts";
 
 function preset(id, over = {}) {
@@ -116,14 +116,42 @@ test("回复长度：只在“短”设 1024 上限，适中/长不设上限", (
   assert.equal(maxTokensOfReplyLength("long"), undefined);
 });
 
-test("剧情助手：全开=开，全关=关，单独关掉一个=部分开启", () => {
+test("剧情助手：全开=开，全关=关，单独关掉一个=部分开启（含 peopleOn）", () => {
   assert.equal(storyAssistStateOf({ storyAssistOn: true, pacingOn: true, hiddenProgressOn: true }), "on");
   assert.equal(storyAssistStateOf({ storyAssistOn: false, pacingOn: false, hiddenProgressOn: false }), "off");
   assert.equal(storyAssistStateOf({ storyAssistOn: true, pacingOn: true, hiddenProgressOn: false }), "partial");
+  assert.equal(storyAssistStateOf({ pacingOn: true, peopleOn: true, hiddenProgressOn: true }), "on");
+  assert.equal(storyAssistStateOf({ pacingOn: true, peopleOn: false, hiddenProgressOn: true }), "partial");
+  assert.equal(storyAssistStateOf({ pacingOn: false, peopleOn: true, hiddenProgressOn: false }), "partial");
+  assert.equal(storyAssistStateOf({ pacingOn: false, peopleOn: false, hiddenProgressOn: false }), "off");
 });
 
-test("正文字体：默认跟随系统，宋体/楷体才换字体栈", () => {
+test("主题选项顺序与字体栈一致", () => {
+  assert.deepEqual(
+    THEME_OPTIONS.map((o) => o.id),
+    ["system", "light", "dark"],
+  );
   assert.equal(readerFontStack("system"), "var(--font)");
   assert.match(readerFontStack("serif"), /Songti|Serif|SimSun/);
   assert.match(readerFontStack("kai"), /Kaiti|KaiTi|楷体/);
+});
+
+test("发送参数：简洁模式传入 presets 时使用高级设置调过的温度与 Top P", () => {
+  const storyPreset = preset("roleplay", { temperature: 1.0, topP: 0.95, topK: 50 });
+  const customizedPresets = [
+    preset("stable", { temperature: 0.6, topP: 0.9 }),
+    preset("balanced", { temperature: 0.42, topP: 0.77 }),
+    preset("creative", { temperature: 1.0, topP: 0.98 }),
+  ];
+  const params = generationParamsOf({
+    uiMode: "simple",
+    creativity: "balanced",
+    replyLength: "medium",
+    preset: storyPreset,
+    styleBlank: false,
+    presets: customizedPresets,
+  });
+  assert.equal(params.temperature, 0.42);
+  assert.equal(params.top_p, 0.77);
+  assert.equal(params.top_k, 50);
 });

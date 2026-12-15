@@ -8,8 +8,6 @@ import { open, readTextFile } from "@tauri-apps/plugin-fs";
 import { getVersion } from "@tauri-apps/api/app";
 import { useUIStore } from "@/stores/uiStore";
 import { useProviderStore } from "@/stores/providerStore";
-import { useSessionStore } from "@/stores/sessionStore";
-import { sessionProfile } from "@/lib/sessionProfile";
 import { useGenerationStore, BUILTIN_PRESETS } from "@/stores/generationStore";
 import {
   exportAllData, importAllData, encryptBackup, decryptBackup, isEncryptedBackup, validateSettingsBackup,
@@ -23,7 +21,7 @@ import { registerBackHandler } from "@/lib/androidBack";
 import { effectiveReduced, isSystemReduced, subscribeSystemMotion, type MotionPref } from "@/lib/motion/motionPref";
 import {
   STYLE_OPTIONS, FONT_OPTIONS, REPLY_OPTIONS, STORY_ASSIST_HINT,
-  READER_FONT_OPTIONS,
+  READER_FONT_OPTIONS, THEME_OPTIONS,
   styleStateOf, fontStateOf, fontSizeOf, storyAssistStateOf, creativityCustomized,
 } from "@/lib/simpleSettingsMap";
 import { loadAskBackupPassword, saveAskBackupPassword } from "@/lib/simpleBackupPref";
@@ -72,20 +70,21 @@ export function SimpleSettings() {
   const setReplyLength = useUIStore((s) => s.setReplyLength);
   const creativity = useUIStore((s) => s.creativity);
   const setCreativity = useUIStore((s) => s.setCreativity);
-  // 0.3.5：当前会话文风设为「空白」时，回复长度 / 创作风格不生效（置灰）
-  const activeSession = useSessionStore((s) => s.sessions.find((x) => x.id === s.activeId) ?? null);
-  const styleBlankNow = sessionProfile(activeSession, null).styleBlank;
   const storyAssistOn = useUIStore((s) => s.storyAssistOn);
   const pacingOn = useUIStore((s) => s.pacingOn);
+  const peopleOn = useUIStore((s) => s.peopleOn);
   const hiddenProgressOn = useUIStore((s) => s.hiddenProgressOn);
+  const formatModel = useUIStore((s) => s.formatModel);
   const notify = useUIStore((s) => s.notify);
   const openConnect = useUIStore((s) => s.openConnect);
 
   const providers = useProviderStore((s) => s.providers);
   const activeProviderId = useProviderStore((s) => s.activeProviderId);
   const activeModel = useProviderStore((s) => s.activeModel);
+  const enabledProviders = useProviderStore((s) => s.enabledProviders);
   const setActiveProvider = useProviderStore((s) => s.setActiveProvider);
   const setActiveModel = useProviderStore((s) => s.setActiveModel);
+  const setEnabledProvider = useProviderStore((s) => s.setEnabledProvider);
 
   const presets = useGenerationStore((s) => s.presets);
   const upsertPreset = useGenerationStore((s) => s.upsertPreset);
@@ -99,7 +98,8 @@ export function SimpleSettings() {
   const styleState = styleStateOf(creativity, presets, BUILTIN_PRESETS);
   const styleCustomized = creativityCustomized(creativity, presets, BUILTIN_PRESETS);
   const fontState = fontStateOf(messageFontSize);
-  const assistState = storyAssistStateOf({ storyAssistOn, pacingOn, hiddenProgressOn });
+  const assistState = storyAssistStateOf({ storyAssistOn, pacingOn, peopleOn, hiddenProgressOn });
+  const formatOff = formatModel.mode === "off";
 
   // 自定义状态点选三档前先确认（会覆盖高级设置里调过的参数）
   const [styleConfirm, setStyleConfirm] = useState<null | "stable" | "balanced" | "creative">(null);
@@ -393,6 +393,7 @@ export function SimpleSettings() {
   };
 
   const switchProvider = (id: string) => {
+    setEnabledProvider(id, true);
     setActiveProvider(id);
     const p = providers.find((x) => x.id === id);
     if (!p) return;
@@ -423,24 +424,20 @@ export function SimpleSettings() {
       <header className="nr-phead">
         <div className="nr-phead-inner">
           <h1>我的</h1>
-          <span className="nr-phead-aside">灵叙 {appVersion || "0.4"}</span>
+          <span className="nr-phead-aside">灵叙 {appVersion || "1.0.0"}</span>
         </div>
       </header>
       <div className="nx-set-scroll">
         <div className="nx-set-wrap">
-          {/* 外观 */}
+          {/* 阅读与外观 */}
           <div className="nr-group">
-            <h4>外观</h4>
+            <h4>阅读与外观</h4>
             <div className="nx-set-card">
               <div className="nx-set-row nx-set-row--wrap">
                 <span className="nx-set-label">主题</span>
                 <div className="nx-set-seg">
-                  {([
-                    { v: "system" as const, t: "跟随系统" },
-                    { v: "light" as const, t: "浅色" },
-                    { v: "dark" as const, t: "深色" },
-                  ]).map((o) => (
-                    <button key={o.v} className={theme === o.v ? "on" : ""} onClick={() => setTheme(o.v)}>{o.t}</button>
+                  {THEME_OPTIONS.map((o) => (
+                    <button key={o.id} className={theme === o.id ? "on" : ""} onClick={() => setTheme(o.id)}>{o.label}</button>
                   ))}
                 </div>
               </div>
@@ -462,6 +459,159 @@ export function SimpleSettings() {
                   ))}
                 </div>
               </div>
+            </div>
+          </div>
+
+          {/* 故事体验 */}
+          <div className="nr-group">
+            <h4>故事体验</h4>
+            <div className="nx-set-card">
+              <div className="nx-set-row nx-set-row--wrap">
+                <span className="nx-set-row-b">
+                  <span className="nx-set-t">回复长度</span>
+                  <span className="nx-set-d">
+                    {(REPLY_OPTIONS.find((o) => o.id === replyLength)?.hint ?? "沿用所选文风") + "（仅对故事生效）"}
+                  </span>
+                </span>
+                <div className="nx-set-seg">
+                  {REPLY_OPTIONS.map((o) => (
+                    <button
+                      key={o.id}
+                      className={replyLength === o.id ? "on" : ""}
+                      onClick={() => setReplyLength(o.id)}
+                    >
+                      {o.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="nx-set-row nx-set-row--wrap">
+                <span className="nx-set-label">
+                  创作风格
+                  {styleState === "custom" && <span className="nx-set-custom">已自定义</span>}
+                </span>
+                <div className="nx-set-seg">
+                  {STYLE_OPTIONS.map((o) => (
+                    <button
+                      key={o.id}
+                      className={styleState === o.id ? "on" : ""}
+                      onClick={() => pickStyle(o.id)}
+                    >
+                      {o.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className={"nx-set-row" + (formatOff ? " is-off" : "")}>
+                <span className="nx-set-row-b">
+                  <span className="nx-set-t">剧情助手</span>
+                  <span className="nx-set-d">
+                    {formatOff
+                      ? "场景分析已在高级设置中关闭，剧情助手暂不生效。"
+                      : (assistState === "partial" ? "部分开启（高级设置里单独调过）。" : "") + STORY_ASSIST_HINT}
+                  </span>
+                </span>
+                <PushAssistToggle disabled={formatOff} />
+              </div>
+            </div>
+          </div>
+
+          {/* AI 服务 */}
+          <div className="nr-group">
+            <h4>AI 服务</h4>
+            <div className="nx-set-card">
+              {orderedProviders.map((p) => {
+                const active = p.id === activeProviderId;
+                const disabledProvider = enabledProviders[p.id] === false;
+                return (
+                  <div
+                    key={p.id}
+                    className={"nx-set-row" + (active ? " nx-set-row--active" : "")}
+                    role={active ? undefined : "button"}
+                    tabIndex={active ? undefined : 0}
+                    onClick={() => { if (!active) switchProvider(p.id); }}
+                    onKeyDown={(e) => { if (!active && (e.key === "Enter" || e.key === " ")) switchProvider(p.id); }}
+                  >
+                    <span className={"nx-set-dot" + (active ? " on" : "")} />
+                    <span className="nx-set-row-b">
+                      <span className="nx-set-t">
+                        {p.name || "AI 服务"}
+                        {disabledProvider && <span className="nx-set-custom">已停用</span>}
+                      </span>
+                      <span className="nx-set-d">{active ? `正在使用 ${activeModel || "默认模型"}` : "点这一行切换到这个服务"}</span>
+                    </span>
+                    {active ? (
+                      <button
+                        className="nx-btn nx-btn--ghost nx-set-ope"
+                        onClick={(e) => { e.stopPropagation(); setModelProviderId(p.id); }}
+                      >
+                        更换
+                      </button>
+                    ) : (
+                      <ChevronRight size={16} className="nx-set-chev" />
+                    )}
+                  </div>
+                );
+              })}
+              <button className="nx-set-row nx-set-row--btn" onClick={() => openConnect({ from: "settings" })}>
+                <span className="nx-set-plus"><Plus size={16} /></span>
+                <span className="nx-set-row-b">
+                  <span className="nx-set-t">再连接一个服务</span>
+                  <span className="nx-set-d">比如另一个有额度的服务，随时可以切换</span>
+                </span>
+                <ChevronRight size={16} className="nx-set-chev" />
+              </button>
+            </div>
+          </div>
+
+          {/* 数据与同步 */}
+          <div className="nr-group">
+            <h4>数据与同步</h4>
+            <div className="nx-set-card">
+              <div className="nx-set-row nx-set-row--wrap">
+                <span className="nx-set-row-b">
+                  <span className="nx-set-t">备份与恢复</span>
+                  <span className="nx-set-d">换电脑、重装前先备份一份，故事和设置都能带过去</span>
+                </span>
+                <div className="nx-set-btns">
+                  <button className="nx-btn nx-btn--ghost" disabled={backupBusy} onClick={handleBackup}>
+                    {backupBusy ? <Loader2 size={15} className="seed-spin" /> : <Download size={15} />} {backupBusy ? "正在打包…" : "备份到文件"}
+                  </button>
+                  <button className="nx-btn nx-btn--ghost" disabled={restoreBusy || restorePicking} onClick={() => void handlePickRestore()}>
+                    {restorePicking ? <Loader2 size={15} className="seed-spin" /> : <Upload size={15} />} {restorePicking ? "正在打开…" : "从文件恢复"}
+                  </button>
+                </div>
+              </div>
+
+              <div className="nx-set-row nx-set-row--wrap">
+                <span className="nx-set-row-b">
+                  <span className="nx-set-t">云同步</span>
+                  <span className="nx-set-d">
+                    {syncConnected
+                      ? `已连接${syncProviderName}${syncLastAt ? ` · 上次同步 ${agoText(syncLastAt)}` : " · 还没同步过"}`
+                      : "在电脑和手机之间同步故事（坚果云等 WebDAV）"}
+                  </span>
+                </span>
+                <div className="nx-set-btns">
+                  {syncConnected && (
+                    <button className="nx-btn nx-btn--ghost" disabled={syncBusy} onClick={() => void handleSyncNow()}>
+                      {syncBusy ? <Loader2 size={15} className="seed-spin" /> : <RefreshCw size={15} />} 立即同步
+                    </button>
+                  )}
+                  <button className="nx-btn nx-btn--ghost" onClick={() => setSettingsView("sync")}>
+                    <Cloud size={15} /> {syncConnected ? "重新设置" : "设置"} <ChevronRight size={15} />
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* 动效与更多 */}
+          <div className="nr-group">
+            <h4>动效与更多</h4>
+            <div className="nx-set-card">
               <div className="nx-set-row nx-set-row--wrap">
                 <span className="nx-set-row-b">
                   <span className="nx-set-t">动画</span>
@@ -484,165 +634,28 @@ export function SimpleSettings() {
                 </span>
                 <HeroMotionToggle disabled={reducedNow} />
               </div>
-            </div>
-          </div>
-
-          {/* 故事 */}
-          <div className="nr-group">
-            <h4>故事</h4>
-            <div className="nx-set-card">
-              <div className={"nx-set-row nx-set-row--wrap" + (styleBlankNow ? " is-off" : "")}>
+              <button className="nx-set-row nx-set-row--btn" onClick={() => setSettingsView("help")}>
+                <span className="nx-set-plus"><FileText size={16} /></span>
                 <span className="nx-set-row-b">
-                  <span className="nx-set-t">回复长度</span>
-                  <span className="nx-set-d">{REPLY_OPTIONS.find((o) => o.id === replyLength)?.hint ?? "沿用文风"}</span>
+                  <span className="nx-set-t">使用指南 · 常见问题</span>
+                  <span className="nx-set-d">怎么开始、写歪了怎么办、数据存在哪里</span>
                 </span>
-                <div className="nx-set-seg">
-                  {REPLY_OPTIONS.map((o) => (
-                    <button
-                      key={o.id}
-                      className={replyLength === o.id ? "on" : ""}
-                      disabled={styleBlankNow}
-                      onClick={() => setReplyLength(o.id)}
-                    >
-                      {o.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className={"nx-set-row nx-set-row--wrap" + (styleBlankNow ? " is-off" : "")}>
-                <span className="nx-set-label">
-                  创作风格
-                  {styleState === "custom" && <span className="nx-set-custom">已自定义</span>}
-                </span>
-                <div className="nx-set-seg">
-                  {STYLE_OPTIONS.map((o) => (
-                    <button
-                      key={o.id}
-                      className={styleState === o.id ? "on" : ""}
-                      disabled={styleBlankNow}
-                      onClick={() => pickStyle(o.id)}
-                    >
-                      {o.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="nx-set-row">
+                <ChevronRight size={16} className="nx-set-chev" />
+              </button>
+              <button className="nx-set-row nx-set-row--btn" disabled={feedbackBusy} onClick={() => void handleFeedback()}>
+                <span className="nx-set-plus"><Wrench size={16} /></span>
                 <span className="nx-set-row-b">
-                  <span className="nx-set-t">剧情助手</span>
-                  <span className="nx-set-d">
-                    {assistState === "partial" ? "部分开启（高级设置里单独调过）。" : ""}
-                    {STORY_ASSIST_HINT}
-                  </span>
+                  <span className="nx-set-t">反馈问题</span>
+                  <span className="nx-set-d">导出一份诊断信息（不含密钥）发给开发者</span>
                 </span>
-                <PushAssistToggle />
-              </div>
-            </div>
-          </div>
-
-          {/* 数据与同步 */}
-          <div className="nx-set-group-h">AI 与数据</div>
-          <div className="nx-set-card">
-            {orderedProviders.map((p) => {
-              const active = p.id === activeProviderId;
-              return (
-                <div
-                  key={p.id}
-                  className={"nx-set-row" + (active ? " nx-set-row--active" : "")}
-                  role={active ? undefined : "button"}
-                  tabIndex={active ? undefined : 0}
-                  onClick={() => { if (!active) switchProvider(p.id); }}
-                  onKeyDown={(e) => { if (!active && (e.key === "Enter" || e.key === " ")) switchProvider(p.id); }}
-                >
-                  <span className={"nx-set-dot" + (active ? " on" : "")} />
-                  <span className="nx-set-row-b">
-                    <span className="nx-set-t">{p.name || "AI 服务"}</span>
-                    <span className="nx-set-d">{active ? `正在使用 ${activeModel || "默认模型"}` : "点这一行切换到这个服务"}</span>
-                  </span>
-                  {active ? (
-                    <button
-                      className="nx-btn nx-btn--ghost nx-set-ope"
-                      onClick={(e) => { e.stopPropagation(); setModelProviderId(p.id); }}
-                    >
-                      更换
-                    </button>
-                  ) : (
-                    <ChevronRight size={16} className="nx-set-chev" />
-                  )}
-                </div>
-              );
-            })}
-            <button className="nx-set-row nx-set-row--btn" onClick={() => openConnect({ from: "settings" })}>
-              <span className="nx-set-plus"><Plus size={16} /></span>
-              <span className="nx-set-row-b">
-                <span className="nx-set-t">再连接一个服务</span>
-                <span className="nx-set-d">比如另一个有额度的服务，随时可以切换</span>
-              </span>
-              <ChevronRight size={16} className="nx-set-chev" />
-            </button>
-            <div className="nx-set-row nx-set-row--wrap">
-              <span className="nx-set-row-b">
-                <span className="nx-set-t">备份与恢复</span>
-                <span className="nx-set-d">换电脑、重装前先备份一份，故事和设置都能带过去</span>
-              </span>
-              <div className="nx-set-btns">
-                <button className="nx-btn nx-btn--ghost" disabled={backupBusy} onClick={handleBackup}>
-                  {backupBusy ? <Loader2 size={15} className="seed-spin" /> : <Download size={15} />} {backupBusy ? "正在打包…" : "备份到文件"}
-                </button>
-                <button className="nx-btn nx-btn--ghost" disabled={restoreBusy || restorePicking} onClick={() => void handlePickRestore()}>
-                  {restorePicking ? <Loader2 size={15} className="seed-spin" /> : <Upload size={15} />} {restorePicking ? "正在打开…" : "从文件恢复"}
-                </button>
-              </div>
-            </div>
-
-            <div className="nx-set-row nx-set-row--wrap">
-              <span className="nx-set-row-b">
-                <span className="nx-set-t">云同步</span>
-                <span className="nx-set-d">
-                  {syncConnected
-                    ? `已连接${syncProviderName}${syncLastAt ? ` · 上次同步 ${agoText(syncLastAt)}` : " · 还没同步过"}`
-                    : "在电脑和手机之间同步故事（坚果云等 WebDAV）"}
+                {feedbackBusy ? <Loader2 size={16} className="seed-spin" /> : <ChevronRight size={16} className="nx-set-chev" />}
+              </button>
+              <div className="nx-set-row nx-set-row--static">
+                <span className="nx-set-row-b">
+                  <span className="nx-set-t">版本</span>
                 </span>
-              </span>
-              <div className="nx-set-btns">
-                {syncConnected && (
-                  <button className="nx-btn nx-btn--ghost" disabled={syncBusy} onClick={() => void handleSyncNow()}>
-                    {syncBusy ? <Loader2 size={15} className="seed-spin" /> : <RefreshCw size={15} />} 立即同步
-                  </button>
-                )}
-                <button className="nx-btn nx-btn--ghost" onClick={() => setSettingsView("sync")}>
-                  <Cloud size={15} /> {syncConnected ? "重新设置" : "设置"} <ChevronRight size={15} />
-                </button>
+                <span className="nx-set-d">{appVersion || "—"}</span>
               </div>
-            </div>
-          </div>
-
-          {/* 其他 */}
-          <div className="nx-set-group-h">其他</div>
-          <div className="nx-set-card">
-            <button className="nx-set-row nx-set-row--btn" onClick={() => setSettingsView("help")}>
-              <span className="nx-set-plus"><FileText size={16} /></span>
-              <span className="nx-set-row-b">
-                <span className="nx-set-t">使用指南 · 常见问题</span>
-                <span className="nx-set-d">怎么开始、写歪了怎么办、数据存在哪里</span>
-              </span>
-              <ChevronRight size={16} className="nx-set-chev" />
-            </button>
-            <button className="nx-set-row nx-set-row--btn" disabled={feedbackBusy} onClick={() => void handleFeedback()}>
-              <span className="nx-set-plus"><Wrench size={16} /></span>
-              <span className="nx-set-row-b">
-                <span className="nx-set-t">反馈问题</span>
-                <span className="nx-set-d">导出一份诊断信息（不含密钥）发给开发者</span>
-              </span>
-              {feedbackBusy ? <Loader2 size={16} className="seed-spin" /> : <ChevronRight size={16} className="nx-set-chev" />}
-            </button>
-            <div className="nx-set-row nx-set-row--static">
-              <span className="nx-set-row-b">
-                <span className="nx-set-t">版本</span>
-              </span>
-              <span className="nx-set-d">{appVersion || "—"}</span>
             </div>
           </div>
 
@@ -652,7 +665,7 @@ export function SimpleSettings() {
               <span className="nx-set-plus"><Settings2 size={16} /></span>
               <span className="nx-set-row-b">
                 <span className="nx-set-t">高级设置</span>
-                <span className="nx-set-d">温度、提示词注入、扩展工具、运行日志等全部原有功能</span>
+                <span className="nx-set-d">模型服务、采样参数、提示词注入、增强功能、工具与日志</span>
               </span>
               <ChevronRight size={16} className="nx-set-chev" />
             </button>
@@ -843,15 +856,29 @@ export function SimpleSettings() {
 }
 
 /** 剧情助手开关（独立子组件，避免主组件再拆一个 store 选择器） */
-function PushAssistToggle() {  const state = useUIStore((s) => storyAssistStateOf({ storyAssistOn: s.storyAssistOn, pacingOn: s.pacingOn, hiddenProgressOn: s.hiddenProgressOn }));
+function PushAssistToggle({ disabled }: { disabled?: boolean }) {
+  const state = useUIStore((s) =>
+    storyAssistStateOf({
+      storyAssistOn: s.storyAssistOn,
+      pacingOn: s.pacingOn,
+      peopleOn: s.peopleOn,
+      hiddenProgressOn: s.hiddenProgressOn,
+    }),
+  );
   const setStoryAssistOn = useUIStore((s) => s.setStoryAssistOn);
   const on = state === "on";
   return (
     <button
       className={"nx-switch" + (on ? " on" : "")}
       aria-pressed={on}
+      aria-disabled={disabled || undefined}
       aria-label="剧情助手"
-      onClick={() => setStoryAssistOn(!on)}
+      disabled={disabled}
+      style={disabled ? { opacity: 0.45, cursor: "not-allowed" } : undefined}
+      onClick={() => {
+        if (disabled) return;
+        setStoryAssistOn(!on);
+      }}
     >
       <span className="nx-switch-dot" />
     </button>

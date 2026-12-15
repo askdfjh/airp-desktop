@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { X, MapPin, Clock, Users, Sparkles, BookOpen, Link2, Check, Lock, Unlock, Trash2 } from "lucide-react";
 import type { Message, Session } from "@/types";
 import { parseSceneAnalysis } from "@/lib/sceneAnalyzer";
@@ -14,6 +14,7 @@ import {
   unlockPersonField,
   upsertEdge,
 } from "@/lib/people";
+import { extractProtagonistFromSession } from "@/lib/protagonistInfo";
 import { useWorldStore } from "@/stores/worldStore";
 import { useGenerationStore } from "@/stores/generationStore";
 import { useSessionStore, ensureSessionHydrated } from "@/stores/sessionStore";
@@ -32,8 +33,9 @@ interface CastItem {
 }
 
 /**
- * 故事设定面板（规范 UI4-4）：桌面右侧滑出 380px，手机从底部弹出 72%；
- * 四个标签：当前场景 / 出场角色 / 世界设定 / 文风。
+ * 故事档案 / 聊天设定面板（规范 UI4-4）：桌面右侧滑出 380px，手机从底部弹出 78%；
+ * 四个标签：当前场景 / 人物 / 世界设定 / 文风。
+ * 故事模式下完全只读且不展示未出场人物、不渲染排版开关；自由聊天可切底座、文风与排版。
  */
 export function StoryPanel({
   open,
@@ -52,7 +54,7 @@ export function StoryPanel({
   const [castOpen, setCastOpen] = useState<string | null>(null);
   const [identityDraft, setIdentityDraft] = useState("");
   const [editingIdentity, setEditingIdentity] = useState<string | null>(null);
-  // 人物关系手动编辑（N2 第 6 节）
+  // 人物关系手动编辑（仅自由聊天可用）
   const [editingEdge, setEditingEdge] = useState<string | null>(null);
   const [edgeTarget, setEdgeTarget] = useState("");
   const [edgeLabel, setEdgeLabel] = useState("");
@@ -65,8 +67,17 @@ export function StoryPanel({
   const presets = useGenerationStore((s) => s.presets);
   const setStylePreset = useSessionStore((s) => s.setSessionStylePreset);
   const setSessionPeople = useSessionStore((s) => s.setSessionPeople);
+  const setSessionWorldBook = useSessionStore((s) => s.setSessionWorldBook);
+  const setFormatEnabled = useSessionStore((s) => s.setFormatEnabled);
 
-  // UI6-7：Esc 关闭故事设定面板
+  const profile = sessionProfile(session, globalBook?.id ?? null);
+  const isChat = (session.kind ?? "adventure") === "blank";
+  const hero = useMemo(
+    () => (isChat ? null : extractProtagonistFromSession(session, playerName)),
+    [isChat, session, playerName],
+  );
+
+  // UI6-7：Esc 关闭面板
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
@@ -83,13 +94,11 @@ export function StoryPanel({
     void ensureSessionHydrated(session.id);
   }, [session.id]);
 
-  // 出场角色：主角 + 绑定的角色卡 + AI 提取的角色
+  // 加载关联角色卡与提取人物（展示层按已出场正文过滤，避免剧透未出场角色）
   useEffect(() => {
     let cancelled = false;
     (async () => {
       const items: CastItem[] = [];
-      const heroName = playerName?.trim();
-      if (heroName) items.push({ name: heroName, note: "主角", detail: "你在这个故事里扮演的角色" });
       try {
         const cards = await loadSessionCharacterCards(session.id);
         for (const c of cards) {
@@ -101,7 +110,7 @@ export function StoryPanel({
           });
         }
       } catch {
-        /* 读不到就只显示主角 */
+        /* 读不到就忽略 */
       }
       try {
         const chars = await loadSessionCharacters(session.id);
@@ -119,7 +128,7 @@ export function StoryPanel({
     return () => {
       cancelled = true;
     };
-  }, [session.id, playerName]);
+  }, [session.id]);
 
   const scene = (() => {
     for (let i = messages.length - 1; i >= 0; i--) {
@@ -132,16 +141,26 @@ export function StoryPanel({
     return null;
   })();
 
+  // 只认已经在正文中出场过的人物
+  const appearedText = useMemo(() => {
+    const chunks = messages
+      .filter((m) => !m.opening && !m.error && m.role === "assistant" && m.content)
+      .map((m) => m.content);
+    if (scene?.characters) chunks.push(scene.characters);
+    return chunks.join("\n");
+  }, [messages, scene?.characters]);
+
+  const peopleState = normalizePeople(session.people);
+  const appearedPeople = peopleState.people
+    .filter((p) => p.lastSeenTurn > 0 || p.firstTurn > 0)
+    .sort((a, b) => b.lastSeenTurn - a.lastSeenTurn);
+  const appearedCast = cast.filter((c) => c.name && appearedText.includes(c.name));
+
   const currentStyle = session.stylePresetId ?? null;
   const autoStyleId = resolveAutoStyleForSession(session);
-  const autoStyleName =
-    presets.find((p) => p.id === autoStyleId)?.name ?? "平衡叙事";
-
-  // 0.3.5：底座 / 排版也能在这里改（聊天会话同样可用）
-  const setSessionWorldBook = useSessionStore((s) => s.setSessionWorldBook);
-  const setFormatEnabled = useSessionStore((s) => s.setFormatEnabled);
-  const profile = sessionProfile(session, globalBook?.id ?? null);
-  const isChat = session.kind === "blank";
+  const autoStylePreset = presets.find((p) => p.id === autoStyleId);
+  const autoStyleName = autoStylePreset?.name ?? "平衡叙事";
+  const currentStylePreset = currentStyle && currentStyle !== BLANK_ID ? presets.find((p) => p.id === currentStyle) : null;
 
   const allTabs: [Tab, string][] = [
     ["scene", "当前场景"],
@@ -153,7 +172,7 @@ export function StoryPanel({
   const tabs = allTabs.filter(([k]) => {
     if (!isChat) return true;
     if (k === "scene") return !!scene;
-    if (k === "cast") return cast.length > 0 || (session.people?.people.length ?? 0) > 0;
+    if (k === "cast") return appearedCast.length > 0 || appearedPeople.length > 0;
     return true;
   });
   const tabKeys = tabs.map(([k]) => k).join(",");
@@ -170,31 +189,34 @@ export function StoryPanel({
       maskClassName="nx-panel-mask"
       labelledBy="nr-storypanel-title"
     >
-        <div className="nx-panel-head">
-          <span id="nr-storypanel-title" className="nx-panel-title">故事设定</span>
-          <button type="button" className="nx-iconbtn" aria-label="关闭" onClick={onClose} autoFocus>
-            <X size={18} />
+      <div className="nx-panel-head">
+        <span id="nr-storypanel-title" className="nx-panel-title">
+          {isChat ? "聊天设定" : "故事档案"}
+        </span>
+        <button type="button" className="nx-iconbtn" aria-label="关闭" onClick={onClose} autoFocus>
+          <X size={18} />
+        </button>
+      </div>
+
+      <div className="nx-tabs nx-panel-tabs" ref={tabsRef} data-tabind>
+        <TabIndicator listRef={tabsRef} activeKey={tab} />
+        {tabs.map(([k, label]) => (
+          <button
+            key={k}
+            type="button"
+            className={"nx-tab" + (tab === k ? " on" : "")}
+            data-tab-key={k}
+            onClick={() => setTab(k)}
+          >
+            {label}
           </button>
-        </div>
+        ))}
+      </div>
 
-        <div className="nx-tabs nx-panel-tabs" ref={tabsRef} data-tabind>
-          <TabIndicator listRef={tabsRef} activeKey={tab} />
-          {tabs.map(([k, label]) => (
-            <button
-              key={k}
-              type="button"
-              className={"nx-tab" + (tab === k ? " on" : "")}
-              data-tab-key={k}
-              onClick={() => setTab(k)}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-
-        <div className="nx-panel-body">
-          {/* 排版开关固定在面板顶部：聊天会话的「当前场景」标签可能是隐藏的，放标签里会点不到 */}
-          <div className="nx-panel-row">
+      <div className="nx-panel-body">
+        {/* 排版开关仅在自由聊天保留；已创建故事不再展示排版开关 */}
+        {isChat && (
+          <div className="nx-panel-switch-card">
             <span className="nx-panel-row-t">排版</span>
             <button
               type="button"
@@ -207,100 +229,114 @@ export function StoryPanel({
               <span className="nx-switch-dot" />
             </button>
           </div>
-          {tab === "scene" && (
-            <>
-              {scene ? (
-                <div className="nx-scene-card">
-                  <div className="nx-scene-row"><MapPin size={14} /><span>{scene.location || "—"}</span></div>
-                  <div className="nx-scene-row"><Clock size={14} /><span>{scene.time || "—"}</span></div>
-                  <div className="nx-scene-row"><Users size={14} /><span>{scene.characters || "—"}</span></div>
-                  <div className="nx-scene-row"><Sparkles size={14} /><span>{scene.cause || "—"}</span></div>
-                </div>
-              ) : (
-                <p className="nx-muted">这一段还没有场景分析结果，写完一段剧情后会出现在这里。</p>
-              )}
-              <p className="nx-panel-hint">每段剧情写完后自动更新</p>
-            </>
-          )}
+        )}
 
-          {tab === "cast" && (() => {
-            // 人物表（N2 第 6 节）：按最近出场排序；心思（want / redLine / refusal / temper / agenda）不显示
-            const peopleState = normalizePeople(session.people);
-            const people = [...peopleState.people].sort((a, b) => b.lastSeenTurn - a.lastSeenTurn);
-            const savePeople = (next: typeof peopleState) => setSessionPeople(session.id, next);
-            return (
-              <div className="nx-cast-list">
-                {people.length === 0 && cast.length === 0 && <p className="nx-muted">还没有出场角色。</p>}
-                {people.length === 0 &&
-                  cast.map((c) => (
-                    <div key={c.name} className="nx-cast">
-                      <button
-                        type="button"
-                        className="nx-cast-head"
-                        onClick={() => setCastOpen(castOpen === c.name ? null : c.name)}
-                      >
-                        <span className="nx-cast-name">{c.name}</span>
-                        {c.note && <span className={"nx-cast-tag" + (c.isAI ? " nx-cast-tag--ai" : "")}>{c.note}</span>}
-                      </button>
-                      {castOpen === c.name && c.detail && <p className="nx-cast-detail">{c.detail}</p>}
-                    </div>
-                  ))}
-                {people.map((p) => {
-                  const tier = tierOf(p);
-                  const open = castOpen === p.name;
-                  const tierLocked = !!p.locked?.includes("tier");
-                  const identityLocked = !!p.locked?.includes("identity");
-                  const edgesLocked = !!p.locked?.includes("edges");
-                  const edges = peopleState.edges.filter((e) => e.a === p.name || e.b === p.name);
-                  const records = [
-                    ...p.mods
-                      .filter((m) => m.reason)
-                      .map((m) => `第 ${m.turn} 轮：${m.reason}${m.quote ? `（「${m.quote}」）` : ""}`),
-                    ...p.keyMoments.map((k) => `关键事：${k}`),
-                  ];
-                  return (
-                    <div key={p.name} className="nx-cast">
-                      <button
-                        type="button"
-                        className="nx-cast-head"
-                        onClick={() => {
-                          setCastOpen(open ? null : p.name);
-                          setEditingIdentity(null);
-                        }}
-                      >
-                        <span className="nx-cast-name">{p.name}</span>
-                        <span className={`nx-cast-tag nx-tier nx-tier--${TIERS.indexOf(tier)}`}>{tier}</span>
-                        {p.identity && <span className="nx-cast-sub">{p.identity}</span>}
-                      </button>
-                      {open && (
-                        <div className="nx-cast-detail nx-person">
-                          <div className="nx-person-row">
-                            <span className="nx-person-label">身份</span>
-                            {editingIdentity === p.name ? (
-                              <>
-                                <input
-                                  className="nx-rename-input nx-person-input"
-                                  value={identityDraft}
-                                  onChange={(e) => setIdentityDraft(e.target.value)}
-                                  placeholder="一句话说清他是谁"
-                                />
-                                <button
-                                  type="button"
-                                  className="nx-link nx-person-act"
-                                  onClick={() => {
-                                    savePeople({
-                                      ...peopleState,
-                                      people: setPersonIdentity(peopleState.people, p.name, identityDraft),
-                                    });
-                                    setEditingIdentity(null);
-                                  }}
-                                >
-                                  保存
-                                </button>
-                              </>
-                            ) : (
-                              <>
-                                <span className="nx-person-value">{p.identity || "—"}</span>
+        {tab === "scene" && (
+          <>
+            {scene ? (
+              <div className="nx-scene-card">
+                <div className="nx-scene-row"><MapPin size={14} /><span>{scene.location || "—"}</span></div>
+                <div className="nx-scene-row"><Clock size={14} /><span>{scene.time || "—"}</span></div>
+                <div className="nx-scene-row"><Users size={14} /><span>{scene.characters || "—"}</span></div>
+                <div className="nx-scene-row"><Sparkles size={14} /><span>{scene.cause || "—"}</span></div>
+              </div>
+            ) : (
+              <p className="nx-muted">这一段还没有场景分析结果，写完一段剧情后会出现在这里。</p>
+            )}
+            <p className="nx-panel-hint">每段剧情写完后自动更新</p>
+          </>
+        )}
+
+        {tab === "cast" && (() => {
+          const savePeople = (next: typeof peopleState) => setSessionPeople(session.id, next);
+          const hasAnyPerson = !!hero || appearedPeople.length > 0 || appearedCast.length > 0;
+          return (
+            <div className="nx-cast-list">
+              {hero && (
+                <div className="nx-hero-card">
+                  <div className="nx-hero-card-head">
+                    <span className="nx-cast-name">{hero.name}</span>
+                    <span className="nx-cast-tag nx-cast-tag--ai">主角</span>
+                    <span className="nx-cast-tag">{hero.genderLabel}</span>
+                    {hero.perspectiveLabel && <span className="nx-cast-tag">{hero.perspectiveLabel}</span>}
+                  </div>
+                  <p className="nx-hero-card-desc">{hero.premise}</p>
+                </div>
+              )}
+
+              {!hasAnyPerson && <p className="nx-muted">还没有出场角色。</p>}
+              {appearedPeople.length === 0 &&
+                appearedCast.map((c) => (
+                  <div key={c.name} className="nx-cast">
+                    <button
+                      type="button"
+                      className="nx-cast-head"
+                      onClick={() => setCastOpen(castOpen === c.name ? null : c.name)}
+                    >
+                      <span className="nx-cast-name">{c.name}</span>
+                      {c.note && <span className={"nx-cast-tag" + (c.isAI ? " nx-cast-tag--ai" : "")}>{c.note}</span>}
+                    </button>
+                    {castOpen === c.name && c.detail && <p className="nx-cast-detail">{c.detail}</p>}
+                  </div>
+                ))}
+
+              {appearedPeople.map((p) => {
+                const tier = tierOf(p);
+                const itemOpen = castOpen === p.name;
+                const tierLocked = !!p.locked?.includes("tier");
+                const identityLocked = !!p.locked?.includes("identity");
+                const edgesLocked = !!p.locked?.includes("edges");
+                const edges = peopleState.edges.filter((e) => e.a === p.name || e.b === p.name);
+                const records = [
+                  ...p.mods
+                    .filter((m) => m.reason)
+                    .map((m) => `第 ${m.turn} 轮：${m.reason}${m.quote ? `（「${m.quote}」）` : ""}`),
+                  ...p.keyMoments.map((k) => `关键事：${k}`),
+                ];
+                return (
+                  <div key={p.name} className="nx-cast">
+                    <button
+                      type="button"
+                      className="nx-cast-head"
+                      onClick={() => {
+                        setCastOpen(itemOpen ? null : p.name);
+                        setEditingIdentity(null);
+                      }}
+                    >
+                      <span className="nx-cast-name">{p.name}</span>
+                      <span className={`nx-cast-tag nx-tier nx-tier--${TIERS.indexOf(tier)}`}>{tier}</span>
+                      {p.identity && <span className="nx-cast-sub">{p.identity}</span>}
+                    </button>
+                    {itemOpen && (
+                      <div className="nx-cast-detail nx-person">
+                        <div className="nx-person-row">
+                          <span className="nx-person-label">身份</span>
+                          {isChat && editingIdentity === p.name ? (
+                            <>
+                              <input
+                                className="nx-rename-input nx-person-input"
+                                value={identityDraft}
+                                onChange={(e) => setIdentityDraft(e.target.value)}
+                                placeholder="一句话说清他是谁"
+                              />
+                              <button
+                                type="button"
+                                className="nx-link nx-person-act"
+                                onClick={() => {
+                                  savePeople({
+                                    ...peopleState,
+                                    people: setPersonIdentity(peopleState.people, p.name, identityDraft),
+                                  });
+                                  setEditingIdentity(null);
+                                }}
+                              >
+                                保存
+                              </button>
+                            </>
+                          ) : (
+                            <>
+                              <span className="nx-person-value">{p.identity || "—"}</span>
+                              {isChat && (
                                 <button
                                   type="button"
                                   className="nx-link nx-person-act"
@@ -311,71 +347,80 @@ export function StoryPanel({
                                 >
                                   改
                                 </button>
-                                {identityLocked && (
-                                  <button
-                                    type="button"
-                                    className="nx-iconbtn nx-person-lock"
-                                    aria-label="解锁身份"
-                                    onClick={() =>
-                                      savePeople({
-                                        ...peopleState,
-                                        people: unlockPersonField(peopleState.people, p.name, "identity"),
-                                      })
-                                    }
-                                  >
-                                    <Lock size={12} />
-                                  </button>
-                                )}
-                              </>
-                            )}
-                          </div>
-                          <div className="nx-person-row">
-                            <span className="nx-person-label">档位</span>
-                            <div className="nx-seg nx-person-tiers">
-                              {TIERS.map((t) => (
+                              )}
+                              {isChat && identityLocked && (
                                 <button
-                                  key={t}
                                   type="button"
-                                  className={t === tier ? "on" : undefined}
+                                  className="nx-iconbtn nx-person-lock"
+                                  aria-label="解锁身份"
                                   onClick={() =>
                                     savePeople({
                                       ...peopleState,
-                                      people: setPersonTier(
-                                        peopleState.people,
-                                        p.name,
-                                        t,
-                                        // 轮次优先用节奏状态；老会话没有节奏时按用户消息数算
-                                        (session.pacing?.rounds[session.pacing.rounds.length - 1]?.turn ??
-                                          messages.filter((m) => m.role === "user").length),
-                                      ),
+                                      people: unlockPersonField(peopleState.people, p.name, "identity"),
                                     })
                                   }
                                 >
-                                  {t}
+                                  <Lock size={12} />
                                 </button>
-                              ))}
-                            </div>
-                            {tierLocked && (
-                              <button
-                                type="button"
-                                className="nx-iconbtn nx-person-lock"
-                                aria-label="解锁档位"
-                                onClick={() =>
-                                  savePeople({
-                                    ...peopleState,
-                                    people: unlockPersonField(peopleState.people, p.name, "tier"),
-                                  })
-                                }
-                              >
-                                <Unlock size={12} />
-                              </button>
-                            )}
-                          </div>
-                          {edges.length > 0 && (
-                            <div className="nx-person-edges">
-                              {edges.map((e) => (
-                                <div key={`${e.a}-${e.b}`} className="nx-person-edge">
-                                  <span>{e.a === p.name ? e.b : e.a}：{e.label}</span>
+                              )}
+                            </>
+                          )}
+                        </div>
+
+                        <div className="nx-person-row">
+                          <span className="nx-person-label">档位</span>
+                          {isChat ? (
+                            <>
+                              <div className="nx-seg nx-person-tiers">
+                                {TIERS.map((t) => (
+                                  <button
+                                    key={t}
+                                    type="button"
+                                    className={t === tier ? "on" : undefined}
+                                    onClick={() =>
+                                      savePeople({
+                                        ...peopleState,
+                                        people: setPersonTier(
+                                          peopleState.people,
+                                          p.name,
+                                          t,
+                                          session.pacing?.rounds[session.pacing.rounds.length - 1]?.turn ??
+                                            messages.filter((m) => m.role === "user").length,
+                                        ),
+                                      })
+                                    }
+                                  >
+                                    {t}
+                                  </button>
+                                ))}
+                              </div>
+                              {tierLocked && (
+                                <button
+                                  type="button"
+                                  className="nx-iconbtn nx-person-lock"
+                                  aria-label="解锁档位"
+                                  onClick={() =>
+                                    savePeople({
+                                      ...peopleState,
+                                      people: unlockPersonField(peopleState.people, p.name, "tier"),
+                                    })
+                                  }
+                                >
+                                  <Unlock size={12} />
+                                </button>
+                              )}
+                            </>
+                          ) : (
+                            <span className={`nx-cast-tag nx-tier nx-tier--${TIERS.indexOf(tier)}`}>{tier}</span>
+                          )}
+                        </div>
+
+                        {edges.length > 0 && (
+                          <div className="nx-person-edges">
+                            {edges.map((e) => (
+                              <div key={`${e.a}-${e.b}`} className="nx-person-edge">
+                                <span>{e.a === p.name ? e.b : e.a}：{e.label}</span>
+                                {isChat && (
                                   <button
                                     type="button"
                                     className="nx-iconbtn"
@@ -384,11 +429,14 @@ export function StoryPanel({
                                   >
                                     <Trash2 size={11} />
                                   </button>
-                                </div>
-                              ))}
-                            </div>
-                          )}
-                          {editingEdge === p.name ? (
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                        )}
+
+                        {isChat && (
+                          editingEdge === p.name ? (
                             <div className="nx-person-row">
                               <select
                                 className="nx-rename-input nx-person-input"
@@ -413,7 +461,14 @@ export function StoryPanel({
                                 className="nx-link nx-person-act"
                                 onClick={() => {
                                   if (!edgeTarget || !edgeLabel.trim()) return;
-                                  savePeople(upsertEdge(peopleState, { a: p.name, b: edgeTarget, label: edgeLabel }, (session.pacing?.rounds[session.pacing.rounds.length - 1]?.turn ?? messages.filter((m) => m.role === "user").length)));
+                                  savePeople(
+                                    upsertEdge(
+                                      peopleState,
+                                      { a: p.name, b: edgeTarget, label: edgeLabel },
+                                      session.pacing?.rounds[session.pacing.rounds.length - 1]?.turn ??
+                                        messages.filter((m) => m.role === "user").length,
+                                    ),
+                                  );
                                   setEditingEdge(null);
                                   setEdgeTarget("");
                                   setEdgeLabel("");
@@ -452,12 +507,16 @@ export function StoryPanel({
                                 </button>
                               )}
                             </div>
-                          )}
-                          {records.length > 0 && (
-                            <div className="nx-person-record">
-                              {records.map((r, i) => <div key={i}>{r}</div>)}
-                            </div>
-                          )}
+                          )
+                        )}
+
+                        {records.length > 0 && (
+                          <div className="nx-person-record">
+                            {records.map((r, i) => <div key={i}>{r}</div>)}
+                          </div>
+                        )}
+
+                        {isChat && (
                           <button
                             type="button"
                             className="nx-link nx-person-del"
@@ -469,11 +528,14 @@ export function StoryPanel({
                           >
                             <Trash2 size={12} /> 删除
                           </button>
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+
+              {isChat && (
                 <button
                   type="button"
                   className="nx-link"
@@ -485,13 +547,14 @@ export function StoryPanel({
                 >
                   去素材库添加角色 <Link2 size={12} />
                 </button>
-              </div>
-            );
-          })()}
+              )}
+            </div>
+          );
+        })()}
 
-          {tab === "world" && (
-            <>
-              {/* 底座：空白 + 已有规则书（会话自己持有，不再跟随全局） */}
+        {tab === "world" && (
+          <>
+            {isChat && (
               <div className="nx-seg nx-base-pick">
                 <button
                   type="button"
@@ -511,31 +574,35 @@ export function StoryPanel({
                   </button>
                 ))}
               </div>
-              <div className="nx-world-card">
-                <div className="nx-world-name">
-                  <BookOpen size={15} />
-                  {activeBook?.name ?? (isChat ? "空白" : selectedWorldName || "还没有设定世界")}
-                </div>
-                {activeBook?.description && <p className="nx-world-desc">{activeBook.description}</p>}
-                {activeBook?.entries?.length ? (
-                  <p className="nx-muted">常驻设定 {activeBook.entries.filter((e) => !e.disable).length} 条</p>
-                ) : null}
+            )}
+            <div className="nx-world-card">
+              <div className="nx-world-name">
+                <BookOpen size={15} />
+                {activeBook?.name ?? (isChat ? "空白" : selectedWorldName || "还没有设定世界")}
               </div>
-              {session.archive ? (
-                <div className="nx-archive">
-                  <div className="nx-archive-title">上一卷的剧情摘要</div>
-                  <p>{session.archive}</p>
-                </div>
-              ) : (
-                <p className="nx-muted">这一卷还没有剧情摘要（整理成新的一卷后会带上）。</p>
-              )}
+              {activeBook?.description && <p className="nx-world-desc">{activeBook.description}</p>}
+              {activeBook?.entries?.length ? (
+                <p className="nx-muted">常驻设定 {activeBook.entries.filter((e) => !e.disable).length} 条</p>
+              ) : null}
+            </div>
+            {session.archive ? (
+              <div className="nx-archive">
+                <div className="nx-archive-title">上一卷的剧情摘要</div>
+                <p>{session.archive}</p>
+              </div>
+            ) : (
+              <p className="nx-muted">这一卷还没有剧情摘要（整理成新的一卷后会带上）。</p>
+            )}
+            {isChat && (
               <button type="button" className="nx-link" onClick={() => useUIStore.getState().setSimpleRoute("library")}>
                 在素材库里编辑世界 <Link2 size={12} />
               </button>
-            </>
-          )}
+            )}
+          </>
+        )}
 
-          {tab === "style" && (
+        {tab === "style" && (
+          isChat ? (
             <div className="nx-style-list">
               <button
                 type="button"
@@ -555,22 +622,44 @@ export function StoryPanel({
                 <span className="nx-style-d">按当前题材与视角匹配文风；点此恢复自动</span>
                 {currentStyle === null && <Check size={14} />}
               </button>
-              {presets.filter((p) => (!!p.outputStyle?.trim() || !!p.promptBlocks?.some((block) => block.enabled && block.content.trim())) && p.id !== "player-control").map((p) => (
-                <button
-                  key={p.id}
-                  type="button"
-                  className={"nx-style" + (currentStyle === p.id ? " on" : "")}
-                  onClick={() => setStylePreset(session.id, p.id)}
-                >
-                  <span className="nx-style-n">{p.name}</span>
-                  <span className="nx-style-d">{p.description}</span>
-                  {currentStyle === p.id && <Check size={14} />}
-                </button>
-              ))}
+              {presets
+                .filter((p) => (!!p.outputStyle?.trim() || !!p.promptBlocks?.some((block) => block.enabled && block.content.trim())) && p.id !== "player-control")
+                .map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    className={"nx-style" + (currentStyle === p.id ? " on" : "")}
+                    onClick={() => setStylePreset(session.id, p.id)}
+                  >
+                    <span className="nx-style-n">{p.name}</span>
+                    <span className="nx-style-d">{p.description}</span>
+                    {currentStyle === p.id && <Check size={14} />}
+                  </button>
+                ))}
               <p className="nx-panel-hint">切换后下一段开始生效。</p>
             </div>
-          )}
-        </div>
+          ) : (
+            <div className="nx-style-list">
+              <div className="nx-style nx-style--readonly on">
+                <span className="nx-style-n">
+                  {currentStyle === BLANK_ID
+                    ? "空白"
+                    : currentStylePreset
+                      ? currentStylePreset.name
+                      : `自动匹配 · ${autoStyleName}`}
+                </span>
+                <span className="nx-style-d">
+                  {currentStyle === BLANK_ID
+                    ? "未附带文风提示"
+                    : currentStylePreset?.description || autoStylePreset?.description || "已按开局题材锁定该故事文风"}
+                </span>
+                <Check size={14} />
+              </div>
+              <p className="nx-panel-hint">已创建故事的文风保持一致，不支持中途改写。</p>
+            </div>
+          )
+        )}
+      </div>
     </Drawer>
   );
 }

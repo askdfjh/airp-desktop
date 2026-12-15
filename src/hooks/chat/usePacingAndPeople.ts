@@ -161,7 +161,25 @@ export function usePacingAndPeople({
       const book = bookForSession(profile, worldBooks, activeWorldBook);
       const entries = (book?.entries ?? [])
         .filter((e) => !e.disable)
-        .map((e) => ({ id: e.id, title: e.title }));
+        .map((e) => ({ id: e.id, title: e.title, content: e.content }));
+      const peopleForPulse = normalizePeople(session.people);
+      const seenSet = new Set(state.seenNames);
+      const castCandidates: Array<{ name: string; identity?: string; want?: string }> = [];
+      for (const p of peopleForPulse.people) {
+        if (!p.name || seenSet.has(p.name) || (!p.identity && !p.want)) continue;
+        castCandidates.push({ name: p.name, identity: p.identity, want: p.want });
+      }
+      for (const c of sessionCards) {
+        if (!c.name || seenSet.has(c.name) || castCandidates.some((x) => x.name === c.name)) continue;
+        castCandidates.push({ name: c.name, identity: cardIdentity(c) });
+      }
+      const stageSummary = stageStateRef.current
+        ? {
+            label: stageStateRef.current.stageLabel,
+            currency: stageStateRef.current.currency,
+            tightestPressure: stageStateRef.current.pressureNotes?.[0],
+          }
+        : undefined;
       const result = beginTurn(state, {
         p,
         turn,
@@ -169,6 +187,9 @@ export function usePacingAndPeople({
         antiRepeat: antiRepeatRef.current,
         worldEntries: entries,
         lastCastCount,
+        castNames: lastCastNames,
+        castCandidates,
+        stageSummary,
         compliance,
         plan: session.storyArc?.current,
       });
@@ -180,7 +201,6 @@ export function usePacingAndPeople({
         );
       }
       // 世界事件（N3）：和节拍卡同一轮算，来源按「浮出议程 → 局势 / 规则书轮流」
-      const peopleForPulse = normalizePeople(session.people);
       const agendaForPulse = peopleForPulse.people
         .filter((person) => person.agenda)
         .map((person) => ({
@@ -189,6 +209,12 @@ export function usePacingAndPeople({
           move: person.agenda?.lastMove,
           surfaced: person.agenda?.surfaced,
         }));
+      const actors = [
+        ...[...peopleForPulse.people]
+          .sort((a, b) => (b.lastSeenTurn ?? 0) - (a.lastSeenTurn ?? 0) || (b.want ? 1 : 0) - (a.want ? 1 : 0))
+          .map((p) => p.name),
+        ...sessionCards.map((c) => c.name),
+      ].filter((name, idx, all) => !!name && all.indexOf(name) === idx);
       const recentText = [...messagesRef.current.slice(-2).map((m) => m.content)].join("\n");
       // N4c/C3：连续 6 轮偏离主线后，暂停对手议程推进，只按平淡 / 激烈规则调节奏
       const planPaused = !!session.storyArc?.current && result.state.offArcRounds >= 6;
@@ -202,6 +228,7 @@ export function usePacingAndPeople({
         enabled: ui.randomWorldEventOn,
         avoidNames: compliance ? [compliance.name] : [],
         castNames: lastCastNames,
+        actors,
         location: result.state.recentLocations[result.state.recentLocations.length - 1] ?? "",
         recentText,
         agenda: planPaused ? [] : agendaForPulse,

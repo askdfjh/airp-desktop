@@ -456,6 +456,12 @@
 }
 /* 4) 底栏进出对话页：直接切换位置 */
 :root[data-motion="reduced"] .nr-tabbar { transition: none !important; }
+/* 5) 开局预览流光：减少动态下隐藏 */
+:root[data-motion="reduced"] .nx-preview-shimmer { display: none !important; }
+/* 6) 开局主角卡缩回书本：减少动态下不移动 */
+:root[data-motion="reduced"] .nx-herointro[data-hero-state="docking"] {
+  animation: mo-scrim-out var(--dur-fast) var(--ease-standard) both !important;
+}
 
 /* ============================================================
  * M3 元素细节动画
@@ -672,6 +678,88 @@
 [data-dragging] { will-change: transform; }
 /* 拖动时内容元素自己的过渡要停掉，由 useSheetDrag 直接写 transform */
 [data-dragging] { transition: none !important; }
+
+/* ---------- 开局预览与随机切换动效 ---------- */
+@keyframes mo-preview-enter {
+  from { opacity: 0; transform: translate3d(0, 8px, 0) scale(0.988); }
+  to   { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+@keyframes mo-preview-roll-out {
+  from { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+  to   { opacity: 0; transform: translate3d(-14px, 0, 0) scale(0.978); }
+}
+@keyframes mo-preview-roll-in {
+  from { opacity: 0; transform: translate3d(18px, 0, 0) scale(0.982); }
+  to   { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+@keyframes mo-preview-shimmer {
+  from { opacity: 0; transform: translate3d(-120%, 0, 0) skewX(-18deg); }
+  20%  { opacity: 1; }
+  80%  { opacity: 1; }
+  to   { opacity: 0; transform: translate3d(220%, 0, 0) skewX(-18deg); }
+}
+@keyframes mo-preview-stagger {
+  from { opacity: 0; transform: translate3d(0, 6px, 0); }
+  to   { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+@keyframes mo-preview-spin {
+  from { transform: rotate(0deg); }
+  to   { transform: rotate(360deg); }
+}
+@keyframes mo-card-roll-hit {
+  0%   { transform: scale(0.985); box-shadow: 0 0 0 0 transparent; }
+  45%  { transform: scale(1.015); box-shadow: 0 0 0 3px var(--seed-accent-glow, rgba(154, 168, 216, 0.24)); }
+  100% { transform: scale(1); box-shadow: 0 0 0 0 transparent; }
+}
+
+.nx-preview[data-preview-phase="swap"] {
+  animation: mo-preview-enter var(--dur-medium) var(--ease-enter) both;
+}
+.nx-preview[data-preview-phase="exiting"] {
+  animation: mo-preview-roll-out 125ms var(--ease-exit) both;
+}
+.nx-preview[data-preview-phase="entering"] {
+  animation: mo-preview-roll-in 320ms var(--ease-enter) both;
+}
+.nx-preview-shimmer[data-shimmering="true"] {
+  animation: mo-preview-shimmer 520ms var(--ease-standard) both;
+}
+.nx-preview-stagger {
+  animation: mo-preview-stagger 280ms var(--ease-enter) both;
+}
+.nx-preview-stagger[data-step="2"] { animation-delay: 45ms; }
+.nx-preview-stagger[data-step="3"] { animation-delay: 90ms; }
+.nx-preview-reroll[data-spinning="true"] svg {
+  animation: mo-preview-spin 420ms var(--ease-enter) both;
+}
+.seed-card[data-roll-hit="true"] {
+  animation: mo-card-roll-hit 360ms var(--ease-enter) both;
+}
+
+/* ---------- 开局主角概念提示框缩回右上角书本 ---------- */
+@keyframes mo-hero-intro-in {
+  from { opacity: 0; transform: translate3d(0, 14px, 0) scale(0.95); }
+  to   { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+@keyframes mo-hero-dock {
+  0%   { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+  75%  { opacity: 0.72; }
+  100% { opacity: 0; transform: translate3d(var(--hero-fly-x, 120px), var(--hero-fly-y, -260px), 0) scale(0.1); }
+}
+@keyframes mo-book-receive {
+  0%   { transform: scale(1); }
+  45%  { transform: scale(1.22); }
+  100% { transform: scale(1); }
+}
+.nx-herointro[data-hero-state="open"] {
+  animation: mo-hero-intro-in var(--dur-medium) var(--ease-enter) both;
+}
+.nx-herointro[data-hero-state="docking"] {
+  animation: mo-hero-dock 380ms var(--ease-sheet) both;
+}
+[data-story-book-btn][data-book-pulse="true"] {
+  animation: mo-book-receive 400ms var(--ease-enter) both;
+}
 
 /* ---------- M4-3 键盘抬升（只在 overlay 模式生效） ---------- */
 /* 用独立的 translate 属性，不和 transform（进出场/拖动）抢同一个属性 */

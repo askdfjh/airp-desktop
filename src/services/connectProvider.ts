@@ -1,9 +1,39 @@
 import type { ProviderConfig, ProviderType } from "@/types";
 import { getPreset } from "@/lib/providerPresets";
-import { applyProviderSmartDefaults, pickProbeModel } from "@/lib/smartDefaults";
+import { applyProviderSmartDefaults, pickProbeModel, reconcileFetchedModels } from "@/lib/smartDefaults";
 import { classifyChatError, type ChatErrorInfo } from "@/lib/friendlyError";
 import { fetchModelsFor, streamChat } from "@/providers";
 import { useProviderStore } from "@/stores/providerStore";
+import { useSessionStore } from "@/stores/sessionStore";
+import { useUIStore } from "@/stores/uiStore";
+
+/** 清理已失效模型在自定义场景分析模型和会话绑定模型里的残留引用 */
+export function syncRemovedModelReferences(params: {
+  providerId: string;
+  activeProviderId: string | null;
+  removedModels: string[];
+  validModels: string[];
+  fallbackModel: string;
+}): void {
+  const { providerId, activeProviderId, removedModels, validModels, fallbackModel } = params;
+  if (removedModels.length === 0 || validModels.length === 0) return;
+
+  const removedSet = new Set(removedModels);
+  const validSet = new Set(validModels);
+  const ui = useUIStore.getState();
+  const fm = ui.formatModel;
+  if (fm.mode === "custom" && fm.providerId === providerId && fm.model && !validSet.has(fm.model)) {
+    ui.setFormatModel({ ...fm, model: fallbackModel });
+  }
+
+  const ss = useSessionStore.getState();
+  for (const s of ss.sessions) {
+    const belongsToProvider = s.providerId === providerId || (!s.providerId && activeProviderId === providerId);
+    if (belongsToProvider && s.model && removedSet.has(s.model) && fallbackModel) {
+      ss.updateSessionModel(s.id, providerId, fallbackModel);
+    }
+  }
+}
 
 /**
  * 首次连接流程（规范 UI2-2）：把“验证密钥 → 挑模型 → 试写 → 保存”串成一个原子操作。
@@ -296,11 +326,25 @@ export async function connectProvider(
   const store = useProviderStore.getState();
   const existing = store.providers.find((p) => p.type === type && p.baseUrl === keyCheck.baseUrl);
   let providerId: string;
+  let finalModel = model;
   if (existing) {
-    // 同类型同地址已存在：只更新密钥；手填的模型名补进模型列表（UR4）
-    store.updateProvider(existing.id, manual && !existing.models.includes(manual)
-      ? { apiKey, models: [...existing.models, manual] }
-      : { apiKey });
+    if (!manual && keyCheck.models.length > 0) {
+      const reconciled = reconcileFetchedModels(existing, keyCheck.models, store.activeModel);
+      finalModel = reconciled.nextActiveModel || store.activeModel || reconciled.nextModels[0] || model;
+      store.updateProvider(existing.id, { apiKey, ...reconciled.patch });
+      syncRemovedModelReferences({
+        providerId: existing.id,
+        activeProviderId: store.activeProviderId,
+        removedModels: reconciled.removedModels,
+        validModels: keyCheck.models,
+        fallbackModel: finalModel,
+      });
+    } else {
+      // 拉不到模型列表或手填模型时：仅更新密钥，手填模型补进列表（UR4）
+      store.updateProvider(existing.id, manual && !existing.models.includes(manual)
+        ? { apiKey, models: [...existing.models, manual] }
+        : { apiKey });
+    }
     providerId = existing.id;
   } else {
     providerId = crypto.randomUUID();
@@ -320,7 +364,7 @@ export async function connectProvider(
     store.addProvider(newProvider);
   }
   store.setActiveProvider(providerId);
-  store.setActiveModel(model);
+  store.setActiveModel(finalModel);
 
-  return { ok: true, providerId, model, fastModel: defaults?.fastModel };
+  return { ok: true, providerId, model: finalModel, fastModel: defaults?.fastModel };
 }

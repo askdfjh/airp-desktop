@@ -16,6 +16,7 @@ import { storyGroupKey } from "@/lib/storyGroups";
 import { setChatBusy, setChatReady } from "@/lib/motion/chatReady";
 import { Composer } from "./Composer";
 import { StoryPanel } from "./StoryPanel";
+import { HeroIntroOverlay } from "./HeroIntroOverlay";
 import { ChatTips } from "./ChatTips";
 import { ModelSheet } from "./ModelSheet";
 import type { Attachment } from "./AttachmentPicker";
@@ -67,6 +68,8 @@ export function SimpleChat() {
   const notify = useUIStore((s) => s.notify);
   const chatTipsSeen = useUIStore((s) => s.chatTipsSeen);
   const setChatTipsSeen = useUIStore((s) => s.setChatTipsSeen);
+  const pendingHeroIntro = useUIStore((s) => s.pendingHeroIntro);
+  const setPendingHeroIntro = useUIStore((s) => s.setPendingHeroIntro);
   const onChatRoute = useUIStore((s) => s.simpleRoute === "chat");
 
   const providers = useProviderStore((s) => s.providers);
@@ -102,6 +105,8 @@ export function SimpleChat() {
   const [waitSlow, setWaitSlow] = useState(false);
   // 停止前确认：手机上停止按钮和发送键同一个位置，避免手指一滑就把生成掐掉
   const [stopConfirm, setStopConfirm] = useState(false);
+  const [bookPulse, setBookPulse] = useState(false);
+  const bookPulseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const thinkStartRef = useRef<Record<string, number>>({});
   const undoRef = useRef<{ ids: string[]; timer: number; unregister: () => void } | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -130,6 +135,15 @@ export function SimpleChat() {
   const profile = sessionProfile(activeSession, null);
   const isChat = (activeSession?.kind ?? "adventure") === "blank";
   const hasFormat = profile.format;
+  const heroIntroForSession =
+    !isChat && pendingHeroIntro && activeSession && pendingHeroIntro.sessionId === activeSession.id
+      ? pendingHeroIntro
+      : null;
+  const heroIntroActive = !!heroIntroForSession;
+
+  useEffect(() => () => {
+    if (bookPulseTimerRef.current) clearTimeout(bookPulseTimerRef.current);
+  }, []);
 
   // 上下文占用：与「快满了」提示、整理判定同一口径；只在条数/流式结束/切会话/换模型时重算
   const occupancy = useMemo(() => {
@@ -211,14 +225,14 @@ export function SimpleChat() {
 
   // UI6-2：AI 写完开局后，首次进入时依次提示推荐 / 故事设定 / 重写
   useEffect(() => {
-    if (chatTipsSeen || tipStep >= 0) return;
+    if (chatTipsSeen || tipStep >= 0 || heroIntroActive) return;
     if (!onChatRoute || isChat || loadingMessages || openingPending || streaming) return;
     if (!hasVisibleWriting) return;
     // 没有推荐可指向时，从“故事设定”开始
     const first = suggestions.length > 0 ? 0 : 1;
     const t = window.setTimeout(() => setTipStep(first), 700);
     return () => window.clearTimeout(t);
-  }, [chatTipsSeen, tipStep, onChatRoute, isChat, loadingMessages, openingPending, streaming, hasVisibleWriting, suggestions.length]);
+  }, [chatTipsSeen, tipStep, heroIntroActive, onChatRoute, isChat, loadingMessages, openingPending, streaming, hasVisibleWriting, suggestions.length]);
 
   const finishChatTips = () => {
     setTipStep(-1);
@@ -338,17 +352,19 @@ export function SimpleChat() {
   // 一直停在对话页时，开始或结束生成（streaming 变化）不能再恢复一次，
   // 否则会把滚动拉回上次离开对话页时的位置（表现为每次回复完都跳回开局那段）。
   const wasOnChatRouteRef = useRef(false);
-  // 用户是否还在贴着底：贴底时为 true，手动上滑就置 false；流式期间据此决定要不要跟着正文往下走
-  const followBottomRef = useRef(true);
+  // 流式传输开始先不跟随，等用户手动滑到底部（长内容）才跟
+  const followBottomRef = useRef(false);
   // 贴底写入合并到帧：同一帧只写一次 scrollTop，避免流式期间反复强制排版
   const bottomRafRef = useRef<number | null>(null);
-  // 用 JSX 的 onScroll 记状态：native addEventListener 在组件挂载顺序不稳时会挂不上，
-  // 表现为「流式里手动上滑还是被拉回底部」。
   const handleChatScroll = useCallback(() => {
     const el = scrollRef.current;
     if (!el) return;
-    followBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
-  }, []);
+    if (heroIntroActive || openingPending) {
+      followBottomRef.current = false;
+      return;
+    }
+    followBottomRef.current = el.scrollTop > 0 && el.scrollHeight - el.scrollTop - el.clientHeight < 60;
+  }, [heroIntroActive, openingPending]);
   useLayoutEffect(() => {
     const el = scrollRef.current;
     const wasOnChatRoute = wasOnChatRouteRef.current;
@@ -361,21 +377,23 @@ export function SimpleChat() {
           atBottom: el.scrollHeight - el.scrollTop - el.clientHeight < 120,
           streaming,
         };
-      } else if (streaming) {
-        // 隐藏期间开始生成：回来时直接到底
-        chatScrollMemo.current.streaming = true;
       }
       return;
     }
     if (wasOnChatRoute) return;
     const m = chatScrollMemo.current;
-    // 离开时就在底部、或者当时还在流式输出（期间可能来了新内容）→ 直接回到底部。
-    // N4e/R58：回来时仍在流式输出也必须贴底；否则路由/过渡的一次短暂 false→true
-    // 会把滚动恢复成进入对话页时的旧位置，表现为生成到一半突然跳回上面。
-    const toBottom = streaming || m.atBottom || m.streaming;
-    el.scrollTop = toBottom ? el.scrollHeight : m.top;
-    followBottomRef.current = toBottom;
-  }, [onChatRoute, streaming]);
+    const isOpening = heroIntroActive || openingPending;
+    const toBottom = !isOpening && !streaming && m.atBottom;
+    el.scrollTop = isOpening ? 0 : toBottom ? el.scrollHeight : m.top;
+    followBottomRef.current = false;
+  }, [onChatRoute, streaming, heroIntroActive, openingPending]);
+
+  // 流式一旦开始，先暂停自动跟随，让用户停在当前视野 / 开局提示位置
+  useEffect(() => {
+    if (streaming || heroIntroActive || openingPending) {
+      followBottomRef.current = false;
+    }
+  }, [streaming, heroIntroActive, openingPending]);
 
   // M3-6：新到的最后几条播一次进场；载入历史、切会话都不播
   useEffect(() => {
@@ -436,12 +454,13 @@ export function SimpleChat() {
     setMenuMsgId(null);
   }, [streaming]);
 
-  // 生成结束后等布局稳定再贴一次底（正文块最后一帧会补高度，否则会停在半截/被顶上去）
+  // 生成结束后仅在用户原本跟底时才补贴底；流式开始未跟随时不抢滚
   useEffect(() => {
-    if (streaming || loadingMessages || !onChatRoute) return;
+    if (streaming || loadingMessages || !onChatRoute || !followBottomRef.current) return;
     const el = scrollRef.current;
     if (!el) return;
     const id = window.setTimeout(() => {
+      if (!followBottomRef.current) return;
       const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 200;
       if (nearBottom) el.scrollTop = el.scrollHeight;
     }, 120);
@@ -530,16 +549,15 @@ export function SimpleChat() {
         rename(activeSession.id, next);
       }
     }
-    // 主动发送＝要看新内容，恢复跟随
-    followBottomRef.current = true;
+    // 发送后不抢滚（流式开始先不跟随）
+    followBottomRef.current = false;
     setAttachments([]);
     void sendMessage(text || "（见附件）", images.length ? images : undefined, files.length ? files : undefined);
   };
 
   const handleSuggest = (text: string) => {
     if (busy || readOnly) return;
-    // 点推荐和主动发送一样：要看新内容，恢复跟随
-    followBottomRef.current = true;
+    followBottomRef.current = false;
     void sendMessage(text);
   };
 
@@ -715,6 +733,7 @@ export function SimpleChat() {
         onSwitchVolume={(id) => setActive(id)}
         onOpenReading={() => setReadingOpen(true)}
         onOpenSetup={() => setStoryOpen(true)}
+        bookPulse={bookPulse}
         occupancy={occupancy}
         canCompress={hasFormat && !compressing}
         onNewVolume={() => setConfirmNewVolume(true)}
@@ -722,6 +741,8 @@ export function SimpleChat() {
 
       <ReadingSheet
         open={readingOpen}
+        session={activeSession}
+        styleBlank={profile.styleBlank}
         onClose={() => setReadingOpen(false)}
         onOpenSetup={() => { setReadingOpen(false); setStoryOpen(true); }}
         onOpenModel={() => { setReadingOpen(false); setModelOpen(true); }}
@@ -729,6 +750,7 @@ export function SimpleChat() {
         onRename={() => { setReadingOpen(false); setRenameValue(activeSession.title); setRenameOpen(true); }}
         onSearch={() => { setReadingOpen(false); setSearchOpen(true); }}
         onExport={() => { setReadingOpen(false); void handleExport(); }}
+        onOpenSettings={() => { setReadingOpen(false); openSettings("chat"); }}
         onDelete={() => { setReadingOpen(false); setDeleting(true); }}
         isChat={isChat}
       />
@@ -949,6 +971,17 @@ export function SimpleChat() {
       />
 
       <StoryPanel open={storyOpen} session={activeSession} messages={messages} onClose={() => setStoryOpen(false)} />
+      {heroIntroForSession && (
+        <HeroIntroOverlay
+          info={heroIntroForSession}
+          onDocked={() => {
+            setPendingHeroIntro(null);
+            setBookPulse(true);
+            if (bookPulseTimerRef.current) clearTimeout(bookPulseTimerRef.current);
+            bookPulseTimerRef.current = setTimeout(() => setBookPulse(false), 420);
+          }}
+        />
+      )}
       <ModelSheet open={modelOpen} session={activeSession} onClose={() => setModelOpen(false)} />
     </div>
   );

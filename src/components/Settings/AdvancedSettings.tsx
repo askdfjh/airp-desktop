@@ -27,26 +27,26 @@ const SEARCH_INDEX: Array<{ label: string; tab: AdvTab; keywords: string }> = [
   { label: "模型列表 / 获取模型 / 手动添加", tab: "models", keywords: "模型 列表 获取 手动 搜索" },
   { label: "视觉标记", tab: "models", keywords: "视觉 看图 图片 vision" },
   { label: "提示词注入", tab: "models", keywords: "提示词 注入 prompt 模板" },
+  { label: "回复长度 / 创作风格", tab: "generation", keywords: "回复长度 创作风格 字数 稳定 平衡 天马行空" },
   { label: "预设选择 / 新建预设", tab: "generation", keywords: "预设 文风 输出 风格" },
   { label: "温度 / Top P / Top K / Min P / 惩罚", tab: "generation", keywords: "温度 temperature top p k min 惩罚 penalty" },
   { label: "最大输出 / 输出风格指令", tab: "generation", keywords: "最大输出 max tokens 风格指令" },
-  { label: "正文字体", tab: "generation", keywords: "字体 宋体 楷体 font" },
   { label: "联网搜索服务商与密钥", tab: "tools", keywords: "联网 搜索 search 服务商 密钥" },
   { label: "HTTP 工具服务器（原 MCP）", tab: "tools", keywords: "工具 服务器 mcp http" },
-  { label: "叙事防护 / 剧情推进 / 角色后台进展", tab: "plugins", keywords: "剧情 插件 防护 推进 后台" },
-  { label: "随机世界事件", tab: "plugins", keywords: "随机 世界 事件" },
-  { label: "长故事自动整理（自动 / 询问 / 关闭）", tab: "plugins", keywords: "长故事 整理 压缩 自动" },
+  { label: "叙事节奏 / 人物与关系 / 场景暗线 / 随机世界事件", tab: "plugins", keywords: "剧情 助手 叙事 节奏 人物 关系 暗线 幕后 后台 随机 世界 事件" },
+  { label: "整理提示（长故事提醒整理成新卷）", tab: "plugins", keywords: "长故事 整理 提示 压缩 新卷" },
   { label: "场景与推荐执行模型", tab: "plugins", keywords: "场景 推荐 模型 快速" },
   { label: "导出所选数据 / 加密密码", tab: "data", keywords: "导出 数据 加密 密码" },
   { label: "导入备份 / 选择分组", tab: "data", keywords: "导入 备份 恢复 分组" },
   { label: "WebDAV 地址 / 账号 / 云端备份 / 保留策略", tab: "data", keywords: "webdav 坚果云 云 同步 保留 备份" },
-  { label: "导出诊断信息 / 运行日志", tab: "data", keywords: "诊断 日志 反馈" },
+  { label: "导出诊断信息", tab: "data", keywords: "诊断 反馈 导出 debug" },
   { label: "版本 / 合规说明", tab: "about", keywords: "版本 合规 关于" },
+  { label: "运行日志", tab: "about", keywords: "日志 运行 log" },
 ];
 
 /**
  * 高级设置外壳。顶部只有两层：标题栏（返回 + 搜索入口）和标签栏。
- * 搜索框点放大镜才展开；说明文字只在首次进入时出现；正文字体在「文风与输出」里。
+ * 搜索框点放大镜才展开；说明文字只在首次进入时出现。
  */
 export function AdvancedSettings({ onBack }: { onBack: () => void }) {
   const [tab, setTab] = useState<AdvTab>("models");

@@ -2,6 +2,7 @@
 // 这里只依赖模型调用，不碰数据库，便于测试。
 
 import type { ApiMessage } from "@/providers/openai";
+import type { StoryCardContext } from "./cardPrompt.ts";
 import { generateCastCards, type GenerateCastResult } from "./castGenerate.ts";
 import type { SessionDraw } from "./draw.ts";
 
@@ -27,9 +28,12 @@ export async function generateCastWithProvider(
   provider: ProviderLike,
   stream: StreamFn,
   signal?: AbortSignal,
+  options?: { worldBookId?: string | null; context?: StoryCardContext },
 ): Promise<GenerateCastResult> {
   return generateCastCards({
     draw,
+    worldBookId: options?.worldBookId,
+    context: options?.context,
     complete: async (system, user) => {
       let raw = "";
       for await (const chunk of stream(

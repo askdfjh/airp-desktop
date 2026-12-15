@@ -14,6 +14,7 @@
 
 import { normalizePacing, type PacingState, type Phase } from "@/lib/pacing";
 import type { StageState } from "@/lib/randomness/stageState";
+import { secureFloat } from "@/lib/randomness/openingCooldown";
 import type { WorldBookEntry } from "@/types";
 
 export type WorldEventSource = "agenda" | "stage" | "book";
@@ -101,85 +102,120 @@ export interface StageEventTemplate {
   id: string;
   kind: WorldEventKind;
   label: string;
-  build: (ctx: { currency: string; tightest: string; chip: string }) => string;
+  build: (ctx: { currency: string; tightest: string; chip: string; actor?: string }) => string;
 }
 
 /**
  * 局势模板 12 句（资源 / 压力 / 筹码各 4 句），每句标「日常 / 麻烦」。
  * 数据不全（没有核心资源名 / 压力条 / 筹码）时 build 返回空串，由调用方跳过。
+ * 有 actor（人物表 / 角色卡人名）时绑定到具体人物，适配所有题材。
  */
 export const STAGE_TEMPLATES: StageEventTemplate[] = [
   {
     id: "r1",
     kind: "daily",
     label: "局势·资源",
-    build: ({ currency }) => (currency ? `「${currency}」的价码松了一档，原先谈不拢的事，有人愿意再听一句。` : ""),
+    build: ({ currency, actor }) =>
+      currency
+        ? `「${currency}」的价码松了一档，原先谈不拢的事，${actor ? `${actor}那边` : "有人"}愿意再听一句。`
+        : "",
   },
   {
     id: "r2",
     kind: "trouble",
     label: "局势·资源",
-    build: ({ currency }) => (currency ? `「${currency}」忽然紧俏，手里有货的人开始改口风，先前谈妥的事被往后拖了一手。` : ""),
+    build: ({ currency, actor }) =>
+      currency
+        ? `「${currency}」忽然紧俏，${actor ? `${actor}开始改口风` : "手里有货的人开始改口风"}，先前谈妥的事被往后拖了一手。`
+        : "",
   },
   {
     id: "r3",
     kind: "daily",
     label: "局势·资源",
-    build: ({ currency }) => (currency ? `有人托邻居带话，问「${currency}」还有没有富余，愿意拿手里的东西换。` : ""),
+    build: ({ currency, actor }) =>
+      currency
+        ? `${actor ? `${actor}托人带话` : "有人托人带话"}，问「${currency}」还有没有富余，愿意拿手里的东西换。`
+        : "",
   },
   {
     id: "r4",
     kind: "trouble",
     label: "局势·资源",
-    build: ({ currency }) => (currency ? `「${currency}」走了新的门路，管这件事的人换了一种算法，老规矩不再算数。` : ""),
+    build: ({ currency, actor }) =>
+      currency
+        ? `「${currency}」走了新的门路，${actor ? `${actor}那头` : "经手这件事的人"}换了一种算法，老规矩不再算数。`
+        : "",
   },
   {
     id: "p1",
     kind: "daily",
     label: "局势·压力",
-    build: ({ tightest }) => (tightest ? `「${tightest}」这条压力缓了一点，靠它吃饭的人敢多做半步打算。` : ""),
+    build: ({ tightest, actor }) =>
+      tightest
+        ? `「${tightest}」这条压力缓了一点，${actor ? `${actor}趁机多做了半步打算` : "靠它吃饭的人敢多做半步打算"}。`
+        : "",
   },
   {
     id: "p2",
     kind: "trouble",
     label: "局势·压力",
-    build: ({ tightest }) => (tightest ? `「${tightest}」又压紧一层，最先受影响的不是主角，而是靠它吃饭的那几个人。` : ""),
+    build: ({ tightest, actor }) =>
+      tightest
+        ? `「${tightest}」又压紧一层，最先受影响的不是主角，而是${actor ? `${actor}` : "牵连其中的几个人"}。`
+        : "",
   },
   {
     id: "p3",
     kind: "daily",
     label: "局势·压力",
-    build: ({ tightest }) => (tightest ? `一阵闲话把「${tightest}」推到台面上，大家只是抱怨，还没人真的动手。` : ""),
+    build: ({ tightest, actor }) =>
+      tightest
+        ? `一阵风声把「${tightest}」推到台面上，${actor ? `${actor}只是试探了一句` : "大家只是议论"}，还没人真的动手。`
+        : "",
   },
   {
     id: "p4",
     kind: "trouble",
     label: "局势·压力",
-    build: ({ tightest }) => (tightest ? `「${tightest}」的风声传到了不该听的人耳朵里，有人开始打听是谁先说的。` : ""),
+    build: ({ tightest, actor }) =>
+      tightest
+        ? `「${tightest}」的风声传到了不该听的人耳朵里，${actor ? `${actor}开始` : "有人开始"}打听是谁先走漏的。`
+        : "",
   },
   {
     id: "c1",
     kind: "daily",
     label: "局势·筹码",
-    build: ({ chip }) => (chip ? `「${chip}」被摆上了台面，有人随口问了一句价。` : ""),
+    build: ({ chip, actor }) =>
+      chip ? `「${chip}」被摆上了台面，${actor ? `${actor}随口问了一句价` : "有人随口问了一句价"}。` : "",
   },
   {
     id: "c2",
     kind: "trouble",
     label: "局势·筹码",
-    build: ({ chip }) => (chip ? `「${chip}」被摆上了台面，有人在试探谁愿意接——接的人要付出代价，不接的人会被记一笔。` : ""),
+    build: ({ chip, actor }) =>
+      chip
+        ? `「${chip}」被摆上了台面，${actor ? `${actor}在试探` : "有人在试探"}谁愿意接——接的人要付出代价，不接的人会被记一笔。`
+        : "",
   },
   {
     id: "c3",
     kind: "daily",
     label: "局势·筹码",
-    build: ({ chip }) => (chip ? `「${chip}」有了第二个说法，两个人各说各的，旁边的人只当闲话听。` : ""),
+    build: ({ chip, actor }) =>
+      chip
+        ? `「${chip}」有了第二个说法，${actor ? `${actor}和旁人各说各的` : "两边各说各的"}，旁观的人只当传闻听。`
+        : "",
   },
   {
     id: "c4",
     kind: "trouble",
     label: "局势·筹码",
-    build: ({ chip }) => (chip ? `「${chip}」的消息走漏了，原本只是护着它的那家人，现在要提防别人先动手。` : ""),
+    build: ({ chip, actor }) =>
+      chip
+        ? `「${chip}」的消息走漏了，${actor ? `原本护着它的${actor}` : "原本护着它的一方"}，现在要提防别人先动手。`
+        : "",
   },
 ];
 
@@ -212,6 +248,8 @@ export interface PickWorldEventInput {
   recentText?: string;
   /** 人物表里的议程 */
   agenda?: WorldAgenda[];
+  /** 可用角色人名池（人物表 / 角色卡），用于把局势和规则书事件落到具体人身上 */
+  actors?: string[];
   stage?: StageState | null;
   book?: { name?: string; entries: WorldBookEntry[] } | null;
   rng?: () => number;
@@ -238,11 +276,12 @@ export interface WorldEventResult {
 
 const avoid = (name: string | undefined, avoidNames: readonly string[]) => !!name && avoidNames.includes(name);
 
-function stageContext(stage: StageState | null | undefined) {
+function stageContext(stage: StageState | null | undefined, actor?: string) {
   return {
     currency: (stage?.currency ?? "").trim(),
     tightest: (stage?.pressureNotes?.[0] ?? "").trim(),
     chip: (stage?.chips?.[0] ?? "").trim(),
+    actor: (actor ?? "").trim() || undefined,
   };
 }
 
@@ -251,6 +290,7 @@ function pickStageTemplate(
   phase: Phase,
   stage: StageState,
   rng: () => number,
+  actor?: string,
 ): { template: StageEventTemplate; text: string } | null {
   const allowed = STAGE_TEMPLATES.filter((t) => (phase === "familiar" ? t.kind === "daily" : true));
   let unused = allowed.filter((t) => !state.stageUsed.includes(t.id));
@@ -259,7 +299,7 @@ function pickStageTemplate(
     state.stageUsed = [];
     unused = allowed;
   }
-  const ctx = stageContext(stage);
+  const ctx = stageContext(stage, actor);
   for (const template of shuffle(unused, rng)) {
     const text = template.build(ctx);
     if (text) return { template, text };
@@ -388,7 +428,7 @@ export function pickWorldEvent(input: PickWorldEventInput): WorldEventResult {
 function decideWorldEvent(input: PickWorldEventInput): WorldEventResult {
   const turn = Math.max(1, Math.round(input.turn));
   const phase = input.phase;
-  const rng = input.rng ?? Math.random;
+  const rng = input.rng ?? secureFloat;
   const state = normalizePacing(input.state, { volume: input.state?.volume ?? 1, hooks: input.state?.hooks ?? [] });
   // 熟悉阶段的空档：距上次事件（没有事件就按开局算起）已经过了几轮
   const idle = state.lastEventTurn > 0 ? Math.max(0, turn - state.lastEventTurn) : turn;
@@ -452,10 +492,14 @@ function decideWorldEvent(input: PickWorldEventInput): WorldEventResult {
   if (!source) {
     const stage = input.stage ?? null;
     const entries = eligibleEntries(input.book);
+    const actorPool = (input.actors ?? [])
+      .map((n) => n.trim())
+      .filter((n) => n && !avoid(n, avoidNames));
+    const actor = actorPool.length > 0 ? shuffle(actorPool, rng)[0] : undefined;
     const stageFirst = state.lastSource !== "stage";
     const tryStage = () => {
       if (!stage) return false;
-      const hit = pickStageTemplate(state, phase, stage, rng);
+      const hit = pickStageTemplate(state, phase, stage, rng, actor);
       if (!hit) return false;
       kind = hit.template.kind;
       line = `【${hit.template.label}】${hit.text}`;
@@ -472,9 +516,11 @@ function decideWorldEvent(input: PickWorldEventInput): WorldEventResult {
       // R35：写成「身边冒出一件和它有关的小事」，不把设定原文当事件；
       // 抽中的条目也记进「熟悉阶段铺过」的名单，两边不再撞车。
       const content = (entry.content ?? "").trim().replace(/\s+/g, " ").slice(0, 120);
+      const actorHook =
+        actor && !entry.title.includes(actor) ? `可由${actor}带出或牵涉其中。` : "";
       line =
         `【规则书·${entry.category ? `${entry.category}·` : ""}${entry.title}】这一段身边冒出一件和它有关的小事` +
-        `（一个消息、一点麻烦，或者有人来问）。相关设定：${content}`;
+        `（一个消息、一点麻烦，或者有人来问）。${actorHook}相关设定：${content}`;
       state.usedWorldEntryIds = [...state.usedWorldEntryIds, entry.id].slice(-200);
       source = "book";
       return true;

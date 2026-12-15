@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { getTropeById } from "@/lib/popularTropes";
-import { getTopicSchemesByAudience, type TopicScheme } from "@/lib/topicSchemes";
+import { getTopicSchemesByAudience, resolveTopicWorldBookId, type TopicScheme } from "@/lib/topicSchemes";
 import { getWorldFoundation, worldFoundationLabel } from "@/lib/worldFoundations";
 import { useUIStore } from "@/stores/uiStore";
 import { useWorldStore } from "@/stores/worldStore";
@@ -35,6 +35,8 @@ export function TopicSelect() {
   const gridRef = useRef<HTMLDivElement | null>(null);
   const contractTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const scrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const rollHitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [rollingHitId, setRollingHitId] = useState<string | null>(null);
   const flipPosRef = useRef<{ x: number; y: number } | null>(null);
   const [audienceFilter, setAudienceFilter] = useState<"all" | "male" | "female" | "custom">("all");
   const topics = audienceFilter === "custom" ? [] : getTopicSchemesByAudience(audienceFilter);
@@ -149,11 +151,10 @@ export function TopicSelect() {
     setSelected(topic.id);
     setSelectedBase(worldBaseId);
     setOnboardingAudience(audienceFilter === "custom" ? "all" : audienceFilter);
-    // 规则书解析：默认底座用题材书（优先）→ 底座书兜底；切到扩展底座时用该底座书
+    // 规则书解析：专项底座书 > 默认底座题材书 > 底座通用书
     const foundation = getWorldFoundation(worldBaseId);
-    const baseBookId = foundation.builtinBookId;
     const bookId =
-      (worldBaseId === topic.worldBaseId ? topic.worldBookId ?? baseBookId : baseBookId) ||
+      resolveTopicWorldBookId(topic, worldBaseId) ||
       books.find((b) => b.id === worldBaseId || b.theme === worldBaseId)?.id;
     const selectedBook = bookId ? books.find((b) => b.id === bookId) || null : null;
     const mainEntry = pickMainEntries(selectedBook)[0] || null;
@@ -278,15 +279,21 @@ export function TopicSelect() {
   };
 
   const randomTopic = () => {
-    const pool = topics.length > 0 ? topics : getTopicSchemesByAudience("all");
+    const rawPool = topics.length > 0 ? topics : getTopicSchemesByAudience("all");
+    const pool = rawPool.length >= 2 && selected ? rawPool.filter((t) => t.id !== selected) : rawPool;
     const topic = pool[Math.floor(Math.random() * pool.length)];
+    if (rollHitTimerRef.current) clearTimeout(rollHitTimerRef.current);
     if (contractTimerRef.current) clearTimeout(contractTimerRef.current);
     setContracted(false);
     setHideOthers(false);
     setSorted(false);
     setSortedTopicId(null);
     setLabelLock(false);
-    if (topic) void chooseTopic(topic);
+    if (topic) {
+      setRollingHitId(topic.id);
+      rollHitTimerRef.current = setTimeout(() => setRollingHitId(null), 380);
+      void chooseTopic(topic);
+    }
   };
 
   const confirmTopic = () => {
@@ -422,6 +429,7 @@ export function TopicSelect() {
           return (
             <div
               key={topic.id}
+              data-roll-hit={rollingHitId === topic.id ? "true" : undefined}
               data-topic={topic.id}
               ref={isSelectedCard ? selectedCardRef : undefined}
               className={`seed-card ${isSelectedCard ? "seed-card--selected" : ""} ${hidden ? "seed-card--collapsed" : ""} ${labelLock && isSelectedCard ? "seed-card--locked" : ""}`}

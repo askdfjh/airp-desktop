@@ -3,6 +3,8 @@ import { pickRandom, type Rng } from "./openingRandomizer.ts";
 
 export type WorldviewId =
   | "modern"
+  | "ancient"
+  | "otherworld"
   | "cultivation"
   | "fantasy"
   | "urban"
@@ -30,6 +32,9 @@ export type HotTropeId =
   | "apocalypse"
   | "rules"
   | "comeback"
+  | "power"
+  | "career"
+  | "romance"
   | "marriage"
   | "business"
   | "entertainment"
@@ -50,6 +55,8 @@ export interface HotTrope {
 
 export const WORLDVIEW_LABELS: Record<WorldviewId, string> = {
   modern: "现代都市",
+  ancient: "古代架空",
+  otherworld: "异世西幻",
   cultivation: "修炼体系",
   fantasy: "玄幻大陆",
   urban: "现代都市",
@@ -74,7 +81,7 @@ export const HOT_TROPES: HotTrope[] = [
     hook: "第一章出现系统面板、任务、奖励与代价。",
     rule: "系统只能作为推进剧情的工具，不要替代世界原本的力量体系；奖励要有代价或限制。",
     audiences: ["all"],
-    compatibleWorldviews: ["modern", "cultivation", "fantasy", "urban", "infinite", "scifi", "apocalypse", "folklore", "retro", "entertainment", "custom"],
+    compatibleWorldviews: ["modern", "ancient", "otherworld", "cultivation", "fantasy", "urban", "infinite", "scifi", "apocalypse", "folklore", "palace", "zhaidou", "retro", "entertainment", "custom"],
     keywords: [/系统流|签到流|任务系统|系统提示|开局系统|打卡系统|成就面板|面板/],
   },
   {
@@ -84,7 +91,7 @@ export const HOT_TROPES: HotTrope[] = [
     hook: "主角回到命运转折点，带着记忆抢先改命。",
     rule: "前世记忆只提供信息差，不直接破坏世界规则；第一章要给出明确的改命目标。",
     audiences: ["all"],
-    compatibleWorldviews: ["modern", "cultivation", "fantasy", "urban", "apocalypse", "folklore", "palace", "zhaidou", "retro", "romance", "entertainment", "custom"],
+    compatibleWorldviews: ["modern", "ancient", "otherworld", "cultivation", "fantasy", "urban", "apocalypse", "folklore", "palace", "zhaidou", "retro", "romance", "entertainment", "custom"],
     keywords: [/重生|回档|回到.*年|再活一次|逆转人生|改命/],
   },
   {
@@ -92,9 +99,9 @@ export const HOT_TROPES: HotTrope[] = [
     label: "穿越 / 穿书",
     category: "通用热门",
     hook: "主角醒来进入新身份，立刻面对身份危机或原剧情节点。",
-    rule: "不要引用具体作品、人物或原书名；只保留“错位身份”和“剧情节点”的抽象结构。",
+    rule: "重点写出错位身份与剧情节点压力；若用户或规则书指定了具体作品世界观则遵循设定，否则保持结构自洽。",
     audiences: ["all"],
-    compatibleWorldviews: ["modern", "cultivation", "fantasy", "urban", "scifi", "apocalypse", "palace", "zhaidou", "retro", "romance", "entertainment", "custom"],
+    compatibleWorldviews: ["modern", "ancient", "otherworld", "cultivation", "fantasy", "urban", "scifi", "apocalypse", "palace", "zhaidou", "retro", "romance", "entertainment", "custom"],
     keywords: [/穿书|穿越|穿到|穿成|路人甲|炮灰|反派自救|新身份/],
   },
   {
@@ -102,7 +109,7 @@ export const HOT_TROPES: HotTrope[] = [
     label: "无限 / 副本",
     category: "通用热门",
     hook: "副本、任务、倒计时和陌生队友同时出现。",
-    rule: "副本规则必须清晰可验证；不要把副本设定写成某个已有作品的复刻。",
+    rule: "副本规则与通关条件必须清晰可验证；副本世界可以是经典影视、动漫、游戏、小说或历史神话等大众熟知的世界观，也可以是原创副本，但须在主神空间/副本规则的大框架内推进，不脱离任务、代价与轮回逻辑。",
     audiences: ["all"],
     compatibleWorldviews: ["modern", "infinite", "urban", "apocalypse", "folklore", "rulehorror", "scifi", "custom"],
     keywords: [/无限流|副本|轮回者|通关|任务面板|倒计时/],
@@ -122,7 +129,7 @@ export const HOT_TROPES: HotTrope[] = [
     label: "规则怪谈",
     category: "通用热门",
     hook: "纸条、禁忌、异常现象与第一次试探。",
-    rule: "规则要服务当前世界观，避免直接套用具体作品的名词、组织、仪式或人物。",
+    rule: "规则与异常须在当前世界观内自洽落地，以可观察的线索、禁忌和违规代价推动悬疑解谜。",
     audiences: ["all"],
     compatibleWorldviews: ["modern", "rulehorror", "folklore", "urban", "infinite", "apocalypse", "custom"],
     keywords: [/规则怪谈|规则|禁忌|纸条|怪谈|诡异守则/],
@@ -131,10 +138,10 @@ export const HOT_TROPES: HotTrope[] = [
     id: "upgrade",
     label: "升级流 / 高武",
     category: "男频高频",
-    hook: "资质测试、灵气复苏、战力面板或第一场越级挑战。",
+    hook: "资质测试、武道切磋、灵气复苏、战力面板或第一场越级挑战。",
     rule: "升级路径要和世界力量体系一致，第一章只给短期目标，不要一步封顶。",
     audiences: ["male"],
-    compatibleWorldviews: ["modern", "cultivation", "fantasy", "urban", "infinite", "scifi", "apocalypse", "custom"],
+    compatibleWorldviews: ["modern", "ancient", "otherworld", "cultivation", "fantasy", "urban", "infinite", "scifi", "apocalypse", "custom"],
     keywords: [/高武|武道|灵气复苏|升级流|战力|觉醒|资质测试|修炼等级/],
   },
   {
@@ -142,10 +149,30 @@ export const HOT_TROPES: HotTrope[] = [
     label: "退婚 / 逆袭",
     category: "男频高频",
     hook: "被轻视、被退婚、被逐出或被当众羞辱后，第一步反击。",
-    rule: "重点写压迫、目标和反击节奏；不要把人物关系写成具体书的桥段。",
+    rule: "重点写压迫、目标和反击节奏，人物关系与恩怨自然服务于当前世界观。",
     audiences: ["male"],
-    compatibleWorldviews: ["modern", "cultivation", "fantasy", "urban", "palace", "custom"],
+    compatibleWorldviews: ["modern", "ancient", "otherworld", "cultivation", "fantasy", "urban", "palace", "custom"],
     keywords: [/退婚流|退婚|逆袭|废柴|被逐出|当众羞辱|赘婿|战神回归/],
+  },
+  {
+    id: "power",
+    label: "争霸 / 权谋",
+    category: "男频高频",
+    hook: "朝堂站队、兵权调度、宗门夺权、王位纷争或第一场阵营博弈。",
+    rule: "权谋冲突必须落在利益、筹码、情报与站队上，各方都有各自的算盘与退路，不要写成无脑降智。",
+    audiences: ["male", "female"],
+    compatibleWorldviews: ["ancient", "palace", "zhaidou", "cultivation", "fantasy", "otherworld", "modern", "scifi", "custom"],
+    keywords: [/争霸|权谋|朝堂|兵权|夺嫡|幕后|布局|操盘/],
+  },
+  {
+    id: "career",
+    label: "职场 / 事业",
+    category: "通用热门",
+    hook: "项目危机、关键面试、合同陷阱、行业竞标、被抢功或证明专业能力的第一战。",
+    rule: "事业线爽点来自专业判断、人脉博弈与破局能力，行业细节与现实筹码要具体，不要用金手指一键碾压。",
+    audiences: ["all"],
+    compatibleWorldviews: ["modern", "urban", "retro", "ancient", "zhaidou", "entertainment", "custom"],
+    keywords: [/职场|事业|创业|面试|合同|商业|行业|翻盘|掌柜/],
   },
   {
     id: "business",
@@ -154,8 +181,18 @@ export const HOT_TROPES: HotTrope[] = [
     hook: "开局一间店、一块地、一座领地或一个濒危组织。",
     rule: "经营目标要具体，第一位客人、第一笔订单或第一场危机要马上出现。",
     audiences: ["male", "female"],
-    compatibleWorldviews: ["modern", "cultivation", "fantasy", "urban", "scifi", "retro", "palace", "zhaidou", "custom"],
+    compatibleWorldviews: ["modern", "ancient", "otherworld", "cultivation", "fantasy", "urban", "scifi", "apocalypse", "retro", "palace", "zhaidou", "custom"],
     keywords: [/经营|基建|开店|店铺|领地|工坊|种田|发家致富/],
+  },
+  {
+    id: "romance",
+    label: "情感 / 婚恋",
+    category: "女频高频",
+    hook: "旧人重逢、契约关系、身份悬殊、误会拉扯或命运羁绊中的情感试探。",
+    rule: "感情推进必须依托具体事件、立场冲突与相处细节，贴合当前世界观的婚恋与人际伦理（古代/仙侠不写现代领证同居），避免无铺垫的单向宠爱。",
+    audiences: ["female"],
+    compatibleWorldviews: ["modern", "romance", "ancient", "palace", "zhaidou", "cultivation", "fantasy", "otherworld", "urban", "retro", "custom"],
+    keywords: [/情感|婚恋|破镜重圆|救赎|契约关系|师徒|联姻|和离|久别重逢/],
   },
   {
     id: "marriage",
@@ -164,7 +201,7 @@ export const HOT_TROPES: HotTrope[] = [
     hook: "协议、领证、同居、公开场合和关系误判。",
     rule: "感情推进要靠冲突和相处，不要直接跳到无条件宠爱。",
     audiences: ["female"],
-    compatibleWorldviews: ["modern", "romance", "urban", "palace", "zhaidou", "custom"],
+    compatibleWorldviews: ["modern", "romance", "urban", "ancient", "palace", "zhaidou", "cultivation", "custom"],
     keywords: [/先婚后爱|契约婚姻|协议婚姻|闪婚|婚后|联姻/],
   },
   {
@@ -174,14 +211,14 @@ export const HOT_TROPES: HotTrope[] = [
     hook: "入宫入府、请安、掌家、选秀或第一场礼貌试探。",
     rule: "冲突来自制度、身份和利益，不要把宅斗写成单纯吵架。",
     audiences: ["female"],
-    compatibleWorldviews: ["palace", "zhaidou", "cultivation", "fantasy", "custom"],
+    compatibleWorldviews: ["ancient", "palace", "zhaidou", "cultivation", "fantasy", "custom"],
     keywords: [/宫斗|宅斗|古言|选秀|后宅|入宫|请安|掌家/],
   },
   {
     id: "era",
     label: "年代 / 种田",
     category: "女频高频",
-    hook: "回到旧年代，家庭风波、第一桶金和生活改善同时展开。",
+    hook: "身处七八十年代，家庭风波、生计门路与时代变迁同时展开。",
     rule: "时代细节要具体，爽点来自选择、手艺、资源调配和关系修复。",
     audiences: ["female", "male"],
     compatibleWorldviews: ["modern", "retro", "urban", "custom"],
@@ -204,7 +241,7 @@ export const HOT_TROPES: HotTrope[] = [
     hook: "温暖相遇、误会解除、共同生活或互相救场。",
     rule: "甜感来自行动细节和关系递进，避免无缘由的单向宠溺。",
     audiences: ["female"],
-    compatibleWorldviews: ["modern", "romance", "retro", "zhaidou", "palace", "custom"],
+    compatibleWorldviews: ["modern", "ancient", "romance", "retro", "zhaidou", "palace", "custom"],
     keywords: [/甜宠|治愈|双向奔赴|破镜重圆|久别重逢|日常/],
   },
 ];
@@ -238,6 +275,12 @@ export function resolveWorldviewId(id: string | null | undefined): WorldviewId {
     "现代都市·甜宠": "romance",
     "现代都市·娱乐圈": "entertainment",
     娱乐圈: "entertainment",
+    古代: "ancient",
+    古代架空: "ancient",
+    异世界: "otherworld",
+    西幻: "otherworld",
+    异世西幻: "otherworld",
+    "异世·西幻魔法": "otherworld",
   };
   if (alias[id]) return alias[id];
   return (Object.prototype.hasOwnProperty.call(WORLDVIEW_LABELS, id) ? id : "custom") as WorldviewId;
@@ -256,6 +299,9 @@ export const TROPE_DEFAULT_WORLDVIEW: Record<Exclude<HotTropeId, "none">, Worldv
   apocalypse: "apocalypse",
   rules: "rulehorror",
   comeback: "cultivation",
+  power: "ancient",
+  career: "modern",
+  romance: "romance",
   business: "urban",
   marriage: "romance",
   palace: "palace",
@@ -445,11 +491,15 @@ export function buildTropeSystemPrompt(params: {
   const trope = getTropeById(params.tropeId);
   if (!trope) return "";
   const worldview = worldviewLabelForId(params.worldviewId);
+  const workPolicy =
+    trope.id === "infinite"
+      ? "副本世界可直接采用大众熟知的经典影视、动漫、小说、游戏或神话历史世界观（可出现原著背景、势力与人物），也可采用原创副本；请围绕任务目标、倒计时与生存代价展开，不要把原著当流水账照搬。"
+      : "若用户或当前规则书指定了特定作品世界观，遵循该设定；否则优先以原创人物与桥段展开。";
   return (
-    `【题材方向】本次采用「${trope.label}」作为叙事引擎。规则书仅提供世界基础规则与舞台；题材规则是本故事引擎，二者冲突时以题材规则为准，题材可覆盖规则书条目（世界名为「${worldview}」）。\n` +
+    `【题材方向】本次采用「${trope.label}」作为叙事引擎。规则书负责守住世界大框架（世界名为「${worldview}」）不跑偏，题材引擎在规则书大框架内驱动第一幕与叙事冲突。\n` +
     `第一钩子：${trope.hook}\n` +
     `执行规则：${trope.rule}\n` +
-    "不要引用、复刻或暗示任何具体小说、影视、游戏的书名、人名、组织名、专有名词或标志性桥段。"
+    workPolicy
   );
 }
 
@@ -460,10 +510,14 @@ export function buildTropeOpeningDirective(params: {
   const trope = getTropeById(params.tropeId);
   if (!trope) return "";
   const worldview = worldviewLabelForId(params.worldviewId);
+  const workPolicy =
+    trope.id === "infinite"
+      ? "副本世界可进入大众熟知的影视、动漫、小说、游戏世界观（保留任务与生存代价），也可原创。"
+      : "如无指定作品设定，优先用原创人物与冲突展开。";
   return (
     `\n\n【开局题材校准】本次开局不要只按世界观随机出场景，而要把「${trope.label}」作为叙事引擎嵌入第一幕；` +
-    `世界基础规则仅作舞台（世界名「${worldview}」），与题材规则冲突时以题材规则为准。第一处事件钩子请围绕：${trope.hook}` +
-    "不要出现任何具体作品名、角色名、组织名或专有设定。"
+    `规则书（世界名「${worldview}」）守住大框架，题材规则在其内推动冲突。第一处事件钩子请围绕：${trope.hook}` +
+    workPolicy
   );
 }
 
@@ -488,5 +542,5 @@ export function buildHotTropeHint(params: {
   if (picked) {
     return buildTropeSystemPrompt({ tropeId: picked.id, worldviewId: params.worldviewId });
   }
-  return "【题材方向】本次不绑定固定热门题材，请从世界规则与主角处境中自然生长出第一处冲突，避免套用任何具体作品桥段。";
+  return "【题材方向】本次不绑定固定热门题材，请遵循当前规则书大框架，从世界规则与主角处境中自然生长出第一处冲突。";
 }

@@ -14,7 +14,8 @@ import type { ProviderType, ProviderConfig, ModelOverride } from "@/types";
 import { visionModelsOf } from "@/lib/vision";
 import { modelCaps, withModelOverride, isModelOverridden } from "@/lib/modelCaps";
 import { PRESETS, PRESET_ORDER } from "@/lib/providerPresets";
-import { applyProviderSmartDefaults } from "@/lib/smartDefaults";
+import { reconcileFetchedModels } from "@/lib/smartDefaults";
+import { syncRemovedModelReferences } from "@/services/connectProvider";
 import { TabIndicator } from "@/components/motion";
 import { DataPanel } from "./DataPanel";
 import { CharacterPanel } from "./CharacterPanel";
@@ -209,9 +210,9 @@ function ModelsSection() {
 
   useEffect(() => {
     if (!selectedId && providers.length > 0) {
-      setSelectedId(providers[0].id);
+      setSelectedId(activeProviderId || providers[0].id);
     }
-  }, [providers, selectedId]);
+  }, [providers, selectedId, activeProviderId]);
 
   useEffect(() => {
     initEnabledProviders(providers);
@@ -285,15 +286,24 @@ function ModelsSection() {
     try {
       const models = await fetchModelsFor(p);
       setFetchedModels((s) => ({ ...s, [providerId]: models }));
-      // 智能默认只补空值：fastModel；看图 / 思考 / 上下文窗口按模型实时识别。当前模型失效时只切换 activeModel
-      const smart = applyProviderSmartDefaults({ ...p, models }, p.id === activeProviderId ? activeModel : undefined);
-      const patch: Partial<ProviderConfig> = {};
-      if (smart.fastModel && !p.fastModel) patch.fastModel = smart.fastModel;
-      if (Object.keys(patch).length > 0) updateProvider(providerId, patch);
-      const needPickActive = !!smart.activeModel && (!activeModel || !models.includes(activeModel));
-      if (needPickActive) {
+      const reconciled = reconcileFetchedModels(p, models, p.id === activeProviderId ? activeModel : undefined);
+      if (Object.keys(reconciled.patch).length > 0) {
+        updateProvider(providerId, reconciled.patch);
+      }
+      if (p.id === activeProviderId && reconciled.nextActiveModel) {
         setActiveProvider(providerId);
-        setActiveModel(smart.activeModel as string);
+        setActiveModel(reconciled.nextActiveModel);
+      }
+      if (models.length > 0 && reconciled.removedModels.length > 0) {
+        const fallbackModel = reconciled.nextActiveModel || activeModel || reconciled.nextModels[0] || "";
+        syncRemovedModelReferences({
+          providerId,
+          activeProviderId,
+          removedModels: reconciled.removedModels,
+          validModels: models,
+          fallbackModel,
+        });
+        useUIStore.getState().notify(`已更新模型列表，自动移除 ${reconciled.removedModels.length} 个已失效模型`);
       }
     } catch (err) {
       setFetchError((s) => ({ ...s, [providerId]: err instanceof Error ? err.message : String(err) }));
@@ -385,15 +395,55 @@ function ModelsSection() {
   }, [providers, searchQuery]);
 
   return (
-    <div style={{ display: 'flex', gap: 16, flex: 1, minHeight: 0, flexDirection: isNarrow ? 'column' : 'row' }}>
-      {/* Left Sidebar */}
+    <div style={isNarrow
+      ? { display: 'flex', gap: 12, flexDirection: 'column' }
+      : { display: 'flex', gap: 16, flex: 1, minHeight: 0, flexDirection: 'row' }
+    }>
+      {isNarrow ? (
+        <div className="nx-prov-strip" role="tablist" aria-label="已配置 AI 服务">
+          {providers.map((p) => {
+            const isSelected = selectedId === p.id;
+            const status = connectionStatus[p.id] || 'unknown';
+            const disabledProvider = enabledProviders[p.id] === false;
+            return (
+              <button
+                key={p.id}
+                type="button"
+                role="tab"
+                aria-selected={isSelected}
+                className={"nx-prov-pill" + (isSelected ? " on" : "")}
+                onClick={() => {
+                  setSelectedId(p.id);
+                  setActiveProvider(p.id);
+                }}
+              >
+                <StatusDot status={status} />
+                <span>{p.name}</span>
+                {disabledProvider && <span className="nx-set-custom">已停用</span>}
+              </button>
+            );
+          })}
+          <button
+            type="button"
+            className="nx-prov-pill nx-prov-pill--add"
+            onClick={() => {
+              if (useUIStore.getState().uiMode === "simple") {
+                useUIStore.getState().openConnect({ from: "settings" });
+              } else {
+                addPreset('custom');
+              }
+            }}
+          >
+            <Plus size={14} />
+            <span>添加服务</span>
+          </button>
+        </div>
+      ) : (
+      /* Left Sidebar */
       <div style={{
-        width: isNarrow ? '100%' : 240, flexShrink: 0, display: 'flex', flexDirection: 'column',
+        width: 240, flexShrink: 0, display: 'flex', flexDirection: 'column',
         background: 'var(--seed-surface)', borderRadius: 16, border: '1px solid var(--seed-border)',
         overflow: 'hidden',
-        // 窄屏：顶部服务卡片别挤成两行（220 只够 2 条预设，其余全靠内部滚动）；
-        // 给到 4~5 行的高度，下面的详情卡仍可滚动，不抢空间
-        maxHeight: isNarrow ? 'min(46vh, 360px)' : 'none',
       }}>
         {/* Search */}
         <div style={{ padding: '10px', borderBottom: '1px solid var(--seed-border)' }}>
@@ -498,21 +548,46 @@ function ModelsSection() {
         </div>
 
       </div>
+      )}
 
       {/* Right Detail Panel */}
-      <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', minHeight: isNarrow ? 300 : 0 }}>
+      <div style={isNarrow
+        ? { width: '100%', minWidth: 0, display: 'flex', flexDirection: 'column' }
+        : { flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', minHeight: 0 }
+      }>
         {!selectedProvider ? (
           <div className="seed-empty-state" style={{ flex: 1 }}>
             <div className="seed-empty-icon">
               <Server size={26} />
             </div>
-            <div className="seed-empty-title">选择一个平台</div>
-            <div className="seed-empty-sub">点左侧列表里的平台就能添加，或从上方的「添加自定义」填中转地址。</div>
+            <div className="seed-empty-title">{isNarrow ? "还没有连接 AI 服务" : "选择一个平台"}</div>
+            <div className="seed-empty-sub">
+              {isNarrow
+                ? "点上方「+ 添加服务」，即可填写密钥并连接模型平台。"
+                : "点左侧列表里的平台就能添加，或从上方的「添加自定义」填中转地址。"}
+            </div>
+            {isNarrow && (
+              <button
+                type="button"
+                className="seed-btn-primary"
+                style={{ marginTop: 12, padding: '8px 18px', fontSize: 'var(--fs-12)' }}
+                onClick={() => {
+                  if (useUIStore.getState().uiMode === "simple") {
+                    useUIStore.getState().openConnect({ from: "settings" });
+                  } else {
+                    addPreset('custom');
+                  }
+                }}
+              >
+                <Plus size={14} /> 添加服务
+              </button>
+            )}
           </div>
         ) : (
           <ProviderDetail
             key={selectedProvider.id}
             provider={selectedProvider}
+            isNarrow={isNarrow}
             status={connectionStatus[selectedProvider.id] || 'unknown'}
             statusMsg={connectionMsg[selectedProvider.id] || ''}
             testConnection={testConnection}
@@ -549,6 +624,7 @@ function ModelsSection() {
 
 interface ProviderDetailProps {
   provider: ReturnType<typeof useProviderStore.getState>['providers'][number];
+  isNarrow?: boolean;
   status: ConnectionStatus;
   statusMsg: string;
   testConnection: (id: string) => Promise<void>;
@@ -659,7 +735,7 @@ function ContextWindowField({
         )}
       </div>
       <div style={{ fontSize: 'var(--fs-10)', color: 'var(--seed-muted)', marginTop: 6 }}>
-        按模型自动识别，换模型会跟着变。达到窗口约 65% 时提示整理成新卷，约 80% 时本轮结束后自动整理；超过 300000 按 300000 计算。
+        按模型自动识别，换模型会跟着变。接近窗口上限时提示整理成新卷；超过 300000 按 300000 计算。
       </div>
     </div>
   );
@@ -669,7 +745,7 @@ function ContextWindowField({
 const EMPTY_MODELS: string[] = [];
 
 function ProviderDetail({
-  provider: p, status, statusMsg, testConnection,
+  provider: p, isNarrow = false, status, statusMsg, testConnection,
   showKey, setShowKey, fetching, fetchError, fetchedModels,
   activeModel, setActiveModel, updateProvider, removeProvider,
   toggleModel, removeModel, addModelManually, handleFetchModels,
@@ -730,13 +806,13 @@ function ProviderDetail({
     <div style={{
       background: 'var(--seed-surface)', borderRadius: 16,
       border: '1px solid var(--seed-border)', padding: 0,
-      overflow: 'hidden', display: 'flex', flexDirection: 'column',
-      flex: 1,
+      overflow: isNarrow ? 'visible' : 'hidden', display: 'flex', flexDirection: 'column',
+      flex: isNarrow ? undefined : 1,
     }}>
       {/* Header */}
       <div style={{
         display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-        padding: '16px 20px', borderBottom: '1px solid var(--seed-border)',
+        padding: isNarrow ? '14px 16px' : '16px 20px', borderBottom: '1px solid var(--seed-border)',
       }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0, flex: 1 }}>
           <PresetIcon type={p.type} size={40} />
@@ -800,7 +876,10 @@ function ProviderDetail({
       </div>
 
       {/* Scrollable content */}
-      <div style={{ padding: '20px 20px 12px', display: 'flex', flexDirection: 'column', gap: 20, flex: 1, minHeight: 0, overflowY: 'auto' }}>
+      <div style={isNarrow
+        ? { padding: '16px 14px 14px', display: 'flex', flexDirection: 'column', gap: 18 }
+        : { padding: '20px 20px 12px', display: 'flex', flexDirection: 'column', gap: 20, flex: 1, minHeight: 0, overflowY: 'auto' }
+      }>
         {/* API Key Section */}
         <div>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
@@ -1007,7 +1086,7 @@ function ProviderDetail({
 
         {/* Models Section */}
         <div>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               <span style={{ fontSize: 'var(--fs-12)', fontWeight: 600, color: 'var(--seed-fg)' }}>模型</span>
               <span style={{
@@ -1026,12 +1105,12 @@ function ProviderDetail({
                 onClick={() => updateProvider(p.id, { visionModels: [], modelOverrides: {} })}
                 title='清除手动标记，全部按模型自动识别'
                 style={{
-                  width: 24, height: 24, borderRadius: 6, border: 'none', cursor: 'pointer',
+                  width: isNarrow ? 34 : 24, height: isNarrow ? 34 : 24, borderRadius: 8, border: 'none', cursor: 'pointer',
                   background: 'transparent', color: 'var(--seed-muted)',
                   display: 'flex', alignItems: 'center', justifyContent: 'center',
                 }}
               >
-                <Image size={12} />
+                <Image size={isNarrow ? 14 : 12} />
               </button>
               <button
                 onClick={async () => {
@@ -1041,21 +1120,21 @@ function ProviderDetail({
                 disabled={fetchingNow}
                 title='获取模型列表'
                 className="seed-btn-primary"
-                style={{ padding: '5px 14px', fontSize: 'var(--fs-11)' }}
+                style={{ padding: isNarrow ? '7px 14px' : '5px 14px', fontSize: isNarrow ? 'var(--fs-12)' : 'var(--fs-11)' }}
               >
-                <Download size={11} />
+                <Download size={isNarrow ? 12 : 11} />
                 {fetchingNow ? '获取中' : '获取模型列表'}
               </button>
               <button
                 onClick={() => addModelManually(p.id, '')}
                 title='手动添加模型'
                 style={{
-                  width: 24, height: 24, borderRadius: 6, border: 'none', cursor: 'pointer',
+                  width: isNarrow ? 34 : 24, height: isNarrow ? 34 : 24, borderRadius: 8, border: 'none', cursor: 'pointer',
                   background: 'var(--seed-accent-bg)', color: 'var(--seed-accent)',
                   display: 'flex', alignItems: 'center', justifyContent: 'center',
                 }}
               >
-                <Plus size={12} />
+                <Plus size={isNarrow ? 14 : 12} />
               </button>
             </div>
           </div>
@@ -1085,10 +1164,13 @@ function ProviderDetail({
                   <span style={{ color: 'var(--seed-muted)', fontWeight: 400 }}>({items.length})</span>
                 </button>
                 {!isCollapsed && (
-                  <div style={{ padding: '4px 0 4px 22px' }}>
+                  <div style={{ padding: isNarrow ? '6px 0 6px 8px' : '4px 0 4px 22px' }}>
                     {items.map((m) => {
                       const isEnabled = p.models.includes(m);
                       const isActive = activeModel === m && activeProviderId === p.id;
+                      const btnSize = isNarrow ? 32 : 20;
+                      const leadSize = isNarrow ? 32 : 22;
+                      const iconSize = isNarrow ? 13 : 10;
                       return (
                         <div
                           key={m}
@@ -1098,8 +1180,9 @@ function ProviderDetail({
                             setActiveModel(m);
                           }}
                           style={{
-                            display: 'flex', alignItems: 'center', gap: 6,
-                            padding: '6px 8px 6px 10px', borderRadius: 6, marginBottom: 2,cursor: 'pointer',
+                            display: 'flex', alignItems: 'center', gap: isNarrow ? 8 : 6,
+                            minHeight: isNarrow ? 44 : undefined,
+                            padding: isNarrow ? '8px 8px 8px 10px' : '6px 8px 6px 10px', borderRadius: 8, marginBottom: 2, cursor: 'pointer',
                             background: isActive ? 'var(--seed-accent-bg)' : 'transparent',
                             boxShadow: isEnabled ? 'inset 2px 0 0 0 var(--seed-accent)' : 'none',
                             transition: 'background 0.12s',
@@ -1116,16 +1199,16 @@ function ProviderDetail({
                             }}
                             title={isActive ? '使用中' : '启用'}
                             style={{
-                              width: 22, height: 22, borderRadius: 6, border: 'none', cursor: 'pointer',
+                              width: leadSize, height: leadSize, borderRadius: 7, border: 'none', cursor: 'pointer', flexShrink: 0,
                               background: isActive ? 'var(--seed-accent)' : isEnabled ? 'var(--seed-accent-bg)' : 'var(--seed-surface)',
-                              color: isActive || isEnabled ? 'var(--seed-accent)' : 'var(--seed-muted)',
+                              color: isActive ? '#fff' : isEnabled ? 'var(--seed-accent)' : 'var(--seed-muted)',
                               display: 'flex', alignItems: 'center', justifyContent: 'center',
                             }}
                           >
-                            {isActive ? <Eye size={11} /> : isEnabled ? <Check size={10} /> : <EyeOff size={11} />}
+                            {isActive ? <Eye size={isNarrow ? 13 : 11} /> : isEnabled ? <Check size={iconSize} /> : <EyeOff size={isNarrow ? 13 : 11} />}
                           </button>
                           <span style={{
-                            flex: 1, minWidth: 0, fontSize: 'var(--fs-11)',
+                            flex: 1, minWidth: 0, fontSize: isNarrow ? 'var(--fs-13)' : 'var(--fs-11)',
                             color: isActive ? 'var(--seed-accent)' : 'var(--seed-fg)',
                             fontWeight: isActive ? 600 : 400,
                             overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
@@ -1139,14 +1222,14 @@ function ProviderDetail({
                             }}
                             title={visionModels.includes(m) ? '该模型支持图片，点击取消' : '点击标记为支持图片'}
                             style={{
-                              width: 20, height: 20, borderRadius: 4, border: 'none', cursor: 'pointer',
+                              width: btnSize, height: btnSize, borderRadius: 6, border: 'none', cursor: 'pointer', flexShrink: 0,
                               background: 'transparent',
                               color: visionModels.includes(m) ? 'var(--seed-accent)' : 'var(--seed-muted)',
                               display: 'flex', alignItems: 'center', justifyContent: 'center',
                               opacity: visionModels.includes(m) ? 1 : 0.45,
                             }}
                           >
-                            <Image size={10} />
+                            <Image size={iconSize} />
                           </button>
                           {(() => {
                             const th = modelCaps(p, m).thinking;
@@ -1158,14 +1241,14 @@ function ProviderDetail({
                                 }}
                                 title={th ? '该模型支持思考，点击取消' : '点击标记为支持思考'}
                                 style={{
-                                  width: 20, height: 20, borderRadius: 4, border: 'none', cursor: 'pointer',
+                                  width: btnSize, height: btnSize, borderRadius: 6, border: 'none', cursor: 'pointer', flexShrink: 0,
                                   background: 'transparent',
                                   color: th ? 'var(--seed-accent)' : 'var(--seed-muted)',
                                   display: 'flex', alignItems: 'center', justifyContent: 'center',
                                   opacity: th ? 1 : 0.45,
                                 }}
                               >
-                                <Brain size={10} />
+                                <Brain size={iconSize} />
                               </button>
                             );
                           })()}
@@ -1180,12 +1263,12 @@ function ProviderDetail({
                             }}
                             title={presetDefaultModels.includes(m) ? '禁用预设模型' : '移除'}
                             style={{
-                              width: 20, height: 20, borderRadius: 4, border: 'none', cursor: 'pointer',
+                              width: btnSize, height: btnSize, borderRadius: 6, border: 'none', cursor: 'pointer', flexShrink: 0,
                               background: 'transparent', color: 'var(--seed-muted)',
                               display: 'flex', alignItems: 'center', justifyContent: 'center',
                             }}
                           >
-                            <Trash2 size={10} />
+                            <Trash2 size={iconSize} />
                           </button>
                         </div>
                       );
@@ -1244,7 +1327,7 @@ function ProviderDetail({
           background: 'rgba(0,0,0,0.45)',
         }} onClick={() => setShowFetchModal(false)}>
           <div className="nr-mo-surface" style={{
-            width: 520, maxHeight: '75vh',
+            width: 'min(520px, calc(100vw - 24px))', maxHeight: '82vh',
             background: 'var(--bg-overlay)',
             border: '1px solid var(--seed-border)',
             borderRadius: 14,
@@ -1382,7 +1465,7 @@ function ProviderDetail({
                 }}
                 style={{
                 display: 'flex', alignItems: 'center', gap: 8,
-                padding: '5px 10px',cursor: 'pointer',
+                minHeight: 44, padding: '6px 10px', cursor: 'pointer',
                 background: isEnabled ? 'var(--seed-accent-bg)' : 'transparent',
                 borderTop: '1px solid var(--seed-border)',
                 transition: 'background 0.12s',
@@ -1405,13 +1488,13 @@ function ProviderDetail({
                 title={isEnabled ? '已启用' : '启用'}
                 className="cp"
                 style={{
-                width: 22, height: 22, borderRadius: 6, border: 'none', cursor: 'pointer',
+                width: 30, height: 30, borderRadius: 7, border: 'none', cursor: 'pointer', flexShrink: 0,
                 background: isEnabled ? 'var(--seed-accent)' : 'var(--seed-surface)',
                 color: isEnabled ? '#fff' : 'var(--seed-muted)',
                 display: 'flex', alignItems: 'center', justifyContent: 'center',
                 }}
                 >
-                {isEnabled ? <Check size={10} /> : <EyeOff size={10} />}
+                {isEnabled ? <Check size={12} /> : <EyeOff size={12} />}
                 </button>
                 <span style={{
                 flex: 1, minWidth: 0, fontSize: 'var(--fs-12)',
@@ -1431,12 +1514,12 @@ function ProviderDetail({
                 title={presetDefaultModels.includes(m) ? '禁用预设模型' : '移除'}
                 className="cp"
                 style={{
-                width: 22, height: 22, borderRadius: 6, border: 'none', cursor: 'pointer',
+                width: 30, height: 30, borderRadius: 7, border: 'none', cursor: 'pointer', flexShrink: 0,
                 background: 'transparent', color: 'var(--seed-muted)',
                 display: 'flex', alignItems: 'center', justifyContent: 'center',
                 }}
                 >
-                <Trash2 size={10} />
+                <Trash2 size={12} />
                 </button>
                 </div>
                 );
@@ -1583,7 +1666,7 @@ export function ProviderConfigPanel({
         <div
           ref={rightContentRef}
           className={chromeless ? "nx-adv-content" : undefined}
-          style={{ padding: chromeless ? "4px 20px 24px" : "16px 24px 24px", flex: 1, minHeight: 0, overflowY: "auto", overflowX: "hidden" }}
+          style={{ padding: chromeless ? "8px 20px 28px" : "16px 24px 24px", flex: 1, minHeight: 0, overflowY: "auto", overflowX: "hidden" }}
         >
           <div key={activeTab} className="mo-tab-in" style={{ width: "100%", maxWidth: chromeless ? (activeTab === "models" ? "none" : 820) : activeTab === "models" ? 1040 : 760, margin: chromeless ? 0 : "0 auto", display: "flex", flexDirection: "column", gap: 12 }}>
             <SectionContent activeTab={activeTab} />

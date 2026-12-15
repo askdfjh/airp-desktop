@@ -2,7 +2,7 @@
 // 模型调用由调用方注入，便于测试与切换供应商。
 
 import type { CharacterCard } from "@/types";
-import { buildCardPrompt, parseCardResponse, toCharacterCard, type CardDraft } from "./cardPrompt.ts";
+import { buildCardPrompt, parseCardResponse, toCharacterCard, type CardDraft, type StoryCardContext } from "./cardPrompt.ts";
 import type { SessionDraw } from "./draw.ts";
 
 export interface GenerateCastOptions {
@@ -10,6 +10,7 @@ export interface GenerateCastOptions {
   /** 注入的模型调用：返回原始文本 */
   complete: (system: string, user: string) => Promise<string>;
   worldBookId?: string | null;
+  context?: StoryCardContext;
   attempts?: number;
 }
 
@@ -21,9 +22,9 @@ export interface GenerateCastResult {
 }
 
 export async function generateCastCards(options: GenerateCastOptions): Promise<GenerateCastResult> {
-  const { draw, complete, worldBookId = null } = options;
+  const { draw, complete, worldBookId = null, context } = options;
   const maxAttempts = Math.max(1, options.attempts ?? 2);
-  const prompt = buildCardPrompt(draw);
+  const prompt = buildCardPrompt(draw, undefined, context);
 
   let best: GenerateCastResult = { cards: [], drafts: [], errors: [], attempts: 0 };
   let lastError = "";

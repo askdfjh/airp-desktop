@@ -5,6 +5,7 @@
 import type { PeopleState, Person, PersonTier } from "@/types";
 import { pickArray, pickKey } from "./jsonPick.ts";
 import { isGenericName } from "./castWatch.ts";
+import { secureFloat } from "./randomness/openingCooldown.ts";
 
 export const TIERS: PersonTier[] = ["敌对", "厌恶", "戒备", "中立", "松动", "信任", "亲密"];
 
@@ -830,7 +831,7 @@ export function pickComplianceCard(
   people: readonly Person[],
   castNames: readonly string[],
   turn: number,
-  rand: () => number = Math.random,
+  rand: () => number = secureFloat,
 ): CompliancePick {
   const next = people.map((p) => ({ ...p }));
   for (const name of castNames) {
@@ -916,6 +917,77 @@ export function buildOnstageBlock(
     edgeLines.push(`${e.a} 与 ${e.b}：${e.label}${e.note ? `（${e.note}）` : ""}`);
     if (edgeLines.length >= 2) break;
   }
-  const rel = edgeLines.length > 0 ? `\n- ${edgeLines.join("；")}` : "";
+    const rel = edgeLines.length > 0 ? `\n- ${edgeLines.join("；")}` : "";
   return `【在场人物】\n${lines.join("\n")}${rel}`;
+}
+
+// ===== 合成角色同步进人物表 =====
+
+export interface CastSeedPerson {
+  name: string;
+  identity: string;
+  goal: string;
+  redLine: string;
+  refusalStyle: string;
+  slot?: string;
+}
+
+const DEFAULT_SEED_STEPS = ["试探口风", "施压逼人", "收网兑现"];
+
+/**
+ * 把后台合成的角色卡同步进人物表（PeopleState）：
+ * - 已存在的人物不覆盖已有字段或已锁字段，只补空白；
+ * - 新人物建档为尚未出场（firstTurn=0, lastSeenTurn=0），完整保留 want/redLine/refusal；
+ * - 优先为前 2 名核心驱动槽位（crisis/order）预置初始议程，若无则给首位有 goal 的角色挂 1 个议程。
+ */
+export function seedPeopleFromCast(
+  state: PeopleState,
+  drafts: readonly CastSeedPerson[],
+  _turn = 1,
+): PeopleState {
+  const dropped = new Set((state.dropped ?? []).map((n) => n.trim()).filter(Boolean));
+  const next = state.people.map((p) => ({ ...p }));
+  let agendaCount = next.filter((p) => !!p.agenda).length;
+  const hasCoreSlot = drafts.some((d) => d.slot === "crisis" || d.slot === "order");
+
+  const makeAgenda = (goal: string): Person["agenda"] => ({
+    goal: str(goal) || "推进自己的打算",
+    steps: [...DEFAULT_SEED_STEPS],
+    filled: 0,
+    lastMove: "",
+    lastMoveTurn: 0,
+    quiet: false,
+  });
+
+  for (const draft of drafts) {
+    const name = str(draft.name, 20);
+    if (!name || NOT_PERSON.has(name) || dropped.has(name)) continue;
+    const isCore = draft.slot === "crisis" || draft.slot === "order";
+    const wantAgenda = agendaCount < 2 && (hasCoreSlot ? isCore : !!str(draft.goal));
+    const existing = findPerson(next, name);
+    if (existing) {
+      const lockedIdentity = existing.locked?.includes("identity") ?? false;
+      if (!lockedIdentity && !existing.identity && draft.identity) existing.identity = str(draft.identity, MAX_IDENTITY);
+      if (!existing.want && draft.goal) existing.want = str(draft.goal);
+      if (!existing.redLine && draft.redLine) existing.redLine = str(draft.redLine);
+      if (!existing.refusal && draft.refusalStyle) existing.refusal = str(draft.refusalStyle);
+      if (!existing.agenda && wantAgenda && (existing.want || draft.goal)) {
+        existing.agenda = makeAgenda(existing.want || draft.goal);
+        agendaCount += 1;
+      }
+      continue;
+    }
+
+    const person = makePerson(name, 0, { identity: draft.identity });
+    person.want = str(draft.goal);
+    person.redLine = str(draft.redLine);
+    person.refusal = str(draft.refusalStyle);
+    if (wantAgenda && person.want) {
+      person.agenda = makeAgenda(person.want);
+      agendaCount += 1;
+    }
+    next.push(person);
+  }
+
+  return { ...state, people: next };
 }

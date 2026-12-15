@@ -1,14 +1,14 @@
 import { useState } from "react";
 import { useGenerationStore, BUILTIN_PRESETS } from "@/stores/generationStore";
 import { useUIStore } from "@/stores/uiStore";
-import { READER_FONT_OPTIONS } from "@/lib/simpleSettingsMap";
+import { REPLY_OPTIONS, STYLE_OPTIONS, styleStateOf } from "@/lib/simpleSettingsMap";
 import { RotateCcw } from "lucide-react";
 import type { GenerationPreset, PresetPromptBlock, PromptRole } from "@/types";
 import { defaultPromptInjection } from "@/lib/promptInjectionConfig";
 
 const SLIDER_STYLE: React.CSSProperties = {
-  flex: 1,
-  height: 20,
+  width: "100%",
+  height: 28,
   cursor: "pointer",
 };
 
@@ -25,8 +25,13 @@ function ParamSlider({
 }) {
   const fillPct = max > min ? ((value - min) / (max - min)) * 100 : 0;
   return (
-    <div className="seed-param-row" style={{ display: "flex", alignItems: "center", gap: 12 }}>
-      <span style={{ width: 96, flexShrink: 0, fontSize: 12, color: "var(--seed-muted)" }}>{label}</span>
+    <div className="seed-param-row" style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+        <span style={{ fontSize: 13, color: "var(--seed-muted)" }}>{label}</span>
+        <span style={{ fontSize: 13, fontWeight: 600, color: "var(--seed-fg)", fontVariantNumeric: "tabular-nums" }}>
+          {format ? format(value) : value}
+        </span>
+      </div>
       <input
         type="range"
         className="seed-slider"
@@ -37,36 +42,25 @@ function ParamSlider({
         onChange={(e) => onChange(Number(e.target.value))}
         style={{ ...SLIDER_STYLE, ["--fill" as string]: `${fillPct}%` } as React.CSSProperties}
       />
-      <span style={{ width: 52, flexShrink: 0, textAlign: "right", fontSize: 12, fontWeight: 600, color: "var(--seed-fg)", fontVariantNumeric: "tabular-nums" }}>
-        {format ? format(value) : value}
-      </span>
     </div>
   );
 }
 
 export function GenerationPanel() {
   const { presets, activePresetId, setActivePreset, upsertPreset, removePreset } = useGenerationStore();
+  const uiMode = useUIStore((s) => s.uiMode);
+  const replyLength = useUIStore((s) => s.replyLength);
+  const setReplyLength = useUIStore((s) => s.setReplyLength);
+  const creativity = useUIStore((s) => s.creativity);
+  const setCreativity = useUIStore((s) => s.setCreativity);
   const notify = useUIStore((s) => s.notify);
-  const readerFont = useUIStore((s) => s.readerFont);
-  const setReaderFont = useUIStore((s) => s.setReaderFont);
-  const active = presets.find((p) => p.id === activePresetId) || presets[0];
-  const [draft, setDraft] = useState<GenerationPreset | null>(null);
 
-  // 阅读字体是「输出观感」的一部分，从设置外壳的工具栏挪到这里
-  const fontRow = (
-    <div className="nx-set-card">
-      <div className="nx-set-row nx-set-row--wrap">
-        <span className="nx-set-label">正文字体</span>
-        <div className="nx-set-seg">
-          {READER_FONT_OPTIONS.map((o) => (
-            <button key={o.id} className={readerFont === o.id ? "on" : ""} onClick={() => setReaderFont(o.id)} title={o.hint}>
-              {o.label}
-            </button>
-          ))}
-        </div>
-      </div>
-    </div>
-  );
+  const [editingId, setEditingId] = useState<string>(() => (uiMode === "simple" ? creativity : activePresetId));
+  const selectedId = uiMode === "simple" ? editingId : activePresetId;
+  const active = presets.find((p) => p.id === selectedId) || presets[0];
+  const [draft, setDraft] = useState<GenerationPreset | null>(null);
+  const styleState = styleStateOf(creativity, presets, BUILTIN_PRESETS);
+
   const [showNew, setShowNew] = useState(false);
   const [newName, setNewName] = useState("");
   const editing = draft ?? active;
@@ -79,6 +73,13 @@ export function GenerationPanel() {
 
   const handleSelect = (id: string) => {
     setDraft(null);
+    if (uiMode === "simple") {
+      setEditingId(id);
+      if (id === "stable" || id === "balanced" || id === "creative") {
+        setCreativity(id);
+      }
+      return;
+    }
     if (activePresetId === id) {
       setActivePreset("none");
     } else {
@@ -104,7 +105,11 @@ export function GenerationPanel() {
       isBuiltin: false,
     };
     upsertPreset(preset);
-    setActivePreset(preset.id);
+    if (uiMode === "simple") {
+      setEditingId(preset.id);
+    } else {
+      setActivePreset(preset.id);
+    }
     setDraft(null);
     setShowNew(false);
     setNewName("");
@@ -118,46 +123,99 @@ export function GenerationPanel() {
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16, paddingBottom: 32 }}>
-      {fontRow}
-      {/* 预设卡片列表 */}
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(210px, 1fr))", gap: 12 }}>
-        {presets.map((p) => (
-          <div
-            key={p.id}
-            onClick={() => handleSelect(p.id)}
-            style={{
-              position: "relative",
-              padding: "14px 16px",
-              borderRadius: 16,
-              cursor: "pointer",
-              background: p.id === activePresetId ? "var(--seed-accent-bg)" : "var(--seed-surface)",
-              border: "1px solid " + (p.id === activePresetId ? "var(--seed-accent-border)" : "var(--seed-border)"),
-              boxShadow: p.id === activePresetId ? "inset 3px 0 0 0 var(--seed-accent)" : "none",
-              transition: "var(--tr-colors), transform var(--dur-fast) var(--ease-standard)",
-              display: "flex",
-              flexDirection: "column",
-              gap: 4,
-            }}
-          >
-            <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-              <span style={{ fontSize: 14, fontWeight: 600, color: "var(--seed-fg)" }}>{p.name}</span>
-              {p.isBuiltin && (
-                <span className="seed-tag-pill" style={{ fontSize: 10, padding: "1px 7px", background: "var(--seed-accent-bg)", color: "var(--seed-accent)" }}>内置</span>
-              )}
-              {p.id === activePresetId && (
-                <svg style={{ marginLeft: "auto" }} width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--seed-accent)" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                  <polyline points="20 6 9 17 4 12" />
-                </svg>
-              )}
-            </div>
-            <div style={{ fontSize: 12, lineHeight: 1.5, color: "var(--seed-muted)" }}>{p.description}</div>
-            <div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 4 }}>
-              <span className="seed-tag-pill">温度 {p.temperature}</span>
-              <span className="seed-tag-pill">Top P {p.topP}</span>
-              <span className="seed-tag-pill">重复惩罚 {p.frequencyPenalty}</span>
+      {uiMode === "simple" && (
+        <div className="nx-set-card">
+          <div className="nx-set-row nx-set-row--wrap">
+            <span className="nx-set-row-b">
+              <span className="nx-set-t">回复长度</span>
+              <span className="nx-set-d">
+                {(REPLY_OPTIONS.find((o) => o.id === replyLength)?.hint ?? "沿用所选文风") + "（仅对故事生效）"}
+              </span>
+            </span>
+            <div className="nx-set-seg">
+              {REPLY_OPTIONS.map((o) => (
+                <button key={o.id} className={replyLength === o.id ? "on" : ""} onClick={() => setReplyLength(o.id)}>
+                  {o.label}
+                </button>
+              ))}
             </div>
           </div>
-        ))}
+
+          <div className="nx-set-row nx-set-row--wrap">
+            <span className="nx-set-label">
+              创作风格
+              {styleState === "custom" && <span className="nx-set-custom">已自定义</span>}
+            </span>
+            <div className="nx-set-seg">
+              {STYLE_OPTIONS.map((o) => (
+                <button
+                  key={o.id}
+                  className={styleState === o.id ? "on" : ""}
+                  title={o.hint}
+                  onClick={() => {
+                    setCreativity(o.id);
+                    setEditingId(o.id);
+                    setDraft(null);
+                  }}
+                >
+                  {o.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <p className="nx-set-note">
+            温度与 Top P 以当前创作风格档位为准；下方各预设的其余参数与文风指令按故事绑定的文风生效。
+          </p>
+        </div>
+      )}
+
+      {/* 预设卡片列表 */}
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(210px, 1fr))", gap: 12 }}>
+        {presets.map((p) => {
+          const cardOn = uiMode === "simple" ? p.id === editing.id : p.id === activePresetId;
+          const isCreativityCurrent = uiMode === "simple" && p.id === creativity;
+          return (
+            <div
+              key={p.id}
+              onClick={() => handleSelect(p.id)}
+              style={{
+                position: "relative",
+                padding: "14px 16px",
+                borderRadius: 16,
+                cursor: "pointer",
+                background: cardOn ? "var(--seed-accent-bg)" : "var(--seed-surface)",
+                border: "1px solid " + (cardOn ? "var(--seed-accent-border)" : "var(--seed-border)"),
+                boxShadow: cardOn ? "inset 3px 0 0 0 var(--seed-accent)" : "none",
+                transition: "var(--tr-colors), transform var(--dur-fast) var(--ease-standard)",
+                display: "flex",
+                flexDirection: "column",
+                gap: 4,
+              }}
+            >
+              <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                <span style={{ fontSize: 14, fontWeight: 600, color: "var(--seed-fg)" }}>{p.name}</span>
+                {p.isBuiltin && (
+                  <span className="seed-tag-pill" style={{ fontSize: 10, padding: "1px 7px", background: "var(--seed-accent-bg)", color: "var(--seed-accent)" }}>内置</span>
+                )}
+                {isCreativityCurrent && (
+                  <span className="seed-tag-pill" style={{ fontSize: 10, padding: "1px 7px", background: "var(--seed-hover-bg)", color: "var(--seed-fg)" }}>当前创作风格</span>
+                )}
+                {cardOn && (
+                  <svg style={{ marginLeft: "auto" }} width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--seed-accent)" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                    <polyline points="20 6 9 17 4 12" />
+                  </svg>
+                )}
+              </div>
+              <div style={{ fontSize: 12, lineHeight: 1.5, color: "var(--seed-muted)" }}>{p.description}</div>
+              <div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 4 }}>
+                <span className="seed-tag-pill">温度 {p.temperature}</span>
+                <span className="seed-tag-pill">Top P {p.topP}</span>
+                <span className="seed-tag-pill">重复惩罚 {p.frequencyPenalty}</span>
+              </div>
+            </div>
+          );
+        })}
 
         {/* 新建自定义预设 */}
         <div
@@ -220,7 +278,12 @@ export function GenerationPanel() {
             {!editing.isBuiltin && (
               <button
                 className="seed-btn-secondary"
-                onClick={() => { removePreset(editing.id); setDraft(null); }}
+                onClick={() => {
+                  const idToRemove = editing.id;
+                  removePreset(idToRemove);
+                  setDraft(null);
+                  if (uiMode === "simple") setEditingId(creativity);
+                }}
                 style={{ marginLeft: "auto", padding: "4px 10px", fontSize: 11, color: "var(--danger, #ef4444)" }}
               >
                 删除
@@ -324,7 +387,9 @@ export function GenerationPanel() {
           )}
 
           <div style={{ fontSize: 12, color: "var(--seed-muted)" }}>
-            修改即时保存并应用于当前对话，无需额外确认。
+            {uiMode === "simple"
+              ? "修改即时保存；其中温度与 Top P 仅在当前创作风格与本预设一致时生效，其余参数应用于绑定本预设的故事。"
+              : "修改即时保存并应用于当前对话，无需额外确认。"}
           </div>
         </div>
       )}

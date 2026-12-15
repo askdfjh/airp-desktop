@@ -7,6 +7,8 @@ import { getCompatibleTropes, worldviewLabelForId } from "@/lib/popularTropes";
 // 预设世界 → 内置规则书 id 映射（没有内置书的世界不注入任何条目）
 export const WORLD_BOOK_MAP: Record<string, string> = {
   modern: "wb-builtin-modern",
+  ancient: "wb-builtin-ancient",
+  otherworld: "wb-builtin-otherworld",
   cultivation: "wb-builtin-xianxia",
   fantasy: "wb-builtin-fantasy",
   urban: "wb-builtin-urban",

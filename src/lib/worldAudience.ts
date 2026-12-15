@@ -37,12 +37,22 @@ export function resolveEffectiveAudience(params: {
   return params.worldAudience ?? null;
 }
 
+export interface ProtagonistProfileInput {
+  name: string;
+  appearance?: string;
+  personality?: string;
+  background?: string;
+  tags?: string[];
+}
+
 export function buildProtagonistPrompt(params: {
   playerName: string;
   typedName: boolean;
   audience: WorldAudience | null | undefined;
   /** 用户主动选了自定义角色卡：角色卡设定优先，频道只做默认 */
   characterBound?: boolean;
+  /** 选中角色卡的完整信息（外貌/性格/背景/标签） */
+  characterProfile?: ProtagonistProfileInput | null;
   /** 名字是系统随机生成，不是用户起的：不能反过来让 AI 按名字猜性别 */
   generatedName?: boolean;
 }) {
@@ -54,10 +64,19 @@ export function buildProtagonistPrompt(params: {
         : null;
 
   if (params.characterBound) {
-    return (
+    const base =
       `【主角设定】主角名为「${params.playerName}」，以用户所选角色卡为准。` +
-      "性别、身份、外貌与背景遵循角色卡；不要因为频道标签或名字气质改写角色卡的设定。"
-    );
+      "性别、身份、外貌与背景遵循角色卡；不要因为频道标签或名字气质改写角色卡的设定。";
+    const profile = params.characterProfile;
+    if (!profile) return base;
+    const details = [
+      profile.appearance?.trim() ? `- 外貌：${profile.appearance.trim().slice(0, 140)}` : "",
+      profile.personality?.trim() ? `- 性格：${profile.personality.trim().slice(0, 140)}` : "",
+      profile.background?.trim() ? `- 背景：${profile.background.trim().slice(0, 220)}` : "",
+      profile.tags && profile.tags.length > 0 ? `- 标签：${profile.tags.slice(0, 6).join("、")}` : "",
+    ].filter(Boolean);
+    if (details.length === 0) return base;
+    return `${base}\n${details.join("\n")}\n开局处境、世界反馈与周围人物的态度请自然贴合上述主角设定。`;
   }
   if (gender) {
     if (params.generatedName) {

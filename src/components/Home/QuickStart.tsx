@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
-import { Check, ChevronRight, Dice5, Layers, RefreshCw, Sparkles, X } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Check, ChevronRight, Dice5, Layers, Sparkles, X } from "lucide-react";
 import { useUIStore } from "@/stores/uiStore";
 import { useWorldStore } from "@/stores/worldStore";
 import { useCharacterStore } from "@/stores/characterStore";
@@ -7,14 +7,17 @@ import { useGenerationStore } from "@/stores/generationStore";
 import { getSendBlocker } from "@/hooks/useChat";
 import { surfaceAiBlocker } from "@/stores/uiStore";
 import { startAdventure } from "@/services/startAdventure";
-import { getTopicScheme, getTopicSchemesByAudience } from "@/lib/topicSchemes";
-import { getWorldFoundation, worldFoundationLabel } from "@/lib/worldFoundations";
+import { getTopicScheme, getTopicSchemesByAudience, resolveTopicWorldBookId } from "@/lib/topicSchemes";
+import { worldFoundationLabel } from "@/lib/worldFoundations";
 import { getTopicOpeningScenarios } from "@/lib/topicOpenings";
 import { pickTopicBase, topicBaseOptions } from "@/lib/topicBases";
+import { secureFloat } from "@/lib/openingRandomizer";
 import { availableHooks, hookTropeIds, toggleHook, type StoryHook } from "@/lib/storyHooks";
 import { getTropeById, isTropeCompatibleWithWorldview } from "@/lib/popularTropes";
 import { getCustomBookOpeningScenarios } from "@/lib/worldOpeningScenarios";
 import { pickMainEntries, worldviewIdForBase } from "@/components/Onboarding/onboardingHelpers";
+import { inferWorldBase } from "@/lib/worldBaseMatch";
+import { OpeningPreviewCard, type PreviewPhase } from "./OpeningPreviewCard";
 import { pickRandomName } from "@/lib/randomNames";
 import { inferWorldBookAudience, type WorldAudience } from "@/lib/worldAudience";
 import { registerBackHandler } from "@/lib/androidBack";
@@ -65,6 +68,42 @@ export function QuickStart() {
   const [draw, setDraw] = useState<SessionDraw | null>(null);
   // 叠加设定：重生 / 穿越 / 系统（重生与穿越互斥）
   const [hooksSel, setHooksSel] = useState<StoryHook["id"][]>([]);
+  // 开局预览切换动效状态
+  const [previewPhase, setPreviewPhase] = useState<PreviewPhase>("idle");
+  const [shimmerSeq, setShimmerSeq] = useState(0);
+  const rollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const clearPreviewTimer = () => {
+    if (rollTimerRef.current) {
+      clearTimeout(rollTimerRef.current);
+      rollTimerRef.current = null;
+    }
+  };
+
+  useEffect(() => clearPreviewTimer, []);
+
+  const triggerRandomSwap = (applyNext: () => void) => {
+    clearPreviewTimer();
+    setShimmerSeq((n) => n + 1);
+    setPreviewPhase("exiting");
+    rollTimerRef.current = setTimeout(() => {
+      applyNext();
+      setPreviewPhase("entering");
+      rollTimerRef.current = setTimeout(() => {
+        setPreviewPhase("idle");
+        rollTimerRef.current = null;
+      }, 340);
+    }, 125);
+  };
+
+  const triggerSoftSwap = () => {
+    clearPreviewTimer();
+    setPreviewPhase("swap");
+    rollTimerRef.current = setTimeout(() => {
+      setPreviewPhase("idle");
+      rollTimerRef.current = null;
+    }, 300);
+  };
 
   const topics = getTopicSchemesByAudience(cat);
   const customBooks = books.filter((b) => !b.isBuiltin);
@@ -92,16 +131,14 @@ export function QuickStart() {
       : baseChoice
     : undefined;
 
-  // 题材/世界的规则书：与经典模式同一套解析（默认背景用题材书优先 → 底座书兜底；扩展背景直接用底座书）
+  // 题材/世界的规则书：与经典模式同一套解析（专项底座书 > 默认背景题材书 > 底座通用书）
   const resolvedBook = useMemo(() => {
     if (book) return book;
     if (!topic) return null;
     const baseId = effectiveBase ?? topic.worldBaseId;
-    const baseBookId =
-      getWorldFoundation(baseId).builtinBookId ??
+    const bookId =
+      resolveTopicWorldBookId(topic, baseId) ??
       books.find((b) => b.id === baseId || b.theme === baseId)?.id;
-    const isDefaultBase = baseId === topic.worldBaseId;
-    const bookId = isDefaultBase ? topic.worldBookId ?? baseBookId : baseBookId;
     return bookId ? books.find((b) => b.id === bookId) ?? null : null;
   }, [book, topic, books, effectiveBase]);
 
@@ -127,15 +164,15 @@ export function QuickStart() {
     return getTopicOpeningScenarios(topic.id, effectiveBase, cat);
   }, [book, topic, cat, effectiveBase]);
 
-  // 换题材 / 换频道：背景回到「随机」，并当场抽一个（页面上先抽好，避免列表和开局对不上）
+  // 换题材 / 换频道：默认锁定题材自带世界底座，避免一选「现代」题材就自动跳到古代或七八十年代
   useEffect(() => {
     if (!topic) {
       setBaseChoice("random");
       setRolledBase(null);
       return;
     }
-    setBaseChoice("random");
-    setRolledBase(pickTopicBase(topic, cat));
+    setBaseChoice(topic.worldBaseId);
+    setRolledBase(topic.worldBaseId);
   }, [topic?.id, cat]);  // eslint-disable-line react-hooks/exhaustive-deps
 
   // 背景换了，旧的开局 id 可能在新背景下不存在 → 回到「随机一个」
@@ -154,6 +191,37 @@ export function QuickStart() {
   useEffect(() => {
     setDraw(isRandomPick ? drawSession({ channel: cat, history: loadDrawHistory() }) : null);
   }, [isRandomPick, cat]);
+
+  const selectedListScenario =
+    sceneMode === "list" && sceneId !== RANDOM_SCENE
+      ? scenarios.find((s) => s.id === sceneId) ?? null
+      : null;
+
+  const rerollRandomDraw = () => {
+    triggerRandomSwap(() => {
+      const history = loadDrawHistory();
+      let next = drawSession({ channel: cat, history });
+      for (let i = 0; i < 3 && draw && next.stage.id === draw.stage.id; i++) {
+        next = drawSession({ channel: cat, history });
+      }
+      setDraw(next);
+    });
+  };
+
+  const rerollTopicBase = () => {
+    if (!topic) return;
+    triggerRandomSwap(() => {
+      setBaseChoice("random");
+      setRolledBase(pickTopicBase(topic, cat, secureFloat, effectiveBase));
+    });
+  };
+
+  const previewTransitionKey =
+    pick.type === "random"
+      ? `random:${draw?.seed ?? "none"}`
+      : pick.type === "topic"
+        ? `topic:${topic?.id ?? pick.id}:${effectiveBase ?? ""}`
+        : `book:${book?.id ?? pick.id}`;
 
   useEffect(() => {
     if (!nameAuto) return;
@@ -277,7 +345,10 @@ export function QuickStart() {
             <div className="nx-genre-grid">
               <button
                 className={`nx-genre ${pick.type === "random" ? "on" : ""}`}
-                onClick={() => setPick({ type: "random" })}
+                onClick={() => {
+                  setPick({ type: "random" });
+                  triggerSoftSwap();
+                }}
               >
                 <span className="nx-genre-n"><Dice5 size={15} /> 随便来一个</span>
               </button>
@@ -285,7 +356,10 @@ export function QuickStart() {
                 <button
                   key={t.id}
                   className={`nx-genre ${pick.type === "topic" && pick.id === t.id ? "on" : ""}`}
-                  onClick={() => setPick({ type: "topic", id: t.id })}
+                  onClick={() => {
+                    setPick({ type: "topic", id: t.id });
+                    triggerSoftSwap();
+                  }}
                 >
                   <span className="nx-genre-n">{t.label}</span>
                 </button>
@@ -295,71 +369,30 @@ export function QuickStart() {
               </button>
             </div>
 
-            {isRandomPick && draw && (
-              <div className="nx-draw">
-                <div className="nx-draw-head">
-                  <span className="nx-draw-title">本次抽取</span>
-                  <button
-                    className="nx-draw-reroll"
-                    onClick={() => setDraw(drawSession({ channel: cat, history: loadDrawHistory() }))}
-                  >
-                    <RefreshCw size={13} /> 换一个
-                  </button>
-                </div>
-                <div className="nx-draw-row">
-                  <span className="nx-draw-stage">{draw.stage.label}</span>
-                  <span className="nx-draw-tag">{getWorldFoundation(draw.stage.base).label}</span>
-                  <span className="nx-draw-tag">{draw.protagonistGender === "female" ? "女主" : "男主"}</span>
-                </div>
-              </div>
-            )}
-
-            {topic && (
-              <div className="nx-draw">
-                <div className="nx-draw-head">
-                  <span className="nx-draw-title">已选题材</span>
-                  {baseOptions.length > 1 && (
-                    <button
-                      className="nx-draw-reroll"
-                      onClick={() => {
-                        setBaseChoice("random");
-                        setRolledBase(pickTopicBase(topic, cat, Math.random, effectiveBase));
-                      }}
-                    >
-                      <RefreshCw size={13} /> 换个背景
-                    </button>
-                  )}
-                </div>
-                <div className="nx-draw-row">
-                  <span className="nx-draw-stage">{topic.label}</span>
-                  {baseOptions.map((b) =>
-                    baseOptions.length > 1 ? (
-                      <button
-                        key={b}
-                        type="button"
-                        className={`nx-draw-tag nx-draw-pick ${effectiveBase === b ? "on" : ""}`}
-                        onClick={() => setBaseChoice(b)}
-                      >
-                        {worldFoundationLabel(b)}
-                      </button>
-                    ) : (
-                      <span key={b} className="nx-draw-tag">{worldFoundationLabel(b)}</span>
-                    ),
-                  )}
-                </div>
-              </div>
-            )}
-
-            {book && (
-              <div className="nx-draw">
-                <div className="nx-draw-head">
-                  <span className="nx-draw-title">已选世界</span>
-                </div>
-                <div className="nx-draw-row">
-                  <span className="nx-draw-stage">{book.name}</span>
-                </div>
-              </div>
-            )}
+            <OpeningPreviewCard
+              mode={pick.type}
+              phase={previewPhase}
+              transitionKey={previewTransitionKey}
+              shimmerSeq={shimmerSeq}
+              draw={draw}
+              channel={cat}
+              onRerollDraw={rerollRandomDraw}
+              topic={topic}
+              effectiveBase={effectiveBase}
+              baseOptions={baseOptions}
+              selectedScenario={selectedListScenario}
+              sceneMode={sceneMode}
+              view={view}
+              hooksSel={hooksSel}
+              onSelectBase={(b) => {
+                setBaseChoice(b);
+                triggerSoftSwap();
+              }}
+              onRerollBase={rerollTopicBase}
+              book={book}
+              bookBaseLabel={book ? worldFoundationLabel(inferWorldBase(book)) : undefined}
+              onChangeBook={pickMyWorld}
+            />
           </div>
 
           <div className="nr-field">
@@ -513,6 +546,7 @@ export function QuickStart() {
               className={`nx-bookitem ${pick.type === "book" && pick.id === b.id ? "on" : ""}`}
               onClick={() => {
                 setPick({ type: "book", id: b.id });
+                triggerSoftSwap();
                 setBookSheet(false);
               }}
             >

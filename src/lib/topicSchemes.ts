@@ -1,5 +1,5 @@
 import type { HotTropeId } from "@/lib/popularTropes";
-import type { WorldBaseId } from "@/lib/worldFoundations";
+import { getWorldFoundation, type WorldBaseId } from "./worldFoundations";
 import type { WorldAudienceFilter } from "@/lib/worldAudience";
 
 export type TopicAudience = "all" | "male" | "female";
@@ -24,11 +24,24 @@ export interface TopicScheme {
   worldBaseId: Exclude<WorldBaseId, "custom">;
   expandableWorldBaseIds: Exclude<WorldBaseId, "custom">[];
   tropeId: Exclude<HotTropeId, "none">;
-  /** 题材专属规则书 id：仅在该题材使用默认底座时生效；切到扩展底座时以底座书为准 */
+  /** 题材专属规则书 id：仅在该题材使用默认底座时生效；切到扩展底座时以底座书为准（除非 worldBookByBase 另有指定） */
   worldBookId?: string;
+  /** 指定扩展底座对应的专项规则书 id（如现代升级逆袭走都市异能书） */
+  worldBookByBase?: Partial<Record<Exclude<WorldBaseId, "custom">, string>>;
   description: string;
   entryHints: string[];
   openingSeeds: TopicOpeningSeed[];
+}
+
+/** 题材 × 世界底座 → 唯一内置规则书解析：专项底座书 > 默认底座题材书 > 底座通用书 */
+export function resolveTopicWorldBookId(
+  topic: TopicScheme | null | undefined,
+  worldBaseId: string | null | undefined,
+): string | undefined {
+  const base = (worldBaseId || topic?.worldBaseId || "custom") as Exclude<WorldBaseId, "custom">;
+  if (topic?.worldBookByBase?.[base]) return topic.worldBookByBase[base];
+  if (topic && base === topic.worldBaseId && topic.worldBookId) return topic.worldBookId;
+  return getWorldFoundation(base).builtinBookId;
 }
 
 export const TOPIC_SCHEMES: TopicScheme[] = [
@@ -290,6 +303,7 @@ export const TOPIC_SCHEMES: TopicScheme[] = [
     expandableWorldBaseIds: ["ancient"],
     tropeId: "rules",
     worldBookId: "wb-builtin-folklore",
+    worldBookByBase: { ancient: "wb-builtin-folklore" },
     description: "民俗、禁忌、乡土怪事、仪式和真相。",
     entryHints: ["民俗", "禁忌", "乡土怪事", "仪式", "真相"],
     openingSeeds: [
@@ -314,6 +328,7 @@ export const TOPIC_SCHEMES: TopicScheme[] = [
     worldBaseId: "cultivation",
     expandableWorldBaseIds: ["modern", "ancient"],
     tropeId: "upgrade",
+    worldBookByBase: { modern: "wb-builtin-urban" },
     description: "变强、翻身、资源争夺和打脸。",
     entryHints: ["废柴", "退婚", "资源争夺", "战力成长", "打脸"],
     openingSeeds: [
@@ -341,6 +356,7 @@ export const TOPIC_SCHEMES: TopicScheme[] = [
     worldBaseId: "cultivation",
     expandableWorldBaseIds: ["otherworld", "modern"],
     tropeId: "upgrade",
+    worldBookByBase: { modern: "wb-builtin-urban" },
     description: "隐藏实力、强者归来、碾压和低调装弱。",
     entryHints: ["隐藏实力", "强者归来", "碾压", "低调装弱"],
     openingSeeds: [
@@ -367,7 +383,8 @@ export const TOPIC_SCHEMES: TopicScheme[] = [
     label: "苟道流",
     worldBaseId: "cultivation",
     expandableWorldBaseIds: ["modern", "infinite"],
-    tropeId: "apocalypse",
+    tropeId: "upgrade",
+    worldBookByBase: { modern: "wb-builtin-urban" },
     description: "藏实力、避风险、囤资源和稳健成长。",
     entryHints: ["藏实力", "避风险", "囤资源", "稳健成长"],
     openingSeeds: [
@@ -388,7 +405,7 @@ export const TOPIC_SCHEMES: TopicScheme[] = [
     label: "幕后流",
     worldBaseId: "modern",
     expandableWorldBaseIds: ["ancient", "cultivation"],
-    tropeId: "business",
+    tropeId: "power",
     description: "操盘、布局、代理人和信息差。",
     entryHints: ["操盘", "布局", "代理人", "信息差"],
     openingSeeds: [
@@ -409,7 +426,7 @@ export const TOPIC_SCHEMES: TopicScheme[] = [
     label: "争霸 / 权谋",
     worldBaseId: "ancient",
     expandableWorldBaseIds: ["cultivation", "otherworld"],
-    tropeId: "business",
+    tropeId: "power",
     description: "势力、兵权、地盘、朝局和门派格局。",
     entryHints: ["势力", "兵权", "地盘", "朝局", "门派格局"],
     openingSeeds: [
@@ -433,7 +450,7 @@ export const TOPIC_SCHEMES: TopicScheme[] = [
     label: "都市事业",
     worldBaseId: "modern",
     expandableWorldBaseIds: ["era"],
-    tropeId: "business",
+    tropeId: "career",
     description: "创业、商业、职场、资源判断和人脉。",
     entryHints: ["创业", "商业", "职场", "资源判断", "人脉"],
     openingSeeds: [
@@ -474,6 +491,7 @@ export const TOPIC_SCHEMES: TopicScheme[] = [
     worldBaseId: "ancient",
     expandableWorldBaseIds: [],
     tropeId: "palace",
+    worldBookId: "wb-builtin-zhaidou",
     description: "家族、婚姻、礼制、主母、位分和权力。",
     entryHints: ["家族", "婚姻", "礼制", "主母", "位分", "权力"],
     openingSeeds: [
@@ -491,7 +509,7 @@ export const TOPIC_SCHEMES: TopicScheme[] = [
     label: "情感 / 婚恋",
     worldBaseId: "modern",
     expandableWorldBaseIds: ["ancient", "cultivation"],
-    tropeId: "marriage",
+    tropeId: "romance",
     worldBookId: "wb-builtin-romance",
     description: "甜宠、先婚后爱、破镜重圆、救赎和契约关系。",
     entryHints: ["甜宠", "先婚后爱", "破镜重圆", "救赎", "契约关系"],
@@ -535,7 +553,7 @@ export const TOPIC_SCHEMES: TopicScheme[] = [
     label: "事业成长",
     worldBaseId: "modern",
     expandableWorldBaseIds: ["ancient"],
-    tropeId: "business",
+    tropeId: "career",
     description: "职场、专业能力、行业翻盘和身份证明。",
     entryHints: ["职场", "专业能力", "行业翻盘", "身份证明"],
     openingSeeds: [
@@ -571,7 +589,7 @@ export const TOPIC_SCHEMES: TopicScheme[] = [
     label: "反内耗 / 改命",
     worldBaseId: "modern",
     expandableWorldBaseIds: ["ancient"],
-    tropeId: "reincarnation",
+    tropeId: "career",
     description: "摆脱错关系、家庭期待、自我选择和人生重启。",
     entryHints: ["错关系", "家庭期待", "自我选择", "人生重启"],
     openingSeeds: [

@@ -8,11 +8,11 @@ import { useGenerationStore } from "@/stores/generationStore";
 import type { WorldBook } from "@/types";
 import { PRESET_WORLDS, WORLD_BOOK_MAP } from "@/components/Onboarding/WorldSelect";
 import { getWorldOpeningScenario, getCustomBookOpeningScenario, getCustomBookOpeningScenarios } from "@/lib/worldOpeningScenarios";
-import { buildHotTropeHint, buildTropeOpeningDirective, buildTropeSystemPrompt, pickRandomCompatibleTrope } from "@/lib/popularTropes";
+import { buildHotTropeHint, buildTropeOpeningDirective, buildTropeSystemPrompt, getCompatibleTropes } from "@/lib/popularTropes";
 import { getTopicOpeningScenario, getTopicOpeningScenarios } from "@/lib/topicOpenings";
 import { pickBalancedBySub, subsForTopic } from "@/lib/topicBases";
 import { hookFromTropeId, STORY_HOOKS } from "@/lib/storyHooks";
-import { getTopicScheme, getTopicSchemesByAudience } from "@/lib/topicSchemes";
+import { getTopicScheme, getTopicSchemesByAudience, resolveTopicWorldBookId } from "@/lib/topicSchemes";
 import { getWorldFoundation, resolveWorldBaseId } from "@/lib/worldFoundations";
 import { inferWorldBase } from "@/lib/worldBaseMatch";
 import { pickMainEntries, worldviewIdForBase } from "@/components/Onboarding/onboardingHelpers";
@@ -23,12 +23,32 @@ import {
   resolveEffectiveAudience,
   type WorldAudience,
 } from "@/lib/worldAudience";
-import { buildOpeningBrief, formatOpeningBrief, openingBriefDirective, pickRandom, randomAudience, rememberOpeningBrief } from "@/lib/openingRandomizer";
+import {
+  buildOpeningBrief,
+  formatOpeningBrief,
+  openingBriefDirective,
+  pickRandom,
+  randomAudience,
+  rememberOpeningBrief,
+} from "@/lib/openingRandomizer";
+import { drawInfiniteArchetype, formatInfiniteWorldDirective } from "@/lib/randomness/infiniteWorld";
+import { loadInfiniteWorldHistory, recordInfiniteArchetype } from "@/lib/randomness/infiniteWorldStore";
+import {
+  formatOpeningExclusionDirective,
+  getExcludedLandedOpenings,
+  pickWeightedWithCooldown,
+  type OpeningPickKind,
+  type StoredOpeningCooldown,
+} from "@/lib/randomness/openingCooldown";
+import { loadOpeningCooldown, recordOpeningPicks } from "@/lib/randomness/openingCooldownStore";
 import { defaultPacing } from "@/lib/pacing";
 import { resolveAutoStylePresetId } from "@/lib/styleMatcher";
-import { autoGenerateCast } from "@/lib/randomness/autoCast";
+import { getStagePreviewCopy } from "@/lib/stagePreviewCopy";
+import { autoGenerateCast, resolveSessionDraw } from "@/lib/randomness/autoCast";
+import type { StoryCardContext } from "@/lib/randomness/cardPrompt";
 import type { SessionDraw } from "@/lib/randomness/draw";
 import { formatStageOpeningBrief, seedStageState, stageOpeningDirective } from "@/lib/randomness/stageState";
+import { normalizePeople, seedPeopleFromCast } from "@/lib/people";
 import { saveStageState } from "@/lib/db";
 
 /** 开局参数（规范 UI3-2）：原来由 uiStore 的 selected* 字段读取，改为显式传入 */
@@ -62,6 +82,7 @@ export interface StartAdventureOptions {
 export async function startAdventure(opts: StartAdventureOptions): Promise<string> {
   const ui = useUIStore.getState();
   const isSimple = ui.uiMode === "simple";
+  const openingCooldown = loadOpeningCooldown();
 
   // ===== “随便来一个”：频道、题材、世界、基础规则块随机；第一幕交给 AI 即兴 =====
   let worldId = opts.worldId;
@@ -74,7 +95,7 @@ export async function startAdventure(opts: StartAdventureOptions): Promise<strin
   let audienceFilter = ui.onboardingAudience;
 
   if (worldId === "random") {
-    const resolved = resolveRandomSetup(ui.onboardingAudience, opts.draw);
+    const resolved = resolveRandomSetup(ui.onboardingAudience, opts.draw, openingCooldown);
     if (!resolved) throw new Error("没有可用的题材，无法随机开局");
     worldId = resolved.worldId;
     topicSchemeId = resolved.topicSchemeId;
@@ -101,9 +122,8 @@ export async function startAdventure(opts: StartAdventureOptions): Promise<strin
   // 规则书解析：默认底座用题材书（优先）→ 底座书兜底；切到扩展底座时用该底座书
   const foundation = getWorldFoundation(worldId);
   const topic = getTopicScheme(topicSchemeId);
-  const baseBookId = foundation.builtinBookId;
   const resolvedBookId =
-    (worldId === topic?.worldBaseId ? topic?.worldBookId ?? baseBookId : baseBookId) ||
+    resolveTopicWorldBookId(topic, worldId) ||
     worldState.books.find((b) => b.id === worldId || b.theme === worldId)?.id ||
     null;
   const selectedBook = resolvedBookId ? worldState.books.find((b) => b.id === resolvedBookId) || null : null;
@@ -153,8 +173,15 @@ export async function startAdventure(opts: StartAdventureOptions): Promise<strin
   const scenarioAudience = selectedAudience ?? audienceFilter;
   const scenarioPool = resolvedScenarioPool(topicSchemeId, worldId, scenarioAudience, selectedBook);
   if (scenarioId === "random") {
-    // 按细分均衡抽：某个细分的条目再多，也不会把「随机一个」全占掉
-    const picked = pickBalancedBySub(scenarioPool);
+    // 避开最近 6 条刚用过的预设开局，再按细分均衡抽
+    const recentScenarios = new Set(
+      openingCooldown.picks
+        .filter((p) => p.kind === "scenario")
+        .slice(-6)
+        .map((p) => p.value),
+    );
+    const freshPool = scenarioPool.filter((s) => !recentScenarios.has(s.id));
+    const picked = pickBalancedBySub(freshPool.length > 0 ? freshPool : scenarioPool);
     scenarioId = picked?.id ?? "ai-random";
   } else if (scenarioId === "ai") {
     scenarioId = "ai-random";
@@ -165,11 +192,31 @@ export async function startAdventure(opts: StartAdventureOptions): Promise<strin
       getWorldOpeningScenario(selectedBook, scenarioId) ||
       getCustomBookOpeningScenario(selectedBook, scenarioId)
     : undefined;
-  // 主角卡名：按 id 从角色库反查（经典模式此前由选择时写入 uiStore，改名后以库内最新名称为准）
+  // 主角卡：优先从 characters 查找完整设定，兜底查 cards；传给主角提示词与背景角色合成
+  const charStore = useCharacterStore.getState();
+  const selectedCharacter = characterId ? charStore.characters.find((c) => c.id === characterId) : undefined;
+  const selectedCharacterCard = !selectedCharacter && characterId ? charStore.cards.find((c) => c.id === characterId) : undefined;
   const characterName = characterId
-    ? useCharacterStore.getState().characters.find((c) => c.id === characterId)?.name ??
+    ? selectedCharacter?.name ??
+      selectedCharacterCard?.name ??
       (ui.selectedCharacterId === characterId ? ui.selectedCharacterName : null)
     : null;
+  const characterProfile = selectedCharacter
+    ? {
+        name: selectedCharacter.name,
+        appearance: selectedCharacter.appearance,
+        personality: selectedCharacter.personality,
+        background: selectedCharacter.background,
+        tags: selectedCharacter.tags,
+      }
+    : selectedCharacterCard
+      ? {
+          name: selectedCharacterCard.name,
+          personality: selectedCharacterCard.personality || selectedCharacterCard.description,
+          background: selectedCharacterCard.scenario || selectedCharacterCard.systemPrompt,
+          tags: selectedCharacterCard.tags,
+        }
+      : null;
   const selectedMainEntry = mainEntryId
     ? selectedBook?.entries.find((e) => e.id === mainEntryId || e.title === mainEntryId)
     : null;
@@ -195,18 +242,27 @@ export async function startAdventure(opts: StartAdventureOptions): Promise<strin
     typedName: !!typedPlayerName && !opts.playerNameIsGenerated,
     audience: selectedAudience,
     characterBound: !!characterId && !!characterName,
+    characterProfile,
     generatedName: !!opts.playerNameIsGenerated && !characterName,
   });
   // AI 开局只选一次题材引擎：系统提示与开局消息必须引用同一个，不能各自随机
   const effectiveTropeId =
     selectedTropeId ??
     (isAIOpening
-      ? pickRandomCompatibleTrope({ worldviewId, audience: selectedAudience })?.id ?? null
+      ? pickWeightedWithCooldown(
+          getCompatibleTropes({ worldviewId, audience: selectedAudience }),
+          (t) => t.id,
+          "trope",
+          openingCooldown,
+        )?.id ?? null
       : null);
   // 每次 AI 开局附加一份全新的具体简报，避免同一提示词反复生成相似的“醒来/穿越”第一幕
-  // AI 即兴时再随机给一个细分方向（题材路径与「随便来一个」生效；「我的世界」不注入）
+  // AI 即兴时再真随机+衰减给一个细分方向（题材路径与「随便来一个」生效；「我的世界」不注入）
   const subOptions = topic ? subsForTopic(topic.id, foundation.id) : [];
-  const openingSub = subOptions.length > 0 ? subOptions[Math.floor(Math.random() * subOptions.length)] : undefined;
+  const openingSub =
+    subOptions.length > 0
+      ? pickWeightedWithCooldown(subOptions, (s) => s.id, "sub", openingCooldown)
+      : undefined;
   // 叠加设定：选了重生/穿越/系统就把对应项从「禁止模板开局」里放开
   const activeHookTropeIds = (opts.hookTropeIds ?? []).filter((id) => id && id !== effectiveTropeId);
   const allowedHooks = [
@@ -217,12 +273,22 @@ export async function startAdventure(opts: StartAdventureOptions): Promise<strin
     ? buildOpeningBrief({
         worldBaseId: foundation.id,
         audience: selectedAudience ?? randomAudience(),
+        cooldown: openingCooldown,
         sub: openingSub,
+        topicId: topic?.id ?? null,
+        stageId: opts.draw?.stage.id ?? null,
       })
     : null;
   // 记进最近 8 条防重复记忆：下次开局不会给出同一份场景/处境/异动/关系组合
   if (openingBrief) rememberOpeningBrief(openingBrief);
-  const openingBriefPrompt = openingBrief ? formatOpeningBrief(openingBrief, allowedHooks) : "";
+  const tropeCheckIds = [effectiveTropeId, topic?.tropeId].filter((id): id is NonNullable<typeof id> => !!id);
+  const allowBreakoff = tropeCheckIds.some((id) => id === "upgrade" || id === "comeback" || id === "palace");
+  const allowExistingRelations = tropeCheckIds.some((id) =>
+    ["romance", "marriage", "sweet", "palace", "era", "upgrade", "comeback", "power", "entertainment"].includes(id),
+  );
+  const openingBriefPrompt = openingBrief
+    ? formatOpeningBrief(openingBrief, allowedHooks, { allowBreakoff, allowExistingRelations })
+    : "";
   // 叠加设定提示：挂在题材引擎提示词后面，强调第一幕带出、但不喧宾夺主
   const hookLabelText = activeHookTropeIds
     .map((id) => STORY_HOOKS.find((hook) => hook.tropeId === id)?.label)
@@ -269,11 +335,44 @@ export async function startAdventure(opts: StartAdventureOptions): Promise<strin
       : hasFullSetup
         ? useOnboardingStore.getState().buildSystemPrompt(scenarioId as string, playerName, mode as "novel" | "player" | "custom")
         : "";
-  // 随机开局抽到的舞台是硬参数：写进系统提示，第一幕必须落在它的资源与压力上
-  const stageBriefPrompt = opts.draw ? formatStageOpeningBrief(opts.draw) : "";
-  const finalSystemPrompt = stageBriefPrompt
-    ? [stageBriefPrompt, systemPrompt].filter(Boolean).join("\n\n")
-    : systemPrompt;
+  // 无限流跨媒介副本方向：只有题材或热梗本身是无限流，或未选题材直接选无限底座时触发；规则怪谈/苟道流切无限底座不误劫持
+  const isInfiniteFlow =
+    effectiveTropeId === "infinite" || topic?.tropeId === "infinite" || (!topic && foundation.id === "infinite");
+  const infiniteDraw = isInfiniteFlow
+    ? drawInfiniteArchetype({ history: loadInfiniteWorldHistory() })
+    : null;
+  if (infiniteDraw) recordInfiniteArchetype(infiniteDraw.archetype.id);
+  const infiniteArchetype = infiniteDraw?.archetype ?? null;
+  const infiniteDirective = infiniteDraw
+    ? formatInfiniteWorldDirective(infiniteDraw.archetype, infiniteDraw.excludedWorks)
+    : "";
+  // 非无限流题材：按同题材 14 天冷却记录排除近期用过的开局地点与主题（只做负向排除）
+  const exclusionScope = topic?.label ?? selectedPresetWorld?.name ?? selectedBook?.name ?? foundation.id;
+  const exclusionDirective = !isInfiniteFlow
+    ? formatOpeningExclusionDirective(getExcludedLandedOpenings(openingCooldown, exclusionScope))
+    : "";
+  // 统一解析本次会话的随机舞台抽签：预览复用，普通开局现场抽一套（且与副本方向/细分方向语义对齐）
+  const effectiveAudience = selectedAudience ?? audienceFilter;
+  const preferredStages = infiniteArchetype?.stages ?? openingSub?.stages;
+  const sessionDraw = resolveSessionDraw({
+    worldBaseId: castWorldBaseId,
+    audience: effectiveAudience,
+    genericOnly: castGenericOnly,
+    draw: opts.draw,
+    preferredStages,
+  });
+  // 随机预览开局（opts.draw）把舞台当硬约束；普通开局只提供轻量局势背景，不与已选开局场景打架
+  const stageBriefPrompt = opts.draw
+    ? formatStageOpeningBrief(sessionDraw)
+    : [
+        "【本卷局势背景】",
+        `- 舞台资源：${sessionDraw.stage.label}（核心资源：${sessionDraw.stage.currency}）`,
+        `- 潜在压力：${sessionDraw.stage.pressures[0] ?? "处境随时生变"}；可动筹码：${sessionDraw.stage.chips.slice(0, 2).join("、")}`,
+        "说明：仅服务于上述世界观与开局场景，作为后续资源与矛盾参照，不覆盖已选开局场景。",
+      ].join("\n");
+  const finalSystemPrompt = [systemPrompt, infiniteDirective, exclusionDirective, stageBriefPrompt]
+    .filter(Boolean)
+    .join("\n\n");
   // 开局开场消息：选中开局场景时，按场景设定自动发送给 AI 作为第一条消息
   const mainEntryOpeningDirective = selectedMainEntryName
     ? `\n\n【基础规则块】第一幕优先从「${selectedMainEntryName}」切入。`
@@ -283,9 +382,9 @@ export async function startAdventure(opts: StartAdventureOptions): Promise<strin
     : "";
   const tropeOpeningDirective = buildTropeOpeningDirective({ tropeId: effectiveTropeId, worldviewId });
   const hookOpeningTail = hookLabelText ? `\n\n本次叠加设定：${hookLabelText}，第一幕内自然带出。` : "";
-  const stageOpeningTail = opts.draw ? stageOpeningDirective(opts.draw) : "";
+  const stageOpeningTail = opts.draw ? stageOpeningDirective(sessionDraw) : "";
   const openingMessage = isAIOpening
-    ? useOnboardingStore.getState().buildAIOpeningMessage(selectedWorldName || "未知世界", playerName, mode || "novel", selectedAudience, effectiveTropeId, worldviewId)
+    ? useOnboardingStore.getState().buildAIOpeningMessage(selectedWorldName || "未知世界", playerName, mode || "novel", selectedAudience, effectiveTropeId, worldviewId, !!tropePrompt)
       + (openingBrief ? openingBriefDirective(openingBrief) : "")
       + mainEntryOpeningDirective + styleOpeningDirective + hookOpeningTail + stageOpeningTail
     : selectedScenario
@@ -326,16 +425,43 @@ export async function startAdventure(opts: StartAdventureOptions): Promise<strin
   }
 
   useSessionStore.getState().add(session);
+  // 记录本局实际抽选的开局维度到持久化冷却历史（跨刷新/新开话题生效）
+  const picksToRecord: Array<{ kind: OpeningPickKind; value: string }> = [];
+  if (topic?.id) picksToRecord.push({ kind: "topic", value: topic.id });
+  if (openingSub?.id) picksToRecord.push({ kind: "sub", value: openingSub.id });
+  if (effectiveTropeId) picksToRecord.push({ kind: "trope", value: effectiveTropeId });
+  if (selectedScenario?.id) picksToRecord.push({ kind: "scenario", value: selectedScenario.id });
+  if (openingBrief?.scene) picksToRecord.push({ kind: "scene", value: openingBrief.scene });
+  if (openingBrief?.situation) picksToRecord.push({ kind: "situation", value: openingBrief.situation });
+  if (openingBrief?.incident) picksToRecord.push({ kind: "incident", value: openingBrief.incident });
+  if (openingBrief?.relation) picksToRecord.push({ kind: "relation", value: openingBrief.relation });
+  if (picksToRecord.length > 0) recordOpeningPicks(picksToRecord);
   // 抽到的舞台落成会话级局势：资源/压力/筹码从这里开始被跟踪，每轮由局势锚点注入
-  if (opts.draw) {
-    try {
-      await saveStageState(session.id, seedStageState(opts.draw));
-    } catch (e) {
-      console.error("[stage] 局势落库失败:", e);
-    }
+  try {
+    await saveStageState(session.id, seedStageState(sessionDraw));
+  } catch (e) {
+    console.error("[stage] 局势落库失败:", e);
   }
   // 激活新创建的会话，让 DialogueNovel/useChat 能正确加载
   useSessionStore.getState().setActive(session.id);
+  const rawHeroPremise =
+    characterProfile?.background ||
+    characterProfile?.personality ||
+    selectedScenario?.description ||
+    getStagePreviewCopy(sessionDraw.stage.id).intro ||
+    topic?.description ||
+    foundation.description;
+  const heroPremiseClean = rawHeroPremise.replace(/\s+/g, " ").trim();
+  const heroPremise = heroPremiseClean.length > 90 ? `${heroPremiseClean.slice(0, 90).trimEnd()}…` : heroPremiseClean;
+  ui.setPendingHeroIntro({
+    sessionId: session.id,
+    name: playerName,
+    genderLabel: selectedAudience === "female" ? "女主" : selectedAudience === "male" ? "男主" : "主角",
+    worldLabel: foundation.label,
+    genreLabel: topic?.label ?? sessionDraw.stage.label ?? selectedPresetWorld?.name ?? selectedBook?.name ?? "新故事",
+    perspectiveLabel: mode === "player" ? "亲历视角" : "小说视角",
+    premise: heroPremise,
+  });
   ui.resetOnboarding();
   ui.setAppPhase("dialogue");
   if (openingMessage) {
@@ -352,15 +478,66 @@ export async function startAdventure(opts: StartAdventureOptions): Promise<strin
           model: providerState.activeModel || castProvider.models?.[0] || "",
         }
       : null;
+  const activeBookEntries = (selectedBook?.entries ?? []).filter((e) => !e.disable);
+  const coreBookEntries = activeBookEntries.filter((e) => e.constant);
+  const summaryEntries = (coreBookEntries.length > 0 ? coreBookEntries : activeBookEntries).slice(0, 4);
+  const worldSummary = summaryEntries
+    .map((e) => `${e.title}：${e.content.replace(/\s+/g, " ").trim().slice(0, 80)}`)
+    .join("；")
+    .slice(0, 400);
+  const openingSummary = [
+    selectedScenario
+      ? `${selectedScenario.name}：${selectedScenario.description}`
+      : openingBrief
+        ? `${openingBrief.scene}；${openingBrief.situation}；${openingBrief.incident}`
+        : "",
+    infiniteArchetype ? `副本方向：${infiniteArchetype.label}` : "",
+  ]
+    .filter(Boolean)
+    .join("；") || undefined;
+  const protagonistSummary = [
+    `主角名「${playerName}」`,
+    characterProfile?.personality ? `性格：${characterProfile.personality.slice(0, 50)}` : "",
+    characterProfile?.background ? `背景：${characterProfile.background.slice(0, 70)}` : "",
+  ]
+    .filter(Boolean)
+    .join("；")
+    .slice(0, 180);
+  const storyContext: StoryCardContext = {
+    worldName: selectedBook?.name ?? selectedWorldName ?? undefined,
+    worldSummary: worldSummary || undefined,
+    genre: topic?.label ?? selectedPresetWorld?.name ?? undefined,
+    hooks: hookLabelText ? hookLabelText.split("、") : undefined,
+    openingSummary,
+    protagonist: protagonistSummary || undefined,
+  };
   void autoGenerateCast({
     connection: castConnection,
     sessionId: session.id,
     worldBaseId: castWorldBaseId,
+    worldBookId: resolvedBookId,
+    context: storyContext,
     genericOnly: castGenericOnly,
     // 频道决定抽取池：女频题材即使页面上选的是「全部」，也按题材自身频道抽
-    audience: selectedAudience ?? audienceFilter,
-    // 新故事页预览过的抽取结果直接复用，保证预览与角色卡是同一套
-    draw: opts.draw,
+    audience: effectiveAudience,
+    draw: sessionDraw,
+    onPersisted: ({ drafts, draw }) => {
+      const ss = useSessionStore.getState();
+      const latest = ss.sessions.find((s) => s.id === session.id);
+      if (!latest) return;
+      const seeded = seedPeopleFromCast(
+        normalizePeople(latest.people),
+        drafts.map((d, i) => ({
+          name: d.name,
+          identity: d.identity,
+          goal: d.goal,
+          redLine: d.redLine,
+          refusalStyle: d.refusalStyle,
+          slot: draw.cast[i]?.slot,
+        })),
+      );
+      ss.setSessionPeople(session.id, seeded);
+    },
   }).catch((e) => console.error("[cast] 后台生成主要角色失败:", e));
   return session.id;
 }
@@ -380,7 +557,11 @@ function resolvedScenarioPool(
 }
 
 /** “随便来一个”：频道、题材、世界、基础规则块全部随机，开局交给 AI 即兴（不再抽预设场景冒充随机） */
-function resolveRandomSetup(filter: "all" | "male" | "female", draw?: SessionDraw) {
+function resolveRandomSetup(
+  filter: "all" | "male" | "female",
+  draw?: SessionDraw,
+  cooldown?: StoredOpeningCooldown,
+) {
   const worldStore = useWorldStore.getState();
   const books = worldStore.books;
   const topicPool = getTopicSchemesByAudience(filter);
@@ -393,7 +574,10 @@ function resolveRandomSetup(filter: "all" | "male" | "female", draw?: SessionDra
           (t.expandableWorldBaseIds as readonly string[]).includes(previewBase),
       )
     : [];
-  const topic = pickRandom(matched.length > 0 ? matched : topicPool);
+  const topicCandidates = matched.length > 0 ? matched : topicPool;
+  const topic = cooldown
+    ? pickWeightedWithCooldown(topicCandidates, (t) => t.id, "topic", cooldown)
+    : pickRandom(topicCandidates);
   if (!topic) return null;
 
   // 通用题材在“全部”下随机定频道；专属题材强制使用自己的频道，避免女频题材生成男主
@@ -411,9 +595,8 @@ function resolveRandomSetup(filter: "all" | "male" | "female", draw?: SessionDra
       : undefined;
   const worldBaseId = lockedBase ?? pickRandom(allBases) ?? topic.worldBaseId;
   const foundation = getWorldFoundation(worldBaseId);
-  const baseBookId = foundation.builtinBookId;
   const bookId =
-    (worldBaseId === topic.worldBaseId ? topic.worldBookId ?? baseBookId : baseBookId) ||
+    resolveTopicWorldBookId(topic, worldBaseId) ||
     books.find((b) => b.id === worldBaseId || b.theme === worldBaseId)?.id;
 
   const ui = useUIStore.getState();

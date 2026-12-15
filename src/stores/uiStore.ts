@@ -4,6 +4,7 @@ import type { HotTropeId } from "@/lib/popularTropes";
 import type { ProviderType } from "@/types";
 import { routeWithHero } from "@/lib/motion/heroTransition";
 import type { MotionPref } from "@/lib/motion/motionPref";
+import type { HeroIntroInfo } from "@/lib/protagonistInfo";
 
 export type ThemeMode = "dark" | "light" | "system";
 export type MessageFontSize = "xs" | "sm" | "md" | "lg" | "xl";
@@ -117,6 +118,8 @@ interface UIState {
   onboardingAudience: "all" | "male" | "female";
   // 开局自动发送标记：开始冒险后由 OnboardingFlow 写入，useChat 加载完成后消费
   pendingOpeningMessage: string | null;
+  // 新开局主角概念提示框（内存态，不持久化；玩家确认缩回右上角书本后清空）
+  pendingHeroIntro: HeroIntroInfo | null;
   // Existing methods
   toggleSidebar: () => void;
   setSettingsOpen: (v: boolean) => void;
@@ -140,6 +143,7 @@ interface UIState {
   setPlayerName: (name: string) => void;
   setOnboardingAudience: (a: "all" | "male" | "female") => void;
   setPendingOpeningMessage: (msg: string | null) => void;
+  setPendingHeroIntro: (info: HeroIntroInfo | null) => void;
   resetOnboarding: () => void;
   // 长对话压缩：全局锁 + 阶段 + 自动确认框
   compressing: boolean;
@@ -268,11 +272,11 @@ export const useUIStore = create<UIState>()(
       setFormatModel: (c) => set({ formatModel: c }),
       // 新装：剧情（叙事节奏 + 人物）与角色后台进展默认开启
       pacingOn: true,
-      setPacingOn: (v) => set((s) => ({ pacingOn: v, storyAssistOn: v && s.hiddenProgressOn })),
+      setPacingOn: (v) => set((s) => ({ pacingOn: v, storyAssistOn: v || s.peopleOn || s.hiddenProgressOn })),
       peopleOn: true,
-      setPeopleOn: (v) => set({ peopleOn: v }),
+      setPeopleOn: (v) => set((s) => ({ peopleOn: v, storyAssistOn: s.pacingOn || v || s.hiddenProgressOn })),
       hiddenProgressOn: true,
-      setHiddenProgressOn: (v) => set((s) => ({ hiddenProgressOn: v, storyAssistOn: s.pacingOn && v })),
+      setHiddenProgressOn: (v) => set((s) => ({ hiddenProgressOn: v, storyAssistOn: s.pacingOn || s.peopleOn || v })),
       randomWorldEventOn: false,
       setRandomWorldEventOn: (v) => set({ randomWorldEventOn: v }),
       replyLength: "medium",
@@ -283,14 +287,17 @@ export const useUIStore = create<UIState>()(
       setStoryAssistOn: (v) =>
         set({
           storyAssistOn: v,
-          // 一个开关同时写「叙事节奏」与「角色后台进展」
+          // 一个开关同时写「叙事节奏」「人物与关系」与「场景暗线」
           pacingOn: v,
+          peopleOn: v,
           hiddenProgressOn: v,
         }),
       autoCompress: "hint",
       setAutoCompress: (v) => set({ autoCompress: v }),
       longStoryHint: null,
       setLongStoryHint: (p) => set({ longStoryHint: p }),
+      pendingHeroIntro: null,
+      setPendingHeroIntro: (info) => set({ pendingHeroIntro: info }),
       toast: null,
       toastId: 0,
       toastAction: null,
@@ -493,6 +500,7 @@ export const useUIStore = create<UIState>()(
         settingsOpen: false,
         // 长故事提示条是运行时状态，不从持久化恢复
         longStoryHint: null,
+        pendingHeroIntro: null,
         compressing: false,
         compressPrompt: null,
         compressPromptCallbacks: null,

@@ -1,7 +1,7 @@
 {
     "name": "airp-desktop",
     "private": true,
-    "version": "0.3.6",
+    "version": "1.0.0",
     "type": "module",
     "packageManager": "pnpm@11.17.0",
     "engines": {
@@ -20,10 +20,10 @@
     },
     "dependencies": {
         "@tauri-apps/api": "^2",
-        "@tauri-apps/plugin-clipboard-manager": "^2.5.0",
+        "@tauri-apps/plugin-clipboard-manager": "^2.3.3",
         "@tauri-apps/plugin-dialog": "^2",
         "@tauri-apps/plugin-fs": "^2",
-        "@tauri-apps/plugin-opener": "^2.7.3",
+        "@tauri-apps/plugin-opener": "^2.5.5",
         "@tauri-apps/plugin-shell": "^2",
         "@tauri-apps/plugin-sql": "^2.4.0",
         "highlight.js": "^11.11.1",
@@ -55,5 +55,5 @@
         "typescript-eslint": "^8.73.0",
         "vite": "^8.3.8"
     },
-    "license": "MIT"
+    "license": "GPL-3.0-or-later"
 }

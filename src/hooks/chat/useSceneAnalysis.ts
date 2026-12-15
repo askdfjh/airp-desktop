@@ -9,6 +9,7 @@ import { splitCastPersons } from "@/lib/castWatch";
 import { normalizePacing } from "@/lib/pacing";
 import { decideOnArc } from "@/lib/arcWatch";
 import { finishTurn } from "@/lib/director";
+import { recordLandedOpening } from "@/lib/randomness/openingCooldownStore";
 import { requestVolumePlan } from "@/services/volumePlan";
 import { updateMessageSceneAnalysis, updateMessageTokenUsage } from "@/lib/db";
 import { useProviderStore } from "@/stores/providerStore";
@@ -126,6 +127,7 @@ export function useSceneAnalysis({
       // 而场景分析是独立异步请求，此时通常还没返回；若在这里校验 busy，结果会被全部丢弃。
       // 只需要确认会话没被切走，结果按 msgId 回填即可。
       if (!isCurrentSession(sessionId)) return;
+      const landedTitle = result?.storyTitle?.trim();
       if (result?.storyTitle && sid) {
         // 只在标题仍是默认值时写入（用户手动改过名就不覆盖）
         const current = useSessionStore.getState().sessions.find((s) => s.id === sid)?.title ?? "";
@@ -140,6 +142,14 @@ export function useSceneAnalysis({
         delete result.storyTitle;
       }
       if (result && (result.suggestions.length > 0 || result.chapterTitle || result.location || result.characters)) {
+        // 首幕（标题原本为默认值）完成场景分析后，记录落地地点与主题到 14 天冷却历史
+        if (isDefaultTitle) {
+          const curForCooldown = useSessionStore.getState().sessions.find((s) => s.id === sid);
+          const scope = curForCooldown?.genre || curForCooldown?.worldBookId || "";
+          if (scope && (result.location || landedTitle)) {
+            recordLandedOpening({ scope, location: result.location, title: landedTitle });
+          }
+        }
         const json = JSON.stringify(result);
         // 分析请求消耗并入该消息 tokenUsage（↑ 分析 prompt，↓ 分析输出）
         const prevUsage = messagesRef.current.find((m) => m.id === msgId)?.tokenUsage;
