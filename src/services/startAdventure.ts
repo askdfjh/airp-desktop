@@ -45,6 +45,7 @@ import { defaultPacing } from "@/lib/pacing";
 import { resolveAutoStylePresetId } from "@/lib/styleMatcher";
 import { getStagePreviewCopy } from "@/lib/stagePreviewCopy";
 import { autoGenerateCast, resolveSessionDraw } from "@/lib/randomness/autoCast";
+import { assignCastOriginLayers, resolveStoryVoiceMode } from "@/lib/randomness/npcVoiceLayer";
 import type { StoryCardContext } from "@/lib/randomness/cardPrompt";
 import type { SessionDraw } from "@/lib/randomness/draw";
 import { formatStageOpeningBrief, seedStageState, stageOpeningDirective } from "@/lib/randomness/stageState";
@@ -444,15 +445,41 @@ export async function startAdventure(opts: StartAdventureOptions): Promise<strin
   }
   // 激活新创建的会话，让 DialogueNovel/useChat 能正确加载
   useSessionStore.getState().setActive(session.id);
+  const activeHookLabels = hookLabelText ? hookLabelText.split("、").filter(Boolean) : [];
+  const voiceMode = resolveStoryVoiceMode({
+    genre: topic?.label ?? selectedPresetWorld?.name ?? foundation.label,
+    worldBaseId: foundation.id,
+    hooks: [
+      ...activeHookLabels,
+      ...(effectiveTropeId === "transmigration" ? ["穿越"] : effectiveTropeId === "system" ? ["系统"] : []),
+    ],
+    isInfinite: isInfiniteFlow,
+  });
+  const castOrigins = assignCastOriginLayers(voiceMode, sessionDraw.cast);
+  const heroIdentityPart = characterProfile?.background || characterProfile?.personality || openingBrief?.situation || "";
+  const heroLocationPart = openingBrief?.scene
+    ? infiniteArchetype
+      ? `${infiniteArchetype.label}副本 · ${openingBrief.scene}`
+      : openingBrief.scene
+    : infiniteArchetype
+      ? `${infiniteArchetype.label}副本`
+      : "";
+  const openingGoalOrIncident = openingBrief?.incident || (openingBrief?.situation && openingBrief.situation !== heroIdentityPart ? openingBrief.situation : "");
+  const structuredBriefPremise = [
+    heroIdentityPart ? `身份处境：${heroIdentityPart}` : "",
+    heroLocationPart ? `所在位置：${heroLocationPart}` : "",
+    openingGoalOrIncident ? `眼前异动：${openingGoalOrIncident}` : "",
+  ]
+    .filter(Boolean)
+    .join("；");
   const rawHeroPremise =
-    characterProfile?.background ||
-    characterProfile?.personality ||
+    structuredBriefPremise ||
     selectedScenario?.description ||
     getStagePreviewCopy(sessionDraw.stage.id).intro ||
     topic?.description ||
     foundation.description;
   const heroPremiseClean = rawHeroPremise.replace(/\s+/g, " ").trim();
-  const heroPremise = heroPremiseClean.length > 90 ? `${heroPremiseClean.slice(0, 90).trimEnd()}…` : heroPremiseClean;
+  const heroPremise = heroPremiseClean.length > 130 ? `${heroPremiseClean.slice(0, 130).trimEnd()}…` : heroPremiseClean;
   ui.setPendingHeroIntro({
     sessionId: session.id,
     name: playerName,
@@ -507,9 +534,11 @@ export async function startAdventure(opts: StartAdventureOptions): Promise<strin
     worldName: selectedBook?.name ?? selectedWorldName ?? undefined,
     worldSummary: worldSummary || undefined,
     genre: topic?.label ?? selectedPresetWorld?.name ?? undefined,
-    hooks: hookLabelText ? hookLabelText.split("、") : undefined,
+    hooks: activeHookLabels.length > 0 ? activeHookLabels : undefined,
     openingSummary,
     protagonist: protagonistSummary || undefined,
+    voiceMode: voiceMode ?? undefined,
+    castOrigins,
   };
   void autoGenerateCast({
     connection: castConnection,
@@ -534,6 +563,7 @@ export async function startAdventure(opts: StartAdventureOptions): Promise<strin
           redLine: d.redLine,
           refusalStyle: d.refusalStyle,
           slot: draw.cast[i]?.slot,
+          origin: castOrigins[i],
         })),
       );
       ss.setSessionPeople(session.id, seeded);

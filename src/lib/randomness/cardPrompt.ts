@@ -4,6 +4,7 @@
 import { formatDrawBrief, type SessionDraw } from "./draw.ts";
 import { renderSketch, type Sketch } from "./skeleton.ts";
 import type { CharacterCard } from "@/types";
+import { originBadgeLabel, originVoiceRule, type NpcOriginLayer, type StoryVoiceMode } from "./npcVoiceLayer.ts";
 
 export interface CardDraft {
   name: string;
@@ -34,6 +35,10 @@ export interface StoryCardContext {
   hooks?: string[];
   openingSummary?: string;
   protagonist?: string;
+  /** 跨认知层级题材（无限流/穿越/规则怪谈） */
+  voiceMode?: StoryVoiceMode | null;
+  /** 软件分配的每个槽位出身层（索引对应 draw.cast） */
+  castOrigins?: ReadonlyArray<NpcOriginLayer | undefined>;
 }
 
 /** 套路词与顺从句：命中即重写 */
@@ -83,8 +88,15 @@ function formatStoryContextBlock(context?: StoryCardContext): string {
 }
 
 function buildUserPrompt(draw: SessionDraw, sketch: Sketch, context?: StoryCardContext): string {
+  const voiceMode = context?.voiceMode ?? null;
   const castList = draw.cast
-    .map((member, index) => `${index + 1}. ${member.slotLabel}`)
+    .map((member, index) => {
+      const origin = context?.castOrigins?.[index];
+      if (!origin) return `${index + 1}. ${member.slotLabel}`;
+      const badge = originBadgeLabel(origin, voiceMode);
+      const rule = originVoiceRule(origin, voiceMode);
+      return `${index + 1}. ${member.slotLabel}【出身层：${badge}｜说话边界：${rule}】`;
+    })
     .join("\n");
   const contextBlock = formatStoryContextBlock(context);
 

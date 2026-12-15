@@ -178,6 +178,14 @@ export interface PersonAgenda {
   doneTurn?: number;
 }
 
+import type { NpcOriginLayer } from "@/lib/randomness/npcVoiceLayer";
+
+export interface ProtagonistArchive {
+  identity?: string;
+  location?: string;
+  goal?: string;
+}
+
 export interface Person {
   name: string;
   aliases: string[];
@@ -192,6 +200,9 @@ export interface Person {
   mods: Array<{ turn: number; delta: number; reason: string; quote: string; expireTurn?: number }>;
   lastRiseTurn: number;
   keyMoments: string[];
+  /** 软件层出身与语境分层（仅跨世界/跨认知题材写入） */
+  origin?: NpcOriginLayer;
+  /** P0：角色档案修改锁（防止后台补全/分析覆盖玩家改好的设定） */
   locked?: Array<"identity" | "tier" | "edges">;
   manualTier?: PersonTier;
   /** 旧 character_states 迁过来的附加字段（称呼 / 已知 / 未决，照旧注入） */
@@ -220,6 +231,8 @@ export interface PeopleState {
   dropped?: string[];
   /** 被程序拒收的关系提议（调试导出用，界面上不显示） */
   rejected?: Array<{ turn: number; name: string; delta: number; reason: string; why: string }>;
+  /** 首幕回填的主角基础档案（身份 / 当前位置 / 眼前目标） */
+  protagonist?: ProtagonistArchive;
 }
 
 export interface Session {

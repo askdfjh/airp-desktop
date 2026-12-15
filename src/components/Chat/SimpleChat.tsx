@@ -737,6 +737,7 @@ export function SimpleChat() {
         occupancy={occupancy}
         canCompress={hasFormat && !compressing}
         onNewVolume={() => setConfirmNewVolume(true)}
+        tipStep={tipStep}
       />
 
       <ReadingSheet

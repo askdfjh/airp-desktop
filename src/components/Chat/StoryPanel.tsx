@@ -9,11 +9,17 @@ import {
   normalizePeople,
   removeEdge,
   setPersonIdentity,
+  setPersonOrigin,
   setPersonTier,
   tierOf,
   unlockPersonField,
   upsertEdge,
 } from "@/lib/people";
+import {
+  originBadgeLabel,
+  originOptionsForMode,
+  resolveStoryVoiceMode,
+} from "@/lib/randomness/npcVoiceLayer";
 import { extractProtagonistFromSession } from "@/lib/protagonistInfo";
 import { useWorldStore } from "@/stores/worldStore";
 import { useGenerationStore } from "@/stores/generationStore";
@@ -73,7 +79,7 @@ export function StoryPanel({
   const profile = sessionProfile(session, globalBook?.id ?? null);
   const isChat = (session.kind ?? "adventure") === "blank";
   const hero = useMemo(
-    () => (isChat ? null : extractProtagonistFromSession(session, playerName)),
+    () => (isChat ? null : extractProtagonistFromSession(session, playerName, session?.people)),
     [isChat, session, playerName],
   );
 
@@ -163,9 +169,9 @@ export function StoryPanel({
   const currentStylePreset = currentStyle && currentStyle !== BLANK_ID ? presets.find((p) => p.id === currentStyle) : null;
 
   const allTabs: [Tab, string][] = [
-    ["scene", "当前场景"],
+    ["scene", "场景"],
     ["cast", "人物"],
-    ["world", "世界设定"],
+    ["world", "世界"],
     ["style", "文风"],
   ];
   // 聊天会话：场景 / 人物没内容就不给空标签
@@ -250,6 +256,12 @@ export function StoryPanel({
         {tab === "cast" && (() => {
           const savePeople = (next: typeof peopleState) => setSessionPeople(session.id, next);
           const hasAnyPerson = !!hero || appearedPeople.length > 0 || appearedCast.length > 0;
+          const voiceMode = resolveStoryVoiceMode({
+            genre: session.genre,
+            worldBaseId: session.worldBookId,
+            hooks: session.pacing?.hooks,
+          });
+          const originOptions = originOptionsForMode(voiceMode);
           return (
             <div className="nx-cast-list">
               {hero && (
@@ -260,7 +272,15 @@ export function StoryPanel({
                     <span className="nx-cast-tag">{hero.genderLabel}</span>
                     {hero.perspectiveLabel && <span className="nx-cast-tag">{hero.perspectiveLabel}</span>}
                   </div>
-                  <p className="nx-hero-card-desc">{hero.premise}</p>
+                  {(hero.identity || hero.location || hero.goal) ? (
+                    <div className="nx-hero-card-desc">
+                      {hero.identity && <div>身份：{hero.identity}</div>}
+                      {hero.location && <div>位置：{hero.location}</div>}
+                      {hero.goal && <div>目标：{hero.goal}</div>}
+                    </div>
+                  ) : (
+                    <p className="nx-hero-card-desc">{hero.premise}</p>
+                  )}
                 </div>
               )}
 
@@ -305,6 +325,9 @@ export function StoryPanel({
                     >
                       <span className="nx-cast-name">{p.name}</span>
                       <span className={`nx-cast-tag nx-tier nx-tier--${TIERS.indexOf(tier)}`}>{tier}</span>
+                      {voiceMode && p.origin && originBadgeLabel(p.origin, voiceMode) && (
+                        <span className="nx-cast-tag nx-cast-tag--ai">{originBadgeLabel(p.origin, voiceMode)}</span>
+                      )}
                       {p.identity && <span className="nx-cast-sub">{p.identity}</span>}
                     </button>
                     {itemOpen && (
@@ -366,6 +389,29 @@ export function StoryPanel({
                             </>
                           )}
                         </div>
+
+                        {voiceMode && originOptions.length > 0 && (
+                          <div className="nx-person-row">
+                            <span className="nx-person-label">出身层</span>
+                            <div className="nx-seg nx-person-tiers">
+                              {originOptions.map((opt) => (
+                                <button
+                                  key={opt}
+                                  type="button"
+                                  className={p.origin === opt ? "on" : undefined}
+                                  onClick={() =>
+                                    savePeople({
+                                      ...peopleState,
+                                      people: setPersonOrigin(peopleState.people, p.name, opt),
+                                    })
+                                  }
+                                >
+                                  {originBadgeLabel(opt, voiceMode)}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        )}
 
                         <div className="nx-person-row">
                           <span className="nx-person-label">档位</span>

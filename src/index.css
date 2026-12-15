@@ -3857,13 +3857,12 @@ details > :not(summary) { margin-top: 6px; }
   bottom: 96px;
   transform: translateX(-50%);
   z-index: 2500;
-  width: min(420px, calc(100vw - 24px));
+  width: min(360px, calc(100vw - 24px));
   padding: 12px 14px 10px;
   border: 1px solid var(--seed-accent-border);
   border-radius: 14px;
-  background: var(--seed-glass);
-  backdrop-filter: blur(16px);
-  box-shadow: 0 14px 40px rgba(0, 0, 0, .35);
+  background: var(--nr-surface, var(--seed-surface));
+  box-shadow: var(--nr-shadow-pop, 0 14px 40px rgba(0, 0, 0, .25));
   color: var(--seed-fg);
 }
 .nx-tipcard-head { display: flex; align-items: center; gap: 8px; }

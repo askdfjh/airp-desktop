@@ -3,6 +3,14 @@ import { isMetaSuggestion } from "@/lib/sceneTemplate";
 import { logError } from "@/lib/appLog";
 import { cleanPersonName } from "@/lib/castWatch";
 import { pickKey } from "@/lib/jsonPick";
+import {
+  normalizeNpcOrigin,
+  originOptionsForMode,
+  originBadgeLabel,
+  type NpcOriginLayer,
+  type StoryVoiceMode,
+} from "@/lib/randomness/npcVoiceLayer";
+import type { ProtagonistArchive } from "@/types";
 
 /** R22：cast 条目里的键名（toward / 态度 / 对主角）兜底取中文键 */
 function pickKeyOf(obj: Record<string, unknown>, keys: readonly string[]): unknown {
@@ -23,6 +31,7 @@ export type CastToward = "yield" | "hold" | "none";
 export interface CastMember {
   name: string;
   toward: CastToward;
+  origin?: NpcOriginLayer;
 }
 
 /** 格式分析结果：章节名 + 场景信息 + 对话推荐 + 角色后台进展（独立 API 请求生成） */
@@ -47,6 +56,8 @@ export interface SceneAnalysis {
   arcResolved?: boolean;
   /** N4c：这一段和本卷卷纲主线有没有关系（没有卷纲时不问） */
   onArc?: boolean;
+  /** 首幕提取的主角身份 / 位置 / 眼前目标 */
+  protagonist?: ProtagonistArchive;
 }
 
 /** 场景分析调用结果：成功时含 SceneAnalysis，失败时 error 携带真实原因 */
@@ -68,7 +79,13 @@ export function buildAnalyzePrompt(
   withTitle = false,
   withArc = false,
   arc?: AnalyzeArc,
+  withProtagonist = false,
+  voiceMode?: StoryVoiceMode | null,
 ): string {
+  const originChoices = originOptionsForMode(voiceMode);
+  const castOriginField = originChoices.length > 0
+    ? `, "origin": "${originChoices.map((o) => originBadgeLabel(o, voiceMode)).join(" / ")} / 未知"`
+    : "";
   return `你是小说版面编辑。根据下方故事正文，提取版面信息并严格输出 JSON（不要 Markdown 代码块标记，不要任何解释文字，只输出 JSON 对象本身）：
 ${arc ? `\n【本卷主线】${arc.goal}；对手：${arc.antagonist}；主线地点：${arc.place}\n` : ""}
 {
@@ -78,12 +95,13 @@ ${arc ? `\n【本卷主线】${arc.goal}；对手：${arc.antagonist}；主线�
   "characters": "本段出场角色名，用顿号分隔",
   "cause": "本段剧情的起因，一句话",
   "tension": 这一段冲突和危险的程度，0～10 的整数（0 日常、3 小麻烦、5 明确冲突、7 生死或决裂、10 决战）,
-  "cast": [{"name": "本段出场的有名字的人（不含主角）", "toward": "yield / hold / none"}],
+  "cast": [{"name": "本段出场的有名字的人（不含主角）", "toward": "yield / hold / none"${castOriginField}}],
   "extras": ["本段出场但没有名字的路人，如「拎保温杯的大姐」「工作人员」，最多 4 条"],
   "arcResolved": 这一段是否把本卷的主要冲突写到了结局（true / false）,${withArc ? `
   "onArc": 主角是否主动推进本卷卷纲主线、或主动和卷纲对手交手（true / false；日常起居、帮工、闲聊、闲逛，以及避开对手一律 false）` : ""}
   "suggestions": ["下一步可执行的剧情行动或对话", "第二条", "第三条"]${withTitle ? `,
-  "storyTitle": "故事书名：用正文呈现的故事内核起一个 4-8 字书名（如：青云问道、雾港档案），不要用「主角的冒险」这类占位名"` : ""}${includeHiddenProgress ? `,
+  "storyTitle": "故事书名：用正文呈现的故事内核起一个 4-8 字书名（如：青云问道、雾港档案），不要用「主角的冒险」这类占位名"` : ""}${withProtagonist ? `,
+  "protagonist": {"identity": "主角当前身份/处境（8-22字）", "location": "主角此刻身处何地（6-18字）", "goal": "主角眼前最紧迫的目标（8-24字）"}` : ""}${includeHiddenProgress ? `,
   "hiddenProgress": "一句话概括其他主要角色（不包含主角）在幕后的各自进展——他们的行动、计划、动向；这是玩家不可见的幕后信息，正文中不得出现"` : ""}
 }
 
@@ -120,6 +138,10 @@ export async function analyzeScene(params: {
   withArc?: boolean;
   /** R46：带进提示词的本卷主线（目标/对手/地点），只给场景分析 */
   arc?: AnalyzeArc;
+  /** 首幕顺带抽取主角身份 / 位置 / 目标 */
+  withProtagonist?: boolean;
+  /** 跨认知层级题材时附带出身标签识别 */
+  voiceMode?: StoryVoiceMode | null;
   /** 失败是否重试一次（默认 true；用主模型分析时可传 false 控制成本） */
   retry?: boolean;
   signal?: AbortSignal;
@@ -152,12 +174,39 @@ async function analyzeSceneOnce(params: {
   withTitle?: boolean;
   withArc?: boolean;
   arc?: AnalyzeArc;
+  withProtagonist?: boolean;
+  voiceMode?: StoryVoiceMode | null;
   signal?: AbortSignal;
 }): Promise<SceneAnalysisResult> {
-  const { baseUrl, apiKey, model, body, currentChapterTitle, includeHiddenProgress, withTitle, withArc, arc, signal } = params;
+  const {
+    baseUrl,
+    apiKey,
+    model,
+    body,
+    currentChapterTitle,
+    includeHiddenProgress,
+    withTitle,
+    withArc,
+    arc,
+    withProtagonist,
+    voiceMode,
+    signal,
+  } = params;
   // 注意：Gemini 类上游要求 messages 至少包含一条 contents（user/assistant），纯 system 会被拒 400
   const messages: ApiMessage[] = [
-    { role: "system", content: buildAnalyzePrompt(body, currentChapterTitle, includeHiddenProgress ?? true, withTitle ?? false, withArc ?? false, arc) },
+    {
+      role: "system",
+      content: buildAnalyzePrompt(
+        body,
+        currentChapterTitle,
+        includeHiddenProgress ?? true,
+        withTitle ?? false,
+        withArc ?? false,
+        arc,
+        withProtagonist ?? false,
+        voiceMode ?? null,
+      ),
+    },
     { role: "user", content: "请分析上面要求中的故事文本，并严格按格式输出 JSON。" },
   ];
   // 超时保护：格式分析是次要请求，模型服务挂起/不可用时不能无限转圈（45s 未返回即放弃）
@@ -265,7 +314,7 @@ function parseSceneAnalysisUncached(text: string): SceneAnalysis | null {
   }
   // 出场人物：名字清洗、toward 非法值按 none、最多 6 个
   // R22：小模型会把 cast 写成字符串数组、或把键写成中文（态度 / 对主角），这里一起兜住
-  const castItems: Array<{ name: string; toward: CastToward }> = [];
+  const castItems: Array<{ name: string; toward: CastToward; origin?: NpcOriginLayer }> = [];
   const rawCast: unknown = d.cast;
   if (Array.isArray(rawCast)) {
     for (const c of rawCast) {
@@ -278,7 +327,12 @@ function parseSceneAnalysisUncached(text: string): SceneAnalysis | null {
       const rawName = typeof item.name === "string" ? item.name : pickKeyOf(item, ["name", "名字", "人物"]);
       const name = cleanPersonName(typeof rawName === "string" ? rawName : "");
       if (!name) continue;
-      castItems.push({ name, toward: toToward(pickKeyOf(item, ["toward", "态度", "对主角", "姿态"])) });
+      const origin = normalizeNpcOrigin(pickKeyOf(item, ["origin", "出身", "身份层"]));
+      castItems.push({
+        name,
+        toward: toToward(pickKeyOf(item, ["toward", "态度", "对主角", "姿态"])),
+        ...(origin ? { origin } : {}),
+      });
     }
   } else if (rawCast && typeof rawCast === "object") {
     // 也见过 {"岑锐":"yield"} 这种「名字 → 姿态」的对象写法
@@ -303,6 +357,18 @@ function parseSceneAnalysisUncached(text: string): SceneAnalysis | null {
         .filter((x, i, arr) => arr.indexOf(x) === i)
         .slice(0, 4)
     : [];
+  const rawProt = d.protagonist && typeof d.protagonist === "object" ? (d.protagonist as Record<string, unknown>) : null;
+  const protIdentity = rawProt ? str(rawProt.identity) : "";
+  const protLocation = rawProt ? str(rawProt.location) : "";
+  const protGoal = rawProt ? str(rawProt.goal) : "";
+  const protagonist: ProtagonistArchive | undefined =
+    protIdentity || protLocation || protGoal
+      ? {
+          ...(protIdentity ? { identity: protIdentity.slice(0, 60) } : {}),
+          ...(protLocation ? { location: protLocation.slice(0, 60) } : {}),
+          ...(protGoal ? { goal: protGoal.slice(0, 80) } : {}),
+        }
+      : undefined;
   return {
     chapterTitle: str(d.chapterTitle) || undefined,
     storyTitle: str(d.storyTitle) || undefined,
@@ -317,6 +383,7 @@ function parseSceneAnalysisUncached(text: string): SceneAnalysis | null {
     extras: extras.length > 0 ? extras : undefined,
     arcResolved: d.arcResolved === true ? true : undefined,
     onArc: typeof d.onArc === "boolean" ? d.onArc : undefined,
+    protagonist,
   };
 }
 

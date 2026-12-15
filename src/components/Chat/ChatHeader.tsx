@@ -34,6 +34,7 @@ export function ChatHeader({
   occupancy,
   canCompress,
   onNewVolume,
+  tipStep,
 }: {
   session: Session;
   volumes: HeaderVolume[];
@@ -51,6 +52,8 @@ export function ChatHeader({
   /** 当前卷是否还能整理出新卷 */
   canCompress?: boolean;
   onNewVolume?: () => void;
+  /** 新手引导步骤（1 时高亮右上角书本按钮） */
+  tipStep?: number;
 }) {
   const [volOpen, setVolOpen] = useState(false);
   const [ctxOpen, setCtxOpen] = useState(false);
@@ -116,7 +119,7 @@ export function ChatHeader({
           )}
           <button
             type="button"
-            className="nx-iconbtn"
+            className={"nx-iconbtn" + (tipStep === 1 ? " nx-tip-target" : "")}
             data-story-book-btn="true"
             data-book-pulse={bookPulse ? "true" : undefined}
             aria-label={isChat ? "聊天设定" : "故事档案"}
@@ -168,10 +171,17 @@ export function ChatHeader({
         anchor={ctxBtnRef.current}
         maxWidth={260}
         surface={false}
-        contentStyle={{ padding: 0, background: "transparent", border: "none", boxShadow: "none" }}
+        contentStyle={{
+          padding: 0,
+          background: "transparent",
+          border: "none",
+          boxShadow: "none",
+          borderRadius: 14,
+          overflow: "visible",
+        }}
       >
         {occupancy && (
-          <div className="nx-ctxpop nr-mo-surface">
+          <div className="nx-ctxpop">
             <div className="nx-ctxpop-line">
               <span>上下文 {occupancy.pct}%</span>
               <span className="nx-ctxpop-num">

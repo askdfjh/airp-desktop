@@ -4,7 +4,8 @@ import type { LoadedExtractedCard } from "@/lib/characterExtract";
 import { analyzeScene, parseSceneAnalysis, buildAnalyzePrompt } from "@/lib/sceneAnalyzer";
 import { estimateTokens } from "@/lib/characterExtract";
 import { logError } from "@/lib/appLog";
-import { normalizePeople } from "@/lib/people";
+import { normalizePeople, setProtagonistArchive } from "@/lib/people";
+import { normalizeNpcOrigin, resolveStoryVoiceMode, type NpcOriginLayer } from "@/lib/randomness/npcVoiceLayer";
 import { splitCastPersons } from "@/lib/castWatch";
 import { normalizePacing } from "@/lib/pacing";
 import { decideOnArc } from "@/lib/arcWatch";
@@ -29,6 +30,7 @@ interface SceneAnalysisArgs {
     castNames: string[],
     extrasNames: string[],
     toward?: Record<string, "yield" | "hold" | "none">,
+    origins?: Record<string, NpcOriginLayer | undefined>,
   ) => void;
   sessionCards: LoadedExtractedCard[];
 }
@@ -88,9 +90,20 @@ export function useSceneAnalysis({
       const store = useSessionStore.getState();
       const sid = sessionId;
       if (!isCurrentSession(sid)) return;
-      const sessionTitle = store.sessions.find((s) => s.id === sid)?.title ?? "";
+      const sessionObj = store.sessions.find((s) => s.id === sid);
+      const sessionTitle = sessionObj?.title ?? "";
       const isDefaultTitle = !sessionTitle || sessionTitle === "新冒险" || /^.+的冒险$/.test(sessionTitle);
-      const currentPlan = store.sessions.find((s) => s.id === sid)?.storyArc?.current;
+      const existingPeople = normalizePeople(sessionObj?.people);
+      const assistantCount = messagesRef.current.filter((m) => m.role === "assistant" && !m.error).length;
+      const withProtagonist = !existingPeople.protagonist && assistantCount <= 1;
+      const voiceMode = resolveStoryVoiceMode({
+        genre: sessionObj?.genre,
+        isInfinite: /无限流|本局副本随机落入/.test(sessionObj?.systemPrompt ?? ""),
+        hooks: /穿越|穿书|系统|规则怪谈|怪谈/.test(sessionObj?.systemPrompt ?? "")
+          ? [sessionObj?.systemPrompt ?? ""]
+          : undefined,
+      });
+      const currentPlan = sessionObj?.storyArc?.current;
       const arcBrief = currentPlan
         ? { goal: currentPlan.goal, antagonist: currentPlan.antagonist.name, place: currentPlan.newPlace }
         : undefined;
@@ -103,6 +116,8 @@ export function useSceneAnalysis({
         withTitle: isDefaultTitle,
         withArc: !!arcBrief,
         arc: arcBrief,
+        withProtagonist,
+        voiceMode,
       };
       // auto 模式下快速模型是连接时自动选的；用户换掉正文模型后它可能已失效。
       // 快速模型失败时回落到当前正文模型，避免「换了模型，场景就不出」。
@@ -154,12 +169,34 @@ export function useSceneAnalysis({
         // 分析请求消耗并入该消息 tokenUsage（↑ 分析 prompt，↓ 分析输出）
         const prevUsage = messagesRef.current.find((m) => m.id === msgId)?.tokenUsage;
         const usage = {
-          input: (prevUsage?.input ?? 0) + estimateTokens(buildAnalyzePrompt(body, prevChapter, includeHidden, isDefaultTitle, !!analysisParams.withArc, analysisParams.arc)),
+          input: (prevUsage?.input ?? 0) + estimateTokens(buildAnalyzePrompt(body, prevChapter, includeHidden, isDefaultTitle, !!analysisParams.withArc, analysisParams.arc, withProtagonist, voiceMode)),
           output: (prevUsage?.output ?? 0) + estimateTokens(json),
         };
         updateMessagesForSession(sessionId, (prev) => prev.map((m) => m.id === msgId ? { ...m, sceneAnalysis: json, tokenUsage: usage } : m));
         await persistMessageWrite(`message:${msgId}`, () => updateMessageSceneAnalysis(msgId, json), "useChat:saveSceneAnalysis");
         await persistMessageWrite(`message:${msgId}`, () => updateMessageTokenUsage(msgId, JSON.stringify(usage)), "useChat:saveTokenUsage");
+        // 首幕主角档案动态回填：同步更新角色卡与仍打开着的主角提示框
+        if (result.protagonist) {
+          const curSession = useSessionStore.getState().sessions.find((s) => s.id === sessionId);
+          if (curSession) {
+            const nextPeople = setProtagonistArchive(normalizePeople(curSession.people), result.protagonist);
+            useSessionStore.getState().setSessionPeople(sessionId, nextPeople);
+          }
+          const uiState = useUIStore.getState();
+          if (uiState.pendingHeroIntro && uiState.pendingHeroIntro.sessionId === sessionId) {
+            const bits = [
+              result.protagonist.identity ? `身份：${result.protagonist.identity}` : "",
+              result.protagonist.location ? `身处：${result.protagonist.location}` : "",
+              result.protagonist.goal ? `目标：${result.protagonist.goal}` : "",
+            ].filter(Boolean);
+            if (bits.length > 0) {
+              uiState.setPendingHeroIntro({
+                ...uiState.pendingHeroIntro,
+                premise: bits.join("；"),
+              });
+            }
+          }
+        }
         // 人物表（N2 第 1 节）：先按 cast/extras 口径过滤，再收人（路人只进 extras）
         const peopleBefore = normalizePeople(
           useSessionStore.getState().sessions.find((s) => s.id === sessionId)?.people,
@@ -176,11 +213,18 @@ export function useSceneAnalysis({
         );
         // 这一段的姿态（yield / hold / none）跟着名字一起记进人物（N2 第 3 节）
         const toward: Record<string, "yield" | "hold" | "none"> = {};
+        const origins: Record<string, NpcOriginLayer | undefined> = {};
         for (const c of result.cast ?? []) {
           const name = (c?.name ?? "").trim();
-          if (name && split.names.includes(name)) toward[name] = c.toward ?? "none";
+          if (name && split.names.includes(name)) {
+            toward[name] = c.toward ?? "none";
+            if (voiceMode && c.origin) {
+              const normOrigin = normalizeNpcOrigin(c.origin, voiceMode);
+              if (normOrigin) origins[name] = normOrigin;
+            }
+          }
         }
-        collectScenePeople(sessionId, split.names, split.extras, toward);
+        collectScenePeople(sessionId, split.names, split.extras, toward, origins);
         // 叙事节奏：把这一段的报告写进状态（紧张度 / 地点 / 出场人物 / 主线是否解决）
         // 只认「刚发出去那一轮」的报告：开局、重生分析、重复分析都不再改动节奏
         if (useUIStore.getState().pacingOn) {

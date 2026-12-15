@@ -1,4 +1,5 @@
 import type { Session } from "@/types";
+import { normalizePeople } from "./people.ts";
 
 export interface HeroIntroInfo {
   sessionId: string;
@@ -8,6 +9,9 @@ export interface HeroIntroInfo {
   genreLabel: string;
   perspectiveLabel: string;
   premise: string;
+  identity?: string;
+  location?: string;
+  goal?: string;
 }
 
 function cleanSnippet(raw: string, maxLen = 88): string {
@@ -24,8 +28,9 @@ function cleanSnippet(raw: string, maxLen = 88): string {
  * 不改动数据库结构，兼容历史已创建故事。
  */
 export function extractProtagonistFromSession(
-  session: Pick<Session, "id" | "systemPrompt" | "genre" | "title"> | null | undefined,
+  session: (Pick<Session, "id" | "systemPrompt" | "genre" | "title"> & { people?: unknown }) | null | undefined,
   fallbackName?: string,
+  peopleRaw?: unknown,
 ): Omit<HeroIntroInfo, "sessionId"> | null {
   if (!session) return null;
   const sp = session.systemPrompt || "";
@@ -52,10 +57,34 @@ export function extractProtagonistFromSession(
 
   const bgMatch = /背景：([^\n]+)/.exec(sp);
   const personalityMatch = /性格：([^\n]+)/.exec(sp);
+  const archive = normalizePeople(peopleRaw ?? session.people).protagonist;
   const focusMatch = /本次开局：([^\n]+)/.exec(sp);
   const sceneMatch = /^- 主角此刻：([^\n]+)/m.exec(sp);
+  const placeMatch = /^- (?:时间与场所|当前地点)：([^\n]+)/m.exec(sp);
+  const incidentMatch = /^- (?:第一处异动|眼前异动)：([^\n]+)/m.exec(sp);
+
+  const identity =
+    archive?.identity?.trim() ||
+    bgMatch?.[1]?.trim() ||
+    personalityMatch?.[1]?.trim() ||
+    sceneMatch?.[1]?.trim() ||
+    undefined;
+  const location = archive?.location?.trim() || placeMatch?.[1]?.trim() || undefined;
+  const goal =
+    archive?.goal?.trim() ||
+    incidentMatch?.[1]?.trim() ||
+    focusMatch?.[1]?.trim() ||
+    undefined;
+  const structuredPremise = [
+    identity ? `身份：${identity}` : "",
+    location ? `位置：${location}` : "",
+    goal ? `目标：${goal}` : "",
+  ]
+    .filter(Boolean)
+    .join("；");
 
   const rawPremise =
+    structuredPremise ||
     bgMatch?.[1] ||
     personalityMatch?.[1] ||
     focusMatch?.[1] ||
@@ -63,7 +92,7 @@ export function extractProtagonistFromSession(
     "";
 
   const premise =
-    cleanSnippet(rawPremise) ||
+    cleanSnippet(rawPremise, 130) ||
     `你将以「${name}」的身份在${session.genre || "这个故事"}中亲历每一幕选择与变局。`;
 
   return {
@@ -73,5 +102,8 @@ export function extractProtagonistFromSession(
     genreLabel: session.genre || "故事",
     perspectiveLabel,
     premise,
+    identity,
+    location,
+    goal,
   };
 }

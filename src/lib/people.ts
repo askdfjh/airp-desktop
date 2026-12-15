@@ -2,10 +2,18 @@
 // 只做纯函数，不碰 store / DB，方便单测。
 // 模型只提议，程序决定收不收（心思只填一次、锁住的不动、删掉的不再收）。
 
-import type { PeopleState, Person, PersonTier } from "@/types";
+import type { PeopleState, Person, PersonTier, ProtagonistArchive } from "@/types";
 import { pickArray, pickKey } from "./jsonPick.ts";
 import { isGenericName } from "./castWatch.ts";
 import { secureFloat } from "./randomness/openingCooldown.ts";
+import {
+  mergeNpcOrigin,
+  normalizeNpcOrigin,
+  originBadgeLabel,
+  originVoiceRule,
+  type NpcOriginLayer,
+  type StoryVoiceMode,
+} from "./randomness/npcVoiceLayer.ts";
 
 export const TIERS: PersonTier[] = ["敌对", "厌恶", "戒备", "中立", "松动", "信任", "亲密"];
 
@@ -161,6 +169,7 @@ export function normalizePeople(raw: unknown): PeopleState {  if (!raw || typeof
         : [],
       lastRiseTurn: Number(p.lastRiseTurn) || 0,
       keyMoments: strList(p.keyMoments, MAX_KEY_MOMENTS, 80),
+      origin: normalizeNpcOrigin(p.origin),
       locked: Array.isArray(p.locked)
         ? (p.locked.filter((x) => x === "identity" || x === "tier" || x === "edges") as Person["locked"])
         : undefined,
@@ -179,6 +188,15 @@ export function normalizePeople(raw: unknown): PeopleState {  if (!raw || typeof
       promoted: p.promoted === true ? true : undefined,
     });
   }
+  const protRaw = d.protagonist && typeof d.protagonist === "object" ? (d.protagonist as Record<string, unknown>) : null;
+  const protagonist: ProtagonistArchive | undefined = protRaw
+    ? {
+        identity: str(protRaw.identity, 60) || undefined,
+        location: str(protRaw.location, 60) || undefined,
+        goal: str(protRaw.goal, 80) || undefined,
+      }
+    : undefined;
+  const hasProt = protagonist && (protagonist.identity || protagonist.location || protagonist.goal);
   return {
     people,
     edges: Array.isArray(d.edges) ? (d.edges as PeopleState["edges"]) : [],
@@ -186,6 +204,7 @@ export function normalizePeople(raw: unknown): PeopleState {  if (!raw || typeof
     extraWatch: d.extraWatch && typeof d.extraWatch === "object" ? (d.extraWatch as Record<string, number[]>) : undefined,
     dropped: strList(d.dropped, 40, 20),
     rejected: Array.isArray(d.rejected) ? (d.rejected as PeopleState["rejected"]) : undefined,
+    protagonist: hasProt ? protagonist : undefined,
   };
 }
 
@@ -247,6 +266,8 @@ export interface CollectOptions {
   cards?: Array<{ name: string; identity?: string }>;
   /** 本卷删掉的名字，不再自动收 */
   dropped?: readonly string[];
+  /** 跨认知层级题材中，本段场景分析识别出的人物出身层 */
+  origins?: Record<string, NpcOriginLayer | undefined>;
 }
 
 export interface CollectResult {
@@ -269,13 +290,18 @@ export function collectPeople(
     if (!name || NOT_PERSON.has(name)) continue;
     if (dropped.includes(name)) continue;
     const hit = findPerson(people, name);
+    const incomingOrigin = opts.origins?.[name];
     if (hit) {
       const target = people.find((p) => p.name === hit.name)!;
       target.lastSeenTurn = Math.max(target.lastSeenTurn, turn);
+      if (incomingOrigin && !target.locked?.includes("identity")) {
+        target.origin = mergeNpcOrigin(target.origin, incomingOrigin);
+      }
       continue;
     }
     const card = opts.cards?.find((c) => c.name === name || aliasLike(c.name, name));
     const person = makePerson(name, turn, { identity: card?.identity ?? "" });
+    if (incomingOrigin) person.origin = incomingOrigin;
     people.push(person);
     added.push(person);
   }
@@ -729,6 +755,40 @@ export function unlockPersonField(people: readonly Person[], name: string, field
   });
 }
 
+/** 玩家手动切换或清除 NPC 的出身层（记进 identity 锁，避免被分析覆盖） */
+export function setPersonOrigin(
+  people: readonly Person[],
+  name: string,
+  origin: NpcOriginLayer | undefined,
+): Person[] {
+  return people.map((p) =>
+    p.name === name
+      ? {
+          ...p,
+          origin,
+          locked: origin
+            ? Array.from(new Set([...(p.locked ?? []), "identity" as const]))
+            : p.locked,
+        }
+      : p,
+  );
+}
+
+/** 保存首幕提取到的主角身份 / 位置 / 目标 */
+export function setProtagonistArchive(
+  state: PeopleState,
+  protagonist: ProtagonistArchive | undefined,
+): PeopleState {
+  if (!protagonist) return state;
+  const next: ProtagonistArchive = {
+    identity: str(protagonist.identity, 60) || state.protagonist?.identity,
+    location: str(protagonist.location, 60) || state.protagonist?.location,
+    goal: str(protagonist.goal, 80) || state.protagonist?.goal,
+  };
+  if (!next.identity && !next.location && !next.goal) return state;
+  return { ...state, protagonist: next };
+}
+
 // ===== 人物关系手动编辑（N2 第 6 节） =====
 
 function lockEdges(people: readonly Person[], names: readonly string[]): Person[] {
@@ -874,6 +934,7 @@ export function buildOnstageBlock(
   castNames: readonly string[],
   states: readonly OnstageStateRow[] = [],
   maxPeople = 5,
+  voiceMode?: StoryVoiceMode | null,
 ): string {
   const chosen: Person[] = [];
   for (const raw of castNames) {
@@ -889,7 +950,11 @@ export function buildOnstageBlock(
   const lines = chosen.map((p) => {
     const tier = tierOf(p);
     const hostile = tier === "敌对" || tier === "厌恶";
+    const originBadge = voiceMode ? originBadgeLabel(p.origin, voiceMode) : "";
+    const originRule = voiceMode ? originVoiceRule(p.origin, voiceMode) : "";
+    const headerTag = originBadge ? `${originBadge}·${tier}` : tier;
     const parts: string[] = [];
+    if (originRule) parts.push(`口吻：${originRule}`);
     // R18：心思没补上就只写名字和档位，不写「有自己的盘算」这种空话
     // 敌对 / 厌恶只写一次目标：档位说明里已经带上「除非涉及他要的」
     if (p.want && !hostile) parts.push(`想的是${p.want}`);
@@ -906,7 +971,7 @@ export function buildOnstageBlock(
     if (address && address !== "你") parts.push(`称主角为「${address}」`);
     if (known.length > 0) parts.push(`已知：${known.join("；")}`);
     if (pending.length > 0) parts.push(`未决：${pending.join("；")}`);
-    return parts.length > 0 ? `- ${p.name}（${tier}）：${parts.join("；")}。` : `- ${p.name}（${tier}）`;
+    return parts.length > 0 ? `- ${p.name}（${headerTag}）：${parts.join("；")}。` : `- ${p.name}（${headerTag}）`;
   });
 
   // 在场的人之间的关系（只写两人都在场的）
@@ -930,6 +995,7 @@ export interface CastSeedPerson {
   redLine: string;
   refusalStyle: string;
   slot?: string;
+  origin?: NpcOriginLayer;
 }
 
 const DEFAULT_SEED_STEPS = ["试探口风", "施压逼人", "收网兑现"];
@@ -967,7 +1033,8 @@ export function seedPeopleFromCast(
     const existing = findPerson(next, name);
     if (existing) {
       const lockedIdentity = existing.locked?.includes("identity") ?? false;
-      if (!lockedIdentity && !existing.identity && draft.identity) existing.identity = str(draft.identity, MAX_IDENTITY);
+      if (!existing.identity && !lockedIdentity && draft.identity) existing.identity = str(draft.identity, MAX_IDENTITY);
+      if (!lockedIdentity && draft.origin) existing.origin = mergeNpcOrigin(existing.origin, draft.origin);
       if (!existing.want && draft.goal) existing.want = str(draft.goal);
       if (!existing.redLine && draft.redLine) existing.redLine = str(draft.redLine);
       if (!existing.refusal && draft.refusalStyle) existing.refusal = str(draft.refusalStyle);
@@ -979,6 +1046,7 @@ export function seedPeopleFromCast(
     }
 
     const person = makePerson(name, 0, { identity: draft.identity });
+    if (draft.origin) person.origin = draft.origin;
     person.want = str(draft.goal);
     person.redLine = str(draft.redLine);
     person.refusal = str(draft.refusalStyle);

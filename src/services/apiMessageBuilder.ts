@@ -12,6 +12,7 @@ import { useSessionStore } from "@/stores/sessionStore";
 import { useUIStore } from "@/stores/uiStore";
 import { buildAnchorBlock } from "@/lib/randomness/characterState";
 import { buildOnstageBlock, normalizePeople } from "@/lib/people";
+import { resolveStoryVoiceMode } from "@/lib/randomness/npcVoiceLayer";
 import { buildOffstageLines, buildRumorLines } from "@/lib/offstage";
 import { splitCastPersons } from "@/lib/castWatch";
 import { buildStageAnchor, type StageState } from "@/lib/randomness/stageState";
@@ -385,10 +386,19 @@ export function buildApiMessageList(input: ApiMessageInput): ApiMessage[] {
           prevAnalysis.extras ?? [],
           { whitelist },
         );
+        const voiceMode = resolveStoryVoiceMode({
+          genre: session?.genre,
+          isInfinite: /无限流|本局副本随机落入/.test(session?.systemPrompt ?? ""),
+          hooks: /穿越|穿书|系统|规则怪谈|怪谈/.test(session?.systemPrompt ?? "")
+            ? [session?.systemPrompt ?? ""]
+            : undefined,
+        });
         const block = buildOnstageBlock(
           peopleState,
           split.names,
           input.sessionStates.map((s) => ({ name: s.name, address: s.address, known: s.known, pending: s.pending })),
+          5,
+          voiceMode,
         );
         if (block) hintItems.push({ key: "cast", priority: 3, text: block });
       }

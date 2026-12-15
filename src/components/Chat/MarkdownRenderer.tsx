@@ -5,11 +5,12 @@ import rehypeRaw from "rehype-raw";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
 import { visit, SKIP } from "unist-util-visit";
 import type { Root, Element, Text } from "hast";
-import { isValidElement } from "react";
+import { Children, cloneElement, isValidElement, type ReactNode } from "react";
 import { openExternalUrl } from "@/lib/friendlyError";
 import { parseStatusPanel, StatusPanel } from "./StatusPanel";
 import { CodePanel } from "./CodePanel";
 import { remarkNovelSystemLines, remarkSoftBreaks } from "@/lib/markdown/novelPlugins";
+import { splitNovelDialogue } from "@/lib/novelDialogueHighlight";
 
 /** 正文模式：novel = 故事排版（衬线、段落间距大），chat = 自由聊天（紧凑） */
 export type MarkdownMode = "novel" | "chat";
@@ -82,6 +83,36 @@ function extractText(node: React.ReactNode): string {
     return extractText((node.props as { children?: React.ReactNode }).children);
   }
   return "";
+}
+
+const SKIP_DIALOGUE_TAGS = new Set(["code", "pre", "a", "mark"]);
+
+/** 为小说排版段落内成对对话引号着色，跳过链接/代码/高亮标签 */
+function highlightNovelDialogue(node: ReactNode): ReactNode {
+  return Children.map(node, (child, idx) => {
+    if (typeof child === "string") {
+      const segments = splitNovelDialogue(child);
+      if (!segments.some((s) => s.isDialogue)) return child;
+      return segments.map((seg, sIdx) =>
+        seg.isDialogue ? (
+          <span key={`q-${idx}-${sIdx}`} className="nx-novel-quote">
+            {seg.text}
+          </span>
+        ) : (
+          seg.text
+        ),
+      );
+    }
+    if (isValidElement<{ children?: ReactNode }>(child)) {
+      if (typeof child.type === "string" && SKIP_DIALOGUE_TAGS.has(child.type)) {
+        return child;
+      }
+      if (child.props.children !== undefined) {
+        return cloneElement(child, undefined, highlightNovelDialogue(child.props.children));
+      }
+    }
+    return child;
+  });
 }
 
 export default function MarkdownRenderer({
@@ -158,8 +189,8 @@ export default function MarkdownRenderer({
         },
         p({ children }) {
           // 故事排版：段落交给 CSS（.nx-msg-text--serif .nx-novel-p，段距 0.9em、行高 1.95），
-          // 不再被这里的 inline style 盖掉
-          if (novel) return <p className="nx-novel-p">{children}</p>;
+          // 不再被这里的 inline style 盖掉；对话引号高亮与旁白区分颜色
+          if (novel) return <p className="nx-novel-p">{highlightNovelDialogue(children)}</p>;
           return (
             <p style={{ margin: "4px 0", lineHeight: 1.75, color: fg }}>
               {children}

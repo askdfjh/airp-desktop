@@ -13,6 +13,7 @@ import { requestVolumePlan } from "@/services/volumePlan";
 import { completeAgenda } from "@/lib/offstage";
 import { splitCastNames, splitCastPersons, isGenericName } from "@/lib/castWatch";
 import { collectPeople, normalizePeople, pickComplianceCard, promoteWatchedExtras, trackExtras, updateToward } from "@/lib/people";
+import type { NpcOriginLayer } from "@/lib/randomness/npcVoiceLayer";
 import { useSessionStore } from "@/stores/sessionStore";
 import { useUIStore } from "@/stores/uiStore";
 import { cardIdentity } from "./chatTools";
@@ -53,6 +54,7 @@ export function usePacingAndPeople({
       castNames: string[],
       extrasNames: string[],
       toward: Record<string, "yield" | "hold" | "none"> = {},
+      origins: Record<string, NpcOriginLayer | undefined> = {},
     ) => {
       if (!useUIStore.getState().peopleOn) return;
       const ss = useSessionStore.getState();
@@ -69,7 +71,7 @@ export function usePacingAndPeople({
       ];
       const split = splitCastPersons(castNames, extrasNames, { whitelist });
       const tracked = trackExtras(state.extraWatch, split.extras, turn);
-      const collected = collectPeople(state.people, split.names, turn, { cards, dropped: state.dropped });
+      const collected = collectPeople(state.people, split.names, turn, { cards, dropped: state.dropped, origins });
       // 阶段 B 卡点①：泛称出场满 2 次的这一轮就同步升格进人物表（每轮最多 1 人），
       // 不再等第 3/6/9 轮的模型起名，现代日常开局的【在场人物】因此从第 3 轮起就有内容。
       const promotedState = promoteWatchedExtras(
