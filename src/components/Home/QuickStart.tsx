@@ -29,6 +29,7 @@ import {
   getOpeningPlanConfig,
   sanitizeFlavorsForScene,
   toggleOpeningFlavor,
+  type RomanceWeightId,
 } from "@/lib/openingPlans";
 
 /** 文风预设（自动匹配之外的可选项，与经典模式风格页同一份数据） */
@@ -74,8 +75,9 @@ export function QuickStart() {
   const [draw, setDraw] = useState<SessionDraw | null>(null);
   // 叠加设定：重生 / 穿越 / 系统（重生与穿越互斥）
   const [hooksSel, setHooksSel] = useState<StoryHook["id"][]>([]);
-  // 开局规划：场景单选（null = 随机）+ 口味多选（空 = 不限/随机）
+  // 开局规划：场景单选（null = 随机）/ 感情线比重单选 + 口味多选（空 = 不限/随机）
   const [openingSceneId, setOpeningSceneId] = useState<string | null>(null);
+  const [openingRomanceWeight, setOpeningRomanceWeight] = useState<RomanceWeightId | null>(null);
   const [openingFlavorIds, setOpeningFlavorIds] = useState<string[]>([]);
   // 开局预览切换动效状态
   const [previewPhase, setPreviewPhase] = useState<PreviewPhase>("idle");
@@ -140,10 +142,10 @@ export function QuickStart() {
       : baseChoice
     : undefined;
 
-  // 当前题材 × 背景下的开局规划（场景单选 + 口味多选）
+  // 当前题材 × 背景 × 频道下的开局规划（情感版：场景+口味；其余女频及女频入口通用题材：感情线比重+口味）
   const planConfig = useMemo(
-    () => (topic && effectiveBase ? getOpeningPlanConfig(topic.id, effectiveBase) : null),
-    [topic, effectiveBase],
+    () => (topic && effectiveBase ? getOpeningPlanConfig(topic.id, effectiveBase, autoAudience) : null),
+    [topic, effectiveBase, autoAudience],
   );
   const activeScenePlan = useMemo(
     () => (planConfig && openingSceneId ? planConfig.scenes.find((s) => s.id === openingSceneId) ?? null : null),
@@ -204,11 +206,12 @@ export function QuickStart() {
     return all;
   }, [book, topic, cat, effectiveBase, activeScenePlan]);
 
-  // 换题材 / 换背景时重置场景单选并清理失效口味
+  // 换题材 / 换背景 / 换频道时重置场景单选、默认感情线比重并清理失效口味
   useEffect(() => {
     setOpeningSceneId(null);
+    setOpeningRomanceWeight(planConfig?.defaultRomanceWeight ?? null);
     setOpeningFlavorIds((cur) => (planConfig ? sanitizeFlavorsForScene(cur, null, planConfig.flavors) : []));
-  }, [topic?.id, effectiveBase]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [topic?.id, effectiveBase, autoAudience]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // 换场景方向时自动去掉与新场景不兼容的口味（如青春校园自动去掉先婚后爱），并重置列表开局选择
   useEffect(() => {
@@ -370,6 +373,9 @@ export function QuickStart() {
           scenarioId: sceneMode === "ai" ? "ai" : listScene ? listScene.id : "random",
           hookTropeIds: hookTropeIds(hooksSel),
           openingSceneId: planConfig ? openingSceneId : null,
+          openingRomanceWeight: planConfig?.romanceWeights?.length
+            ? (openingRomanceWeight ?? planConfig.defaultRomanceWeight ?? null)
+            : null,
           openingFlavorIds: planConfig ? openingFlavorIds : [],
         });
       }
@@ -448,8 +454,10 @@ export function QuickStart() {
               onRerollBase={rerollTopicBase}
               planConfig={planConfig}
               openingSceneId={openingSceneId}
+              openingRomanceWeight={openingRomanceWeight}
               openingFlavorIds={openingFlavorIds}
               onSelectOpeningScene={(sid) => setOpeningSceneId(sid)}
+              onSelectOpeningRomanceWeight={(w) => setOpeningRomanceWeight(w)}
               onToggleOpeningFlavor={(fid) => {
                 if (!planConfig) return;
                 setOpeningFlavorIds((cur) =>

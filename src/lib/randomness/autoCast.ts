@@ -4,7 +4,7 @@
 import { chatStream } from "@/providers/openai";
 import type { CharacterCard } from "@/types";
 import type { CardDraft, StoryCardContext } from "./cardPrompt.ts";
-import { drawSession, type CastPackId, type SessionDraw } from "./draw.ts";
+import { drawSession, type CastPackId, type RomanceWeight, type SessionDraw } from "./draw.ts";
 import { generateAndPersistCast } from "./castWiring.ts";
 import { stagesForBase, genericStagesForBase } from "./baseStages.ts";
 import { stageFitsChannel, type Audience } from "./audience.ts";
@@ -47,6 +47,7 @@ export function resolveSessionDraw(params: {
   draw?: SessionDraw;
   preferredStages?: readonly string[];
   castPack?: CastPackId;
+  romanceWeight?: RomanceWeight;
   /** 禁用随机机制（用户定向选题材/规则书开局时，避免后台 NPC 卡擅自塞入主线未启用的机制） */
   disableMechanics?: boolean;
 }): SessionDraw {
@@ -56,7 +57,10 @@ export function resolveSessionDraw(params: {
   const hasPreferred = !!params.preferredStages && params.preferredStages.length > 0;
   const preferredOk =
     !hasPreferred || (params.draw ? params.preferredStages!.includes(params.draw.stage.id) : false);
-  const packOk = !params.castPack || (params.draw ? params.draw.castPack === params.castPack : false);
+  const expectedPack = params.romanceWeight === "main" ? "romance" : params.castPack;
+  const packOk = !expectedPack || (params.draw ? params.draw.castPack === expectedPack : false);
+  const romanceOk =
+    !params.romanceWeight || (params.draw ? params.draw.romanceWeight === params.romanceWeight : false);
   // 跨底座题材（如规则怪谈/民俗/末世挂在 modern 底座下）时，preferredStages 本身即显式白名单，
   // 命中 preferredStages 即允许复用已抽结果，不再被原底座的默认舞台池误拒。
   const baseOrScopeOk =
@@ -64,7 +68,7 @@ export function resolveSessionDraw(params: {
     (hasPreferred
       ? preferredOk
       : params.draw.stage.base === params.worldBaseId || allowed.includes(params.draw.stage.id));
-  if (params.draw && preferredOk && packOk && baseOrScopeOk) {
+  if (params.draw && preferredOk && packOk && romanceOk && baseOrScopeOk) {
     return params.draw;
   }
   const history = loadDrawHistory();
@@ -72,6 +76,7 @@ export function resolveSessionDraw(params: {
   return drawSession({
     stageId: picked.stageId,
     castPack: params.castPack,
+    romanceWeight: params.romanceWeight,
     channel: picked.channel,
     disableMechanics: params.disableMechanics,
     history,
@@ -106,6 +111,8 @@ export async function autoGenerateCast(params: {
   draw?: SessionDraw;
   /** 显式指定配角岗位套系；未传时由抽中的舞台默认套系决定 */
   castPack?: CastPackId;
+  /** 可选：女频共用感情线比重 */
+  romanceWeight?: RomanceWeight;
   /** 本局收敛后的舞台白名单（跨底座题材透传给 resolveSessionDraw，避免复用已抽签时被误拒重抽） */
   preferredStages?: readonly string[];
   /** 禁用随机机制（定向选题材/规则书开局时透传，避免万一回退重抽又带出随机机制） */
@@ -127,6 +134,7 @@ export async function autoGenerateCast(params: {
     draw: params.draw,
     preferredStages: params.preferredStages,
     castPack: params.castPack,
+    romanceWeight: params.romanceWeight,
     disableMechanics: params.disableMechanics,
   });
   const history = loadDrawHistory();

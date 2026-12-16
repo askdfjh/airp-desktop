@@ -4,7 +4,7 @@ import { getWorldFoundation, worldFoundationLabel } from "@/lib/worldFoundations
 import type { SessionDraw } from "@/lib/randomness/draw";
 import { describeTopicWorld, getStagePreviewCopy } from "@/lib/stagePreviewCopy";
 import { STORY_HOOKS, type StoryHook } from "@/lib/storyHooks";
-import type { TopicOpeningPlanConfig } from "@/lib/openingPlans";
+import type { RomanceWeightId, TopicOpeningPlanConfig } from "@/lib/openingPlans";
 import type { WorldBook } from "@/types";
 
 export type PreviewPhase = "idle" | "exiting" | "entering" | "swap";
@@ -28,11 +28,13 @@ interface OpeningPreviewCardProps {
   hooksSel: StoryHook["id"][];
   onSelectBase: (baseId: string) => void;
   onRerollBase: () => void;
-  // 开局规划（场景单选 + 口味多选）
+  // 开局规划（场景单选 / 感情线比重单选 + 口味多选）
   planConfig?: TopicOpeningPlanConfig | null;
   openingSceneId?: string | null;
+  openingRomanceWeight?: RomanceWeightId | null;
   openingFlavorIds?: string[];
   onSelectOpeningScene?: (sceneId: string | null) => void;
+  onSelectOpeningRomanceWeight?: (weight: RomanceWeightId) => void;
   onToggleOpeningFlavor?: (flavorId: string) => void;
   onClearOpeningFlavors?: () => void;
   // 自建世界
@@ -68,8 +70,10 @@ export function OpeningPreviewCard({
   onRerollBase,
   planConfig,
   openingSceneId = null,
+  openingRomanceWeight = null,
   openingFlavorIds = [],
   onSelectOpeningScene,
+  onSelectOpeningRomanceWeight,
   onToggleOpeningFlavor,
   onClearOpeningFlavors,
   book,
@@ -209,33 +213,60 @@ export function OpeningPreviewCard({
 
           {planConfig && (
             <div className="nx-preview-plans nx-preview-stagger" data-step="2">
-              <div className="nx-preview-plan-row">
-                <span className="nx-preview-plan-k">场景</span>
-                <div className="nx-preview-plan-chips" role="radiogroup" aria-label="场景方向（单选）">
-                  <button
-                    type="button"
-                    role="radio"
-                    aria-checked={openingSceneId === null}
-                    className={`nx-preview-chip ${openingSceneId === null ? "on" : ""}`}
-                    onClick={() => onSelectOpeningScene?.(null)}
-                  >
-                    随机
-                  </button>
-                  {planConfig.scenes.map((sc) => (
+              {planConfig.scenes.length > 0 && (
+                <div className="nx-preview-plan-row">
+                  <span className="nx-preview-plan-k">场景</span>
+                  <div className="nx-preview-plan-chips" role="radiogroup" aria-label="场景方向（单选）">
                     <button
-                      key={sc.id}
                       type="button"
                       role="radio"
-                      aria-checked={openingSceneId === sc.id}
-                      className={`nx-preview-chip ${openingSceneId === sc.id ? "on" : ""}`}
-                      title={sc.hint}
-                      onClick={() => onSelectOpeningScene?.(sc.id)}
+                      aria-checked={openingSceneId === null}
+                      className={`nx-preview-chip ${openingSceneId === null ? "on" : ""}`}
+                      onClick={() => onSelectOpeningScene?.(null)}
                     >
-                      {sc.label}
+                      随机
                     </button>
-                  ))}
+                    {planConfig.scenes.map((sc) => (
+                      <button
+                        key={sc.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={openingSceneId === sc.id}
+                        className={`nx-preview-chip ${openingSceneId === sc.id ? "on" : ""}`}
+                        title={sc.hint}
+                        onClick={() => onSelectOpeningScene?.(sc.id)}
+                      >
+                        {sc.label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
-              </div>
+              )}
+
+              {planConfig.scenes.length === 0 && planConfig.romanceWeights && planConfig.romanceWeights.length > 0 && (
+                <div className="nx-preview-plan-row">
+                  <span className="nx-preview-plan-k">感情线</span>
+                  <div className="nx-preview-plan-chips" role="radiogroup" aria-label="感情线比重（单选）">
+                    {planConfig.romanceWeights.map((rw) => {
+                      const activeWeight = openingRomanceWeight ?? planConfig.defaultRomanceWeight ?? "parallel";
+                      const active = activeWeight === rw.id;
+                      return (
+                        <button
+                          key={rw.id}
+                          type="button"
+                          role="radio"
+                          aria-checked={active}
+                          className={`nx-preview-chip ${active ? "on" : ""}`}
+                          title={rw.hint}
+                          onClick={() => onSelectOpeningRomanceWeight?.(rw.id)}
+                        >
+                          {rw.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
               <div className="nx-preview-plan-row">
                 <span className="nx-preview-plan-k">
@@ -297,6 +328,9 @@ export function OpeningPreviewCard({
                     const pickedScene = openingSceneId
                       ? planConfig.scenes.find((s) => s.id === openingSceneId)
                       : null;
+                    const pickedWeight = planConfig.romanceWeights?.find(
+                      (rw) => rw.id === (openingRomanceWeight ?? planConfig.defaultRomanceWeight),
+                    );
                     const pickedFlavors = openingFlavorIds
                       .map((id) => planConfig.flavors.find((f) => f.id === id))
                       .filter((f): f is NonNullable<typeof f> => !!f);
@@ -306,8 +340,21 @@ export function OpeningPreviewCard({
                           {pickedScene && (
                             <span className="nx-preview-tag nx-preview-tag--accent">{pickedScene.label}</span>
                           )}
+                          {!pickedScene && pickedWeight && (
+                            <span className="nx-preview-tag nx-preview-tag--accent">感情·{pickedWeight.label}</span>
+                          )}
                           {pickedFlavors.map((f) => (
                             <span key={f.id} className="nx-preview-tag">{f.label}</span>
+                          ))}
+                        </>
+                      );
+                    }
+                    if (pickedWeight) {
+                      return (
+                        <>
+                          <span className="nx-preview-tag nx-preview-tag--accent">感情·{pickedWeight.label}</span>
+                          {topic.entryHints.slice(0, 3).map((hint) => (
+                            <span key={hint} className="nx-preview-tag">{hint}</span>
                           ))}
                         </>
                       );

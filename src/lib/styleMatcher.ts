@@ -226,13 +226,12 @@ export function resolveAutoProseCraft(input: AutoStyleInput): AutoProseCraft {
     return PROSE_PROFILES.romanceModern;
   }
 
-  // 6. 生活日常 / 退休 / 乡土 / 经营种田
+  // 6. 显式生活日常 / 退休 / 乡土 / 经营种田
   if (
     topic === "female-daily" ||
     topic === "all-business" ||
     stage === "silver" ||
     stage === "rural" ||
-    pack === "life" ||
     trope === "sweet" ||
     trope === "business" ||
     /日常|治愈|退休|市井|乡土|小院|经营|种田/.test(genre)
@@ -240,7 +239,7 @@ export function resolveAutoProseCraft(input: AutoStyleInput): AutoProseCraft {
     return PROSE_PROFILES.lifeWarm;
   }
 
-  // 7. 权谋 / 事业 / 职场 / 娱乐圈 / 历史 / 电竞
+  // 7. 权谋 / 事业 / 职场 / 娱乐圈 / 历史 / 电竞（放在泛 pack=life 之前，避免职场/娱乐圈/女事业被吞进生活日常）
   if (
     topic === "male-power" ||
     topic === "male-behind" ||
@@ -258,6 +257,11 @@ export function resolveAutoProseCraft(input: AutoStyleInput): AutoProseCraft {
     /争霸|权谋|朝堂|职场|事业|商业|娱乐圈|历史|电竞/.test(genre)
   ) {
     return PROSE_PROFILES.dramaSharp;
+  }
+
+  // 7b. 其余生活套系兜底（未命中职场/娱乐等强冲突题材时）
+  if (pack === "life") {
+    return PROSE_PROFILES.lifeWarm;
   }
 
   // 8. 修仙 / 玄幻 / 西幻 / 升级 / 系统 / 武侠

@@ -30,6 +30,8 @@ import {
   type SlotId,
 } from "./castPacks.ts";
 
+export type RomanceWeight = "main" | "parallel" | "accent";
+
 export { CAST_PACKS, SLOT_LABELS, SLOT_PROMPT_HINTS, type CastPackId, type SlotId };
 
 export interface CastMember {
@@ -46,6 +48,8 @@ export interface SessionDraw {
   profile: StageProfile;
   /** 本次抽取实际使用的配角岗位套系（情感 / 日常 / 权谋超凡 / 悬疑生存） */
   castPack: CastPackId;
+  /** 可选：女频共用感情线比重（控制情感位与原题材背景位的配角混编） */
+  romanceWeight?: RomanceWeight;
   /** 本次抽取实际生效的受众：由频道决定，未指定频道时回落到舞台自身受众 */
   channel: Audience;
   audience: Audience;
@@ -82,6 +86,13 @@ export interface DrawOptions {
   stageId?: string;
   /** 显式指定配角岗位套系（如古言/仙侠的情感婚恋覆写为 romance）；省略时按舞台默认套系 */
   castPack?: CastPackId;
+  /**
+   * 女频感情线比重（仅非纯情感女频题材传入）：
+   * - main：情感为主体 + 借 1 个原题材背景位；
+   * - parallel：情感与原题材背景位各占一半；
+   * - accent：原题材为主 + 保证 1 个核心关系人（love_lead）。
+   */
+  romanceWeight?: RomanceWeight;
   /**
    * 频道池：全部 / 男频 / 女频。
    * 三个池子不是同一个池子：男频=男频+通吃，女频=女频+通吃，全部=全收。
@@ -179,6 +190,40 @@ function toneMatches(geneTone: Tone, stageTone: Tone): boolean {
   return geneTone === "all" || geneTone === stageTone;
 }
 
+function pickBlendedSlots(
+  rng: Rng,
+  bgPackId: CastPackId,
+  romanceWeight: RomanceWeight,
+  history: DrawHistory | undefined,
+): SlotId[] {
+  const rom = CAST_PACKS.romance;
+  const bg = CAST_PACKS[bgPackId];
+  // 悬疑/末世/无限流背景混编情感位时跳过「家门长辈」，避免副本/末世里凭空冒出催婚家门长辈
+  const romOptional: SlotId[] =
+    bgPackId === "thriller" ? rom.optional.filter((s) => s !== "family_bar") : [...rom.optional];
+  const weightOf = (slot: SlotId) => decayWeight(1, history?.slotCounts?.[slot] ?? 0);
+
+  if (romanceWeight === "main") {
+    // 情感为主体（核心关系人 + 身边熟人 + 1~2 情感可选位）+ 借 1 个原题材背景主事位 = 4~5 人
+    const extraCount = 1 + rng.int(2);
+    const romExtra = weightedSampleWithoutReplacement(rng, romOptional, extraCount, weightOf);
+    return ["love_lead", "confidant", bg.required[0], ...romExtra];
+  }
+  if (romanceWeight === "parallel") {
+    // 双线并行（核心关系人 + 1 情感位）+（背景主事位 + 1~2 背景位）= 4~5 人
+    const romPool: SlotId[] = ["confidant", ...romOptional];
+    const [romSecond] = weightedSampleWithoutReplacement(rng, romPool, 1, weightOf);
+    const bgPool: SlotId[] = [bg.required[1], ...bg.optional];
+    const bgExtraCount = 1 + rng.int(2);
+    const bgExtra = weightedSampleWithoutReplacement(rng, bgPool, bgExtraCount, weightOf);
+    return ["love_lead", bg.required[0], ...(romSecond ? [romSecond] : []), ...bgExtra];
+  }
+  // accent：原题材为主（2 必出 + 1~2 可选）+ 额外保证 1 个核心关系人（love_lead）= 4~5 人
+  const bgExtraCount = 1 + rng.int(2);
+  const bgExtra = weightedSampleWithoutReplacement(rng, bg.optional, bgExtraCount, weightOf);
+  return ["love_lead", ...bg.required, ...bgExtra];
+}
+
 function pickCast(
   seed: string,
   profile: StageProfile,
@@ -186,18 +231,24 @@ function pickCast(
   channel: Audience,
   history: DrawHistory | undefined,
   log: SessionDraw["log"],
+  blend?: { romanceWeight?: RomanceWeight; bgPack: CastPackId },
 ): CastMember[] {
   const rng = deriveRng(seed, "cast");
   const pack = CAST_PACKS[castPack];
-  // 2 必出 + 2~3 可选 = 4~5 人；可选岗位与舞台/机制/基因共用同一套 0.55^n 随机冷却
-  const extraCount = 2 + rng.int(2);
-  const optionalPicked = weightedSampleWithoutReplacement(
-    rng,
-    pack.optional,
-    extraCount,
-    (slot) => decayWeight(1, history?.slotCounts?.[slot] ?? 0),
-  );
-  const slots = [...pack.required, ...optionalPicked];
+  let slots: SlotId[];
+  if (blend?.romanceWeight && blend.bgPack !== "romance") {
+    slots = pickBlendedSlots(rng, blend.bgPack, blend.romanceWeight, history);
+  } else {
+    // 2 必出 + 2~3 可选 = 4~5 人；可选岗位与舞台/机制/基因共用同一套 0.55^n 随机冷却
+    const extraCount = 2 + rng.int(2);
+    const optionalPicked = weightedSampleWithoutReplacement(
+      rng,
+      pack.optional,
+      extraCount,
+      (slot) => decayWeight(1, history?.slotCounts?.[slot] ?? 0),
+    );
+    slots = [...pack.required, ...optionalPicked];
+  }
 
   const usedPersona = new Set<string>();
   const categoryCount = new Map<number, number>();
@@ -285,8 +336,14 @@ function buildDraw(seed: string, options: DrawOptions, attempt: number): Session
     castFallbacks: [],
   };
   const profile = getStageProfile(stage.id);
-  const castPack: CastPackId = options.castPack ?? defaultCastPackForStage(stage.id);
-  // 情感 / 日常套系跨到高危舞台（如古言婚恋、古代轻松日常）时，按日常烈度过滤基因
+  const stagePack = defaultCastPackForStage(stage.id);
+  const romanceWeight = options.romanceWeight;
+  const castPack: CastPackId =
+    romanceWeight === "main" ? "romance" : (options.castPack ?? stagePack);
+  // 混编时的背景岗位池：优先用非情感覆写套系（如古代女事业线用 life 而非 power），否则用舞台原生套系（如宅斗/宫廷借 power 背景位）
+  const bgPack: CastPackId =
+    options.castPack && options.castPack !== "romance" ? options.castPack : stagePack;
+  // 情感 / 日常套系跨到高危舞台（如古言婚恋、女频宅斗、古代轻松日常）时，按日常烈度过滤基因
   const castProfile: StageProfile =
     castPack === "romance" || castPack === "life"
       ? { era: profile.era, tone: "slice_of_life" }
@@ -294,7 +351,7 @@ function buildDraw(seed: string, options: DrawOptions, attempt: number): Session
   const mechanics = options.disableMechanics
     ? []
     : pickMechanics(seed, stage, audience, castPack, history, log);
-  const cast = pickCast(seed, castProfile, castPack, channel, history, log);
+  const cast = pickCast(seed, castProfile, castPack, channel, history, log, { romanceWeight, bgPack });
 
   const requiredSlots = new Set<SlotId>(CAST_PACKS[castPack].required);
   const layers = [
@@ -305,7 +362,21 @@ function buildDraw(seed: string, options: DrawOptions, attempt: number): Session
   ];
   const signature = hashSeed(layers.join("|")).toString(36);
 
-  return { seed, stage, profile, castPack, channel, audience, protagonistGender, mechanics, cast, signature, layers, log };
+  return {
+    seed,
+    stage,
+    profile,
+    castPack,
+    ...(romanceWeight ? { romanceWeight } : {}),
+    channel,
+    audience,
+    protagonistGender,
+    mechanics,
+    cast,
+    signature,
+    layers,
+    log,
+  };
 }
 
 /** 同质化阈值：与最近一局有 40% 的层重合（舞台 + 机制 + 若干基因）就换 seed 重抽 */

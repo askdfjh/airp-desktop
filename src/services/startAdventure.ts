@@ -47,9 +47,12 @@ import {
   getOpeningFlavorTags,
   getOpeningPlanConfig,
   getOpeningScenePlan,
+  getRomanceWeightOption,
   pickScenePlanWithCooldown,
+  applySceneStageFocus,
   sanitizeFlavorsForScene,
   summarizeOpeningPlanForCast,
+  type RomanceWeightId,
 } from "@/lib/openingPlans";
 import { getStagePreviewCopy } from "@/lib/stagePreviewCopy";
 import { autoGenerateCast, resolveSessionDraw } from "@/lib/randomness/autoCast";
@@ -84,6 +87,8 @@ export interface StartAdventureOptions {
   hookTropeIds?: string[];
   /** 开局规划：选定的场景方向 id（单选，null/undefined 表示随机） */
   openingSceneId?: string | null;
+  /** 开局规划：非纯情感女频题材的感情线比重（主线 / 并行 / 点缀） */
+  openingRomanceWeight?: RomanceWeightId | null;
   /** 开局规划：选定的口味标签 id 列表（可多选，空表示随机） */
   openingFlavorIds?: string[];
 }
@@ -163,20 +168,24 @@ export async function startAdventure(opts: StartAdventureOptions): Promise<strin
 
   const selectedTropeId = useUIStore.getState().selectedTropeId;
 
-  // 开局规划（场景单选 + 口味多选）：有配置且未指定场景时，AI 开局按 0.55^n 冷却自动轮换场景圈层
-  const planConfig = topic ? getOpeningPlanConfig(topic.id, foundation.id) : null;
+  // 开局规划（情感版：场景单选 + 口味多选；其余女频题材：感情线比重 + 口味多选）
+  const effectiveAudience = selectedAudience ?? audienceFilter;
+  const planConfig = topic ? getOpeningPlanConfig(topic.id, foundation.id, effectiveAudience) : null;
   const requestedScenePlan = planConfig && opts.openingSceneId
-    ? getOpeningScenePlan(topic?.id, foundation.id, opts.openingSceneId)
+    ? getOpeningScenePlan(topic?.id, foundation.id, opts.openingSceneId, effectiveAudience)
     : null;
   const cleanFlavorIds = planConfig
     ? sanitizeFlavorsForScene(opts.openingFlavorIds ?? [], requestedScenePlan, planConfig.flavors)
     : [];
   const activeFlavorTags = planConfig
-    ? getOpeningFlavorTags(topic?.id, foundation.id, cleanFlavorIds)
+    ? getOpeningFlavorTags(topic?.id, foundation.id, cleanFlavorIds, effectiveAudience)
     : [];
+  const activeRomanceWeight = planConfig?.romanceWeights?.length
+    ? getRomanceWeightOption(opts.openingRomanceWeight ?? planConfig.defaultRomanceWeight)
+    : null;
   const activeScenePlan =
     requestedScenePlan ??
-    (planConfig && (scenarioId === "ai" || scenarioId === "ai-random" || !scenarioId)
+    (planConfig && planConfig.scenes.length > 0 && (scenarioId === "ai" || scenarioId === "ai-random" || !scenarioId)
       ? pickScenePlanWithCooldown(planConfig, cleanFlavorIds, openingCooldown)
       : null);
 
@@ -304,6 +313,10 @@ export async function startAdventure(opts: StartAdventureOptions): Promise<strin
     topicId: topic?.id,
     bookId: resolvedScopeBookId,
   });
+  const effectiveBriefCastPack =
+    activeRomanceWeight?.id === "main"
+      ? "romance"
+      : (castPackOverride ?? opts.draw?.castPack ?? null);
   const openingBrief = isAIOpening
     ? buildOpeningBrief({
         worldBaseId: foundation.id,
@@ -313,10 +326,10 @@ export async function startAdventure(opts: StartAdventureOptions): Promise<strin
         topicId: topic?.id ?? null,
         stageId: activeScenePlan?.stageId ?? opts.draw?.stage.id ?? null,
         scenePool: activeScenePlan?.briefPool ?? null,
-        castPack: castPackOverride ?? opts.draw?.castPack ?? null,
+        castPack: effectiveBriefCastPack,
       })
     : null;
-  const openingPlanPrompt = formatOpeningPlanPrompt(activeScenePlan, activeFlavorTags);
+  const openingPlanPrompt = formatOpeningPlanPrompt(activeScenePlan, activeFlavorTags, activeRomanceWeight);
   // 记进最近 8 条防重复记忆：下次开局不会给出同一份场景/处境/异动/关系组合
   if (openingBrief) rememberOpeningBrief(openingBrief);
   const tropeCheckIds = [effectiveTropeId, topic?.tropeId].filter((id): id is NonNullable<typeof id> => !!id);
@@ -390,7 +403,6 @@ export async function startAdventure(opts: StartAdventureOptions): Promise<strin
     ? formatOpeningExclusionDirective(getExcludedLandedOpenings(openingCooldown, exclusionScope))
     : "";
   // 统一解析本次会话的随机舞台抽签：预览复用，普通开局现场抽一套（且与副本方向/开局规划场景/细分方向语义对齐）
-  const effectiveAudience = selectedAudience ?? audienceFilter;
   const preferredStages =
     infiniteArchetype?.stages ??
     (activeScenePlan?.stageId ? [activeScenePlan.stageId] : undefined) ??
@@ -400,7 +412,7 @@ export async function startAdventure(opts: StartAdventureOptions): Promise<strin
       bookId: resolvedScopeBookId,
       subStages: openingSub?.stages,
     });
-  const sessionDraw =
+  const rawSessionDraw =
     isRandomPreviewStart && opts.draw
       ? opts.draw
       : resolveSessionDraw({
@@ -410,9 +422,12 @@ export async function startAdventure(opts: StartAdventureOptions): Promise<strin
           draw: opts.draw,
           preferredStages,
           castPack: castPackOverride,
+          romanceWeight: activeRomanceWeight?.id,
           // 非随机预览路径（用户定向选题材/规则书开局）不额外抽随机机制，避免后台 NPC 卡与主线割裂
           disableMechanics: !opts.draw,
         });
+  // 场景专属舞台气质：如古代市井 / 书院不再沿用宅斗舞台的嫡庶、名声压力
+  const sessionDraw = applySceneStageFocus(rawSessionDraw, activeScenePlan);
   const initialStageState = seedStageState(sessionDraw);
   // 自动匹配时 stylePresetId 保持为 null，发送链路会结合 stageState + genre + worldBase 动态解析预设与【题材文风】；
   // 这样后续切换预设或设成「文风空白」不会在 systemPrompt 里留下删不掉的旧文风。
@@ -565,7 +580,7 @@ export async function startAdventure(opts: StartAdventureOptions): Promise<strin
     .map((e) => `${e.title}：${e.content.replace(/\s+/g, " ").trim().slice(0, 80)}`)
     .join("；")
     .slice(0, 400);
-  const openingPlanSummary = summarizeOpeningPlanForCast(activeScenePlan, activeFlavorTags);
+  const openingPlanSummary = summarizeOpeningPlanForCast(activeScenePlan, activeFlavorTags, activeRomanceWeight);
   const openingSummary = [
     openingPlanSummary,
     selectedScenario
@@ -607,6 +622,7 @@ export async function startAdventure(opts: StartAdventureOptions): Promise<strin
     draw: sessionDraw,
     preferredStages: isRandomPreviewStart ? [sessionDraw.stage.id] : preferredStages,
     castPack: isRandomPreviewStart ? sessionDraw.castPack : castPackOverride,
+    romanceWeight: isRandomPreviewStart ? sessionDraw.romanceWeight : activeRomanceWeight?.id,
     disableMechanics: !opts.draw,
     onPersisted: ({ drafts, draw }) => {
       const ss = useSessionStore.getState();

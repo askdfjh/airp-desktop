@@ -345,6 +345,10 @@ export function defaultCastPackForStage(stageId: string): CastPackId {
  */
 const TOPIC_PACK_OVERRIDE: Readonly<Record<string, CastPackId>> = {
   "female-romance": "romance",
+  // 女频宅斗/宫廷以人物关系与感情切入为主，不套纯男频势力博弈三步与强制反派规则
+  "female-palace": "romance",
+  "female-career": "life",
+  "female-change": "life",
   "female-daily": "life",
   "female-era": "life",
   "all-business": "life",
