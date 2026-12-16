@@ -42,13 +42,23 @@ import {
 } from "@/lib/randomness/openingCooldown";
 import { loadOpeningCooldown, recordOpeningPicks } from "@/lib/randomness/openingCooldownStore";
 import { defaultPacing } from "@/lib/pacing";
-import { resolveAutoStylePresetId } from "@/lib/styleMatcher";
+import {
+  formatOpeningPlanPrompt,
+  getOpeningFlavorTags,
+  getOpeningPlanConfig,
+  getOpeningScenePlan,
+  pickScenePlanWithCooldown,
+  sanitizeFlavorsForScene,
+  summarizeOpeningPlanForCast,
+} from "@/lib/openingPlans";
 import { getStagePreviewCopy } from "@/lib/stagePreviewCopy";
 import { autoGenerateCast, resolveSessionDraw } from "@/lib/randomness/autoCast";
+import { resolveCastPackOverride } from "@/lib/randomness/castPacks";
+import { resolveStageScope, topicStageScope } from "@/lib/randomness/stageScopes";
 import { assignCastOriginLayers, resolveStoryVoiceMode } from "@/lib/randomness/npcVoiceLayer";
 import type { StoryCardContext } from "@/lib/randomness/cardPrompt";
 import type { SessionDraw } from "@/lib/randomness/draw";
-import { formatStageOpeningBrief, seedStageState, stageOpeningDirective } from "@/lib/randomness/stageState";
+import { formatStageBackgroundBrief, formatStageOpeningBrief, seedStageState, stageOpeningDirective } from "@/lib/randomness/stageState";
 import { normalizePeople, seedPeopleFromCast } from "@/lib/people";
 import { saveStageState } from "@/lib/db";
 
@@ -72,6 +82,10 @@ export interface StartAdventureOptions {
   draw?: SessionDraw;
   /** 叠加设定（热梗 id：reincarnation / transmigration / system） */
   hookTropeIds?: string[];
+  /** 开局规划：选定的场景方向 id（单选，null/undefined 表示随机） */
+  openingSceneId?: string | null;
+  /** 开局规划：选定的口味标签 id 列表（可多选，空表示随机） */
+  openingFlavorIds?: string[];
 }
 
 /**
@@ -82,10 +96,10 @@ export interface StartAdventureOptions {
  */
 export async function startAdventure(opts: StartAdventureOptions): Promise<string> {
   const ui = useUIStore.getState();
-  const isSimple = ui.uiMode === "simple";
   const openingCooldown = loadOpeningCooldown();
 
   // ===== “随便来一个”：频道、题材、世界、基础规则块随机；第一幕交给 AI 即兴 =====
+  const isRandomPreviewStart = opts.worldId === "random" && !!opts.draw;
   let worldId = opts.worldId;
   let topicSchemeId = opts.topicSchemeId ?? null;
   let mainEntryId = opts.mainEntryId ?? null;
@@ -101,22 +115,16 @@ export async function startAdventure(opts: StartAdventureOptions): Promise<strin
     worldId = resolved.worldId;
     topicSchemeId = resolved.topicSchemeId;
     mainEntryId = resolved.mainEntryId;
-    stylePresetId = resolved.stylePresetId;
+    stylePresetId = opts.stylePresetId ?? resolved.stylePresetId;
     characterId = resolved.characterId;
     scenarioId = resolved.scenarioId;
-    mode = "player";
+    mode = opts.mode === undefined ? "player" : opts.mode;
     // 随机开局会改写频道；重新读 store，避免继续用上面的旧快照
     audienceFilter = useUIStore.getState().onboardingAudience;
-    // 经典界面沿用原行为；简洁界面的视角随故事走，不在这里改全局文风
-    if (!isSimple) useGenerationStore.getState().setActivePreset("player-control");
   }
 
-  // 视角为玩家视角时：经典模式沿用原行为切到 player-control；简洁模式稍后写入会话
-  if (!isSimple && mode === "player" && useGenerationStore.getState().activePresetId !== "player-control") {
-    useGenerationStore.getState().setActivePreset("player-control");
-  }
-
-  // V2：简洁界面的文风/视角跟着故事走；文风解析在频道确定后进行（自动匹配需要题材/频道）
+  // 视角规则由 modePrompt 独立承担，不再用 player-control 覆盖用户或自动匹配的文风预设。
+  const explicitStylePresetId = stylePresetId;
 
   const worldState = useWorldStore.getState();
   // 规则书激活推迟到这里（最后一步点“开始”才执行）：中途退出开局流程不改变任何世界状态。
@@ -155,24 +163,32 @@ export async function startAdventure(opts: StartAdventureOptions): Promise<strin
 
   const selectedTropeId = useUIStore.getState().selectedTropeId;
 
-  // 文风：玩家视角固定 player-control；其余“自动匹配”按题材精确映射，不再随机抽预设。
-  // 用户显式选的文风优先，两套界面都写入故事，正文提示词与采样参数同源。
-  const storyStylePresetId: string | null =
-    mode === "player"
-      ? "player-control"
-      : stylePresetId ||
-        resolveAutoStylePresetId({
-          topicSchemeId,
-          tropeId: selectedTropeId,
-          genre: topic?.label ?? selectedPresetWorld?.name ?? selectedBook?.name,
-          worldId,
-          mode,
-        });
-  stylePresetId = storyStylePresetId;
+  // 开局规划（场景单选 + 口味多选）：有配置且未指定场景时，AI 开局按 0.55^n 冷却自动轮换场景圈层
+  const planConfig = topic ? getOpeningPlanConfig(topic.id, foundation.id) : null;
+  const requestedScenePlan = planConfig && opts.openingSceneId
+    ? getOpeningScenePlan(topic?.id, foundation.id, opts.openingSceneId)
+    : null;
+  const cleanFlavorIds = planConfig
+    ? sanitizeFlavorsForScene(opts.openingFlavorIds ?? [], requestedScenePlan, planConfig.flavors)
+    : [];
+  const activeFlavorTags = planConfig
+    ? getOpeningFlavorTags(topic?.id, foundation.id, cleanFlavorIds)
+    : [];
+  const activeScenePlan =
+    requestedScenePlan ??
+    (planConfig && (scenarioId === "ai" || scenarioId === "ai-random" || !scenarioId)
+      ? pickScenePlanWithCooldown(planConfig, cleanFlavorIds, openingCooldown)
+      : null);
 
   // 开局场景：默认 / 从列表选（显式 id）/ 随机 / AI 即兴
   const scenarioAudience = selectedAudience ?? audienceFilter;
-  const scenarioPool = resolvedScenarioPool(topicSchemeId, worldId, scenarioAudience, selectedBook);
+  const rawScenarioPool = resolvedScenarioPool(topicSchemeId, worldId, scenarioAudience, selectedBook);
+  const planMatchedScenarios = activeScenePlan?.seedIds?.length
+    ? rawScenarioPool.filter((s) =>
+        activeScenePlan.seedIds!.some((sid) => s.id === `topic:${topic?.id}:${sid}` || s.id.endsWith(`:${sid}`)),
+      )
+    : [];
+  const scenarioPool = planMatchedScenarios.length > 0 ? planMatchedScenarios : rawScenarioPool;
   if (scenarioId === "random") {
     // 避开最近 6 条刚用过的预设开局，再按细分均衡抽
     const recentScenarios = new Set(
@@ -222,8 +238,8 @@ export async function startAdventure(opts: StartAdventureOptions): Promise<strin
     ? selectedBook?.entries.find((e) => e.id === mainEntryId || e.title === mainEntryId)
     : null;
   const selectedMainEntryName = selectedMainEntry?.title ?? null;
-  const selectedStylePresetName = stylePresetId
-    ? useGenerationStore.getState().presets.find((p) => p.id === stylePresetId)?.name ?? null
+  const selectedStylePresetName = explicitStylePresetId
+    ? useGenerationStore.getState().presets.find((p) => p.id === explicitStylePresetId)?.name ?? null
     : null;
   const selectedWorldName = selectedPresetWorld?.name ?? selectedBook?.name ?? null;
   // 热梗/题材提示：经典模式用 uiStore 里记下的题材名与热梗 id；
@@ -259,27 +275,48 @@ export async function startAdventure(opts: StartAdventureOptions): Promise<strin
       : null);
   // 每次 AI 开局附加一份全新的具体简报，避免同一提示词反复生成相似的“醒来/穿越”第一幕
   // AI 即兴时再真随机+衰减给一个细分方向（题材路径与「随便来一个」生效；「我的世界」不注入）
-  const subOptions = topic ? subsForTopic(topic.id, foundation.id) : [];
+  const allSubOptions = topic ? subsForTopic(topic.id, foundation.id) : [];
+  // 预览过舞台时，优先抽与预览舞台一致的细分方向，避免细分把预览舞台挤出池子
+  const previewStageId = opts.draw?.stage.id;
+  const previewSubs = previewStageId ? allSubOptions.filter((s) => s.stages?.includes(previewStageId)) : [];
+  const subOptions = previewSubs.length > 0 ? previewSubs : allSubOptions;
   const openingSub =
     subOptions.length > 0
       ? pickWeightedWithCooldown(subOptions, (s) => s.id, "sub", openingCooldown)
       : undefined;
-  // 叠加设定：选了重生/穿越/系统就把对应项从「禁止模板开局」里放开
+  // 叠加设定：选了重生/穿越/系统（或随机预览已带对应机制）就把对应项从「禁止模板开局」里放开
   const activeHookTropeIds = (opts.hookTropeIds ?? []).filter((id) => id && id !== effectiveTropeId);
+  const drawHookIds = (opts.draw?.mechanics ?? [])
+    .map((m) => (m.id === "rebirth" || m.id === "transmigration" || m.id === "system" ? m.id : undefined))
+    .filter((id): id is "rebirth" | "transmigration" | "system" => !!id);
   const allowedHooks = [
-    ...activeHookTropeIds.map((id) => hookFromTropeId(id)?.id),
-    hookFromTropeId(topic?.tropeId)?.id,
-  ].filter((id): id is "rebirth" | "transmigration" | "system" => !!id);
+    ...new Set(
+      [
+        ...activeHookTropeIds.map((id) => hookFromTropeId(id)?.id),
+        hookFromTropeId(topic?.tropeId)?.id,
+        ...drawHookIds,
+      ].filter((id): id is "rebirth" | "transmigration" | "system" => !!id),
+    ),
+  ];
+  // 舞台池：副本方向 > 开局规划场景 > 题材×背景 > 规则书 > 细分方向；提前解析 castPack 供开局简报分流生活化异动池
+  const resolvedScopeBookId = resolvedBookId ?? (worldId ? WORLD_BOOK_MAP[worldId] : null);
+  const castPackOverride = resolveCastPackOverride({
+    topicId: topic?.id,
+    bookId: resolvedScopeBookId,
+  });
   const openingBrief = isAIOpening
     ? buildOpeningBrief({
         worldBaseId: foundation.id,
         audience: selectedAudience ?? randomAudience(),
         cooldown: openingCooldown,
-        sub: openingSub,
+        sub: activeScenePlan ? undefined : openingSub,
         topicId: topic?.id ?? null,
-        stageId: opts.draw?.stage.id ?? null,
+        stageId: activeScenePlan?.stageId ?? opts.draw?.stage.id ?? null,
+        scenePool: activeScenePlan?.briefPool ?? null,
+        castPack: castPackOverride ?? opts.draw?.castPack ?? null,
       })
     : null;
+  const openingPlanPrompt = formatOpeningPlanPrompt(activeScenePlan, activeFlavorTags);
   // 记进最近 8 条防重复记忆：下次开局不会给出同一份场景/处境/异动/关系组合
   if (openingBrief) rememberOpeningBrief(openingBrief);
   const tropeCheckIds = [effectiveTropeId, topic?.tropeId].filter((id): id is NonNullable<typeof id> => !!id);
@@ -352,26 +389,40 @@ export async function startAdventure(opts: StartAdventureOptions): Promise<strin
   const exclusionDirective = !isInfiniteFlow
     ? formatOpeningExclusionDirective(getExcludedLandedOpenings(openingCooldown, exclusionScope))
     : "";
-  // 统一解析本次会话的随机舞台抽签：预览复用，普通开局现场抽一套（且与副本方向/细分方向语义对齐）
+  // 统一解析本次会话的随机舞台抽签：预览复用，普通开局现场抽一套（且与副本方向/开局规划场景/细分方向语义对齐）
   const effectiveAudience = selectedAudience ?? audienceFilter;
-  const preferredStages = infiniteArchetype?.stages ?? openingSub?.stages;
-  const sessionDraw = resolveSessionDraw({
-    worldBaseId: castWorldBaseId,
-    audience: effectiveAudience,
-    genericOnly: castGenericOnly,
-    draw: opts.draw,
-    preferredStages,
-  });
-  // 随机预览开局（opts.draw）把舞台当硬约束；普通开局只提供轻量局势背景，不与已选开局场景打架
+  const preferredStages =
+    infiniteArchetype?.stages ??
+    (activeScenePlan?.stageId ? [activeScenePlan.stageId] : undefined) ??
+    resolveStageScope({
+      topicId: topic?.id,
+      base: foundation.id,
+      bookId: resolvedScopeBookId,
+      subStages: openingSub?.stages,
+    });
+  const sessionDraw =
+    isRandomPreviewStart && opts.draw
+      ? opts.draw
+      : resolveSessionDraw({
+          worldBaseId: castWorldBaseId,
+          audience: effectiveAudience,
+          genericOnly: castGenericOnly,
+          draw: opts.draw,
+          preferredStages,
+          castPack: castPackOverride,
+          // 非随机预览路径（用户定向选题材/规则书开局）不额外抽随机机制，避免后台 NPC 卡与主线割裂
+          disableMechanics: !opts.draw,
+        });
+  const initialStageState = seedStageState(sessionDraw);
+  // 自动匹配时 stylePresetId 保持为 null，发送链路会结合 stageState + genre + worldBase 动态解析预设与【题材文风】；
+  // 这样后续切换预设或设成「文风空白」不会在 systemPrompt 里留下删不掉的旧文风。
+  const storyStylePresetId: string | null = explicitStylePresetId;
+  stylePresetId = storyStylePresetId;
+  // 随机预览开局（opts.draw）把舞台当硬约束；普通开局提供轻量、按套系匹配且已洗牌的背景参照
   const stageBriefPrompt = opts.draw
     ? formatStageOpeningBrief(sessionDraw)
-    : [
-        "【本卷局势背景】",
-        `- 舞台资源：${sessionDraw.stage.label}（核心资源：${sessionDraw.stage.currency}）`,
-        `- 潜在压力：${sessionDraw.stage.pressures[0] ?? "处境随时生变"}；可动筹码：${sessionDraw.stage.chips.slice(0, 2).join("、")}`,
-        "说明：仅服务于上述世界观与开局场景，作为后续资源与矛盾参照，不覆盖已选开局场景。（以上舞台资源/筹码等提示词仅作背景参照，正文与人物身份严禁直接复述这些内部术语）",
-      ].join("\n");
-  const finalSystemPrompt = [systemPrompt, infiniteDirective, exclusionDirective, stageBriefPrompt]
+    : formatStageBackgroundBrief(sessionDraw, initialStageState);
+  const finalSystemPrompt = [systemPrompt, openingPlanPrompt, infiniteDirective, exclusionDirective, stageBriefPrompt]
     .filter(Boolean)
     .join("\n\n");
   // 开局开场消息：选中开局场景时，按场景设定自动发送给 AI 作为第一条消息
@@ -383,7 +434,7 @@ export async function startAdventure(opts: StartAdventureOptions): Promise<strin
     : "";
   const tropeOpeningDirective = buildTropeOpeningDirective({ tropeId: effectiveTropeId, worldviewId });
   const hookOpeningTail = hookLabelText ? `\n\n本次叠加设定：${hookLabelText}，第一幕内自然带出。` : "";
-  const stageOpeningTail = opts.draw ? stageOpeningDirective(sessionDraw) : "";
+  const stageOpeningTail = opts.draw ? stageOpeningDirective(sessionDraw, initialStageState) : "";
   const openingMessage = isAIOpening
     ? useOnboardingStore.getState().buildAIOpeningMessage(selectedWorldName || "未知世界", playerName, mode || "novel", selectedAudience, effectiveTropeId, worldviewId, !!tropePrompt)
       + (openingBrief ? openingBriefDirective(openingBrief) : "")
@@ -395,14 +446,15 @@ export async function startAdventure(opts: StartAdventureOptions): Promise<strin
         : "";
 
   const now = Date.now();
+  const defaultThinking = useUIStore.getState().defaultThinkingLevel;
   const session = {
     id: crypto.randomUUID(),
     title: playerName ? playerName + "的冒险" : "新冒险",
     systemPrompt: finalSystemPrompt,
     providerId: useProviderStore.getState().activeProviderId || "",
     model: useProviderStore.getState().activeModel || "",
-    thinkingEnabled: true,
-    thinkingLevel: "auto" as const,
+    thinkingEnabled: defaultThinking !== "off",
+    thinkingLevel: defaultThinking,
     kind: "adventure" as const,
     // 文风/视角随故事保存（简洁与经典一致）；自动匹配已解析为具体预设
     stylePresetId: storyStylePresetId,
@@ -429,7 +481,8 @@ export async function startAdventure(opts: StartAdventureOptions): Promise<strin
   // 记录本局实际抽选的开局维度到持久化冷却历史（跨刷新/新开话题生效）
   const picksToRecord: Array<{ kind: OpeningPickKind; value: string }> = [];
   if (topic?.id) picksToRecord.push({ kind: "topic", value: topic.id });
-  if (openingSub?.id) picksToRecord.push({ kind: "sub", value: openingSub.id });
+  if (activeScenePlan?.id) picksToRecord.push({ kind: "sub", value: `plan:${activeScenePlan.id}` });
+  else if (openingSub?.id) picksToRecord.push({ kind: "sub", value: openingSub.id });
   if (effectiveTropeId) picksToRecord.push({ kind: "trope", value: effectiveTropeId });
   if (selectedScenario?.id) picksToRecord.push({ kind: "scenario", value: selectedScenario.id });
   if (openingBrief?.scene) picksToRecord.push({ kind: "scene", value: openingBrief.scene });
@@ -437,9 +490,9 @@ export async function startAdventure(opts: StartAdventureOptions): Promise<strin
   if (openingBrief?.incident) picksToRecord.push({ kind: "incident", value: openingBrief.incident });
   if (openingBrief?.relation) picksToRecord.push({ kind: "relation", value: openingBrief.relation });
   if (picksToRecord.length > 0) recordOpeningPicks(picksToRecord);
-  // 抽到的舞台落成会话级局势：资源/压力/筹码从这里开始被跟踪，每轮由局势锚点注入
+  // 抽到的舞台落成会话级局势/氛围：后续每轮由锚点注入
   try {
-    await saveStageState(session.id, seedStageState(sessionDraw));
+    await saveStageState(session.id, initialStageState);
   } catch (e) {
     console.error("[stage] 局势落库失败:", e);
   }
@@ -512,7 +565,9 @@ export async function startAdventure(opts: StartAdventureOptions): Promise<strin
     .map((e) => `${e.title}：${e.content.replace(/\s+/g, " ").trim().slice(0, 80)}`)
     .join("；")
     .slice(0, 400);
+  const openingPlanSummary = summarizeOpeningPlanForCast(activeScenePlan, activeFlavorTags);
   const openingSummary = [
+    openingPlanSummary,
     selectedScenario
       ? `${selectedScenario.name}：${selectedScenario.description}`
       : openingBrief
@@ -550,6 +605,9 @@ export async function startAdventure(opts: StartAdventureOptions): Promise<strin
     // 频道决定抽取池：女频题材即使页面上选的是「全部」，也按题材自身频道抽
     audience: effectiveAudience,
     draw: sessionDraw,
+    preferredStages: isRandomPreviewStart ? [sessionDraw.stage.id] : preferredStages,
+    castPack: isRandomPreviewStart ? sessionDraw.castPack : castPackOverride,
+    disableMechanics: !opts.draw,
     onPersisted: ({ drafts, draw }) => {
       const ss = useSessionStore.getState();
       const latest = ss.sessions.find((s) => s.id === session.id);
@@ -565,6 +623,8 @@ export async function startAdventure(opts: StartAdventureOptions): Promise<strin
           slot: draw.cast[i]?.slot,
           origin: castOrigins[i],
         })),
+        1,
+        draw.castPack,
       );
       ss.setSessionPeople(session.id, seeded);
     },
@@ -597,14 +657,27 @@ function resolveRandomSetup(
   const topicPool = getTopicSchemesByAudience(filter);
   // 新故事页已预览过舞台：优先选同一底座的题材，避免"预览修仙、开局现代"
   const previewBase: string | undefined = draw ? draw.stage.base : undefined;
-  const matched = previewBase
-    ? topicPool.filter(
-        (t) =>
-          t.worldBaseId === previewBase ||
-          (t.expandableWorldBaseIds as readonly string[]).includes(previewBase),
-      )
+  const topicBases = (t: (typeof topicPool)[number]): string[] => [t.worldBaseId, ...t.expandableWorldBaseIds];
+  // 先找「某个背景的舞台池里含预览舞台」且配角套系不与预览冲突的题材，
+  // 避免预览「古代宅门（权谋/幕后流）」却配到「情感婚恋（覆写 romance）」导致开局被静默重抽
+  const stageMatched = draw
+    ? topicPool.filter((t) => topicBases(t).some((base) => topicStageScope(t.id, base)?.includes(draw.stage.id)))
     : [];
-  const topicCandidates = matched.length > 0 ? matched : topicPool;
+  const packMatched = draw
+    ? stageMatched.filter((t) => {
+        const override = resolveCastPackOverride({ topicId: t.id });
+        return !override || override === draw.castPack;
+      })
+    : [];
+  const baseMatched = previewBase ? topicPool.filter((t) => topicBases(t).includes(previewBase)) : [];
+  const topicCandidates =
+    packMatched.length > 0
+      ? packMatched
+      : stageMatched.length > 0
+        ? stageMatched
+        : baseMatched.length > 0
+          ? baseMatched
+          : topicPool;
   const topic = cooldown
     ? pickWeightedWithCooldown(topicCandidates, (t) => t.id, "topic", cooldown)
     : pickRandom(topicCandidates);
@@ -619,10 +692,18 @@ function resolveRandomSetup(
 
   const allBases = [topic.worldBaseId, ...topic.expandableWorldBaseIds];
   // 预览的舞台底座可用时锁定它，让规则书/世界观与预览一致
+  // 锁定背景：预览舞台自身底座可用且池子收得下它时优先；否则找「舞台池含预览舞台」的背景
+  // （如末世舞台挂在末世题材的「现代」背景下）；都没有时退回预览底座
+  const scopeAccepts = (base: string) => {
+    const scope = topicStageScope(topic.id, base);
+    return !scope || (!!draw && scope.includes(draw.stage.id));
+  };
+  const ownBaseOk = !!previewBase && allBases.includes(previewBase as (typeof allBases)[number]);
+  const scopedBase = draw ? allBases.find((base) => topicStageScope(topic.id, base)?.includes(draw.stage.id)) : undefined;
   const lockedBase =
-    previewBase && allBases.includes(previewBase as (typeof allBases)[number])
-      ? (previewBase as (typeof allBases)[number])
-      : undefined;
+    (ownBaseOk && scopeAccepts(previewBase!) ? (previewBase as (typeof allBases)[number]) : undefined) ??
+    scopedBase ??
+    (ownBaseOk ? (previewBase as (typeof allBases)[number]) : undefined);
   const worldBaseId = lockedBase ?? pickRandom(allBases) ?? topic.worldBaseId;
   const foundation = getWorldFoundation(worldBaseId);
   const bookId =

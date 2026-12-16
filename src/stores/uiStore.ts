@@ -1,7 +1,8 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import type { HotTropeId } from "@/lib/popularTropes";
-import type { ProviderType } from "@/types";
+import type { ProviderType, ThinkingLevel } from "@/types";
+import { THINKING_LEVELS } from "@/types";
 import { routeWithHero } from "@/lib/motion/heroTransition";
 import type { MotionPref } from "@/lib/motion/motionPref";
 import type { HeroIntroInfo } from "@/lib/protagonistInfo";
@@ -40,8 +41,8 @@ export interface FormatModelConfig {
 
 /** 回复长度（简洁设置）：短 / 适中 / 长 */
 export type ReplyLength = "short" | "medium" | "long";
-/** 创作风格（简洁设置）：只控制放开程度，不绑定视角/文风 */
-export type Creativity = "stable" | "balanced" | "creative";
+/** 创作风格（简洁设置）：auto = 按故事题材自动匹配；其余三档覆盖温度与 Top P */
+export type Creativity = "auto" | "stable" | "balanced" | "creative";
 /** 长故事整理策略（简洁设置）：自动整理 / 每次询问 / 关闭 */
 export type AutoCompressMode = "hint" | "off";
 
@@ -80,6 +81,9 @@ interface UIState {
   /** 创作风格：只覆盖温度与 Top P，不改变故事绑定的文风视角（默认平衡） */
   creativity: Creativity;
   setCreativity: (v: Creativity) => void;
+  /** 新建故事与对话的默认思考档位（默认低） */
+  defaultThinkingLevel: ThinkingLevel;
+  setDefaultThinkingLevel: (v: ThinkingLevel) => void;
   /** 剧情助手：一次控制 叙事防护 / 剧情推进 / 角色后台进展 三个开关（新装默认开） */
   storyAssistOn: boolean;
   setStoryAssistOn: (v: boolean) => void;
@@ -255,6 +259,16 @@ export function migrateUIState(persisted: unknown, version: number): UIState {
     const legacyMode = (state as { autoCompress?: unknown }).autoCompress;
     state.autoCompress = legacyMode === "off" ? "off" : "hint";
   }
+  if (version < 5 || !THINKING_LEVELS.includes(state.defaultThinkingLevel as ThinkingLevel)) {
+    state.defaultThinkingLevel = "low";
+  }
+  if (version < 5) {
+    // 旧版默认值 balanced 升级为 auto（按故事题材自动匹配）；显式选过 stable / creative 的保留
+    const prevCreativity = state.creativity as string | undefined;
+    if (!prevCreativity || prevCreativity === "balanced") {
+      state.creativity = "auto";
+    }
+  }
   return state as UIState;
 }
 
@@ -281,8 +295,10 @@ export const useUIStore = create<UIState>()(
       setRandomWorldEventOn: (v) => set({ randomWorldEventOn: v }),
       replyLength: "medium",
       setReplyLength: (v) => set({ replyLength: v }),
-      creativity: "balanced",
+      creativity: "auto",
       setCreativity: (v) => set({ creativity: v }),
+      defaultThinkingLevel: "low",
+      setDefaultThinkingLevel: (v) => set({ defaultThinkingLevel: v }),
       storyAssistOn: true,
       setStoryAssistOn: (v) =>
         set({
@@ -449,7 +465,7 @@ export const useUIStore = create<UIState>()(
     }),
     {
       name: "airp-ui-v3",
-      version: 4,
+      version: 5,
       // 仅持久化用户偏好,不持久化开局流程状态
       // appPhase/onboardingStep/selected* 每次启动由 AppShell 根据有无活跃会话重新判定
       partialize: (s) => ({
@@ -466,6 +482,7 @@ export const useUIStore = create<UIState>()(
         randomWorldEventOn: s.randomWorldEventOn,
         replyLength: s.replyLength,
         creativity: s.creativity,
+        defaultThinkingLevel: s.defaultThinkingLevel,
         storyAssistOn: s.storyAssistOn,
         autoCompress: s.autoCompress,
         // 第 2 批（规范 UI2-1）：界面模式与连接引导字段

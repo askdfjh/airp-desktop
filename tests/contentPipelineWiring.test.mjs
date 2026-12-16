@@ -100,6 +100,26 @@ test("无限流跨媒介方向池：无硬编码作品举例、连续抽取去�
     preferredStages: scifiArch.stages,
   });
   assert.ok(scifiArch.stages.includes(scoped.stage.id), `抽中舞台 ${scoped.stage.id} 应落在 ${scifiArch.stages.join(",")}`);
+
+  // 跨底座题材（规则怪谈/民俗/末世挂在 modern 底座下）：命中 preferredStages 时必须原样复用 draw，不得退回现代默认池重抽
+  for (const [stageId, worldBaseId] of [
+    ["rulehorror", "modern"],
+    ["folklore", "modern"],
+    ["folklore", "ancient"],
+    ["apocalypse", "modern"],
+  ]) {
+    const initial = drawSession({ seed: `cross-${stageId}-${worldBaseId}`, stageId, castPack: "thriller", disableMechanics: true });
+    const kept = resolveSessionDraw({
+      worldBaseId,
+      draw: initial,
+      preferredStages: [stageId],
+      castPack: "thriller",
+      disableMechanics: true,
+    });
+    assert.equal(kept.seed, initial.seed, `${stageId} 在 ${worldBaseId} 下被意外重抽`);
+    assert.equal(kept.stage.id, stageId);
+    assert.equal(kept.mechanics.length, 0);
+  }
 });
 
 test("无限流真随机维度抽样 + 同维度落地作品 14 天冷却排除 + 文本提取", () => {

@@ -24,6 +24,12 @@ import { registerBackHandler } from "@/lib/androidBack";
 import { Sheet } from "@/components/motion";
 import { drawSession, type SessionDraw } from "@/lib/randomness/draw";
 import { loadDrawHistory } from "@/lib/randomness/drawHistoryStore";
+import { resolveAutoProseCraft } from "@/lib/styleMatcher";
+import {
+  getOpeningPlanConfig,
+  sanitizeFlavorsForScene,
+  toggleOpeningFlavor,
+} from "@/lib/openingPlans";
 
 /** 文风预设（自动匹配之外的可选项，与经典模式风格页同一份数据） */
 const STYLE_IDS = ["balanced", "stable", "creative", "longform", "roleplay"];
@@ -68,6 +74,9 @@ export function QuickStart() {
   const [draw, setDraw] = useState<SessionDraw | null>(null);
   // 叠加设定：重生 / 穿越 / 系统（重生与穿越互斥）
   const [hooksSel, setHooksSel] = useState<StoryHook["id"][]>([]);
+  // 开局规划：场景单选（null = 随机）+ 口味多选（空 = 不限/随机）
+  const [openingSceneId, setOpeningSceneId] = useState<string | null>(null);
+  const [openingFlavorIds, setOpeningFlavorIds] = useState<string[]>([]);
   // 开局预览切换动效状态
   const [previewPhase, setPreviewPhase] = useState<PreviewPhase>("idle");
   const [shimmerSeq, setShimmerSeq] = useState(0);
@@ -131,6 +140,30 @@ export function QuickStart() {
       : baseChoice
     : undefined;
 
+  // 当前题材 × 背景下的开局规划（场景单选 + 口味多选）
+  const planConfig = useMemo(
+    () => (topic && effectiveBase ? getOpeningPlanConfig(topic.id, effectiveBase) : null),
+    [topic, effectiveBase],
+  );
+  const activeScenePlan = useMemo(
+    () => (planConfig && openingSceneId ? planConfig.scenes.find((s) => s.id === openingSceneId) ?? null : null),
+    [planConfig, openingSceneId],
+  );
+
+  // 当前选项对应的自动文风方向（给“自动匹配”按钮做直观预览）
+  const autoProse = useMemo(
+    () =>
+      resolveAutoProseCraft({
+        topicSchemeId: topic?.id ?? null,
+        tropeId: topic?.tropeId ?? null,
+        worldBaseId: pick.type === "random" ? draw?.stage.base ?? null : effectiveBase ?? null,
+        stageId: pick.type === "random" ? draw?.stage.id ?? null : activeScenePlan?.stageId ?? null,
+        castPack: pick.type === "random" ? draw?.castPack ?? null : null,
+        genre: topic?.label ?? book?.name ?? null,
+      }),
+    [topic, pick.type, draw, effectiveBase, book, activeScenePlan],
+  );
+
   // 题材/世界的规则书：与经典模式同一套解析（专项底座书 > 默认背景题材书 > 底座通用书）
   const resolvedBook = useMemo(() => {
     if (book) return book;
@@ -157,12 +190,33 @@ export function QuickStart() {
     setHooksSel((current) => current.filter((id) => availableHookList.some((hook) => hook.id === id)));
   }, [availableHookList]);
 
-  // 开局场景池：题材走题材开局池，自定义规则书走自己的定制开局
+  // 开局场景池：题材走题材开局池（选了具体场景方向时优先筛出匹配开局），自定义规则书走自己的定制开局
   const scenarios = useMemo(() => {
     if (book) return getCustomBookOpeningScenarios(book);
     if (!topic) return [];
-    return getTopicOpeningScenarios(topic.id, effectiveBase, cat);
-  }, [book, topic, cat, effectiveBase]);
+    const all = getTopicOpeningScenarios(topic.id, effectiveBase, cat);
+    if (activeScenePlan?.seedIds?.length) {
+      const filtered = all.filter((s) =>
+        activeScenePlan.seedIds!.some((sid) => s.id === `topic:${topic.id}:${sid}` || s.id.endsWith(`:${sid}`)),
+      );
+      if (filtered.length > 0) return filtered;
+    }
+    return all;
+  }, [book, topic, cat, effectiveBase, activeScenePlan]);
+
+  // 换题材 / 换背景时重置场景单选并清理失效口味
+  useEffect(() => {
+    setOpeningSceneId(null);
+    setOpeningFlavorIds((cur) => (planConfig ? sanitizeFlavorsForScene(cur, null, planConfig.flavors) : []));
+  }, [topic?.id, effectiveBase]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // 换场景方向时自动去掉与新场景不兼容的口味（如青春校园自动去掉先婚后爱），并重置列表开局选择
+  useEffect(() => {
+    if (planConfig) {
+      setOpeningFlavorIds((cur) => sanitizeFlavorsForScene(cur, activeScenePlan, planConfig.flavors));
+    }
+    setSceneId(RANDOM_SCENE);
+  }, [openingSceneId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // 换题材 / 换频道：默认锁定题材自带世界底座，避免一选「现代」题材就自动跳到古代或七八十年代
   useEffect(() => {
@@ -296,7 +350,8 @@ export function QuickStart() {
           worldId: "random",
           playerName: name.trim(),
           playerNameIsGenerated: nameAuto,
-          mode: "player",
+          mode: view,
+          stylePresetId: style?.id ?? null,
           // 预览过的抽取结果直接落到开局，保证“看到的”和“生成出来的”是同一套
           draw: draw ?? undefined,
         });
@@ -314,6 +369,8 @@ export function QuickStart() {
           // AI 即兴 → "ai"；列表里的“随机一个”或找不到的 id → "random"（从预设池随机）
           scenarioId: sceneMode === "ai" ? "ai" : listScene ? listScene.id : "random",
           hookTropeIds: hookTropeIds(hooksSel),
+          openingSceneId: planConfig ? openingSceneId : null,
+          openingFlavorIds: planConfig ? openingFlavorIds : [],
         });
       }
       setSimpleRoute("chat");
@@ -389,6 +446,17 @@ export function QuickStart() {
                 triggerSoftSwap();
               }}
               onRerollBase={rerollTopicBase}
+              planConfig={planConfig}
+              openingSceneId={openingSceneId}
+              openingFlavorIds={openingFlavorIds}
+              onSelectOpeningScene={(sid) => setOpeningSceneId(sid)}
+              onToggleOpeningFlavor={(fid) => {
+                if (!planConfig) return;
+                setOpeningFlavorIds((cur) =>
+                  toggleOpeningFlavor(cur, fid, planConfig.flavors, activeScenePlan, planConfig.maxFlavors),
+                );
+              }}
+              onClearOpeningFlavors={() => setOpeningFlavorIds([])}
               book={book}
               bookBaseLabel={book ? worldFoundationLabel(inferWorldBase(book)) : undefined}
               onChangeBook={pickMyWorld}
@@ -439,7 +507,13 @@ export function QuickStart() {
               <div className="nx-more-row">
                 <span className="nx-label">文风</span>
                 <div className="nx-seg">
-                  <button className={styleId === null ? "on" : ""} onClick={() => setStyleId(null)}>自动匹配</button>
+                  <button
+                    className={styleId === null ? "on" : ""}
+                    title={autoProse.craft}
+                    onClick={() => setStyleId(null)}
+                  >
+                    自动匹配 · {autoProse.label}
+                  </button>
                   {styles.map((s) => (
                     <button key={s.id} className={styleId === s.id ? "on" : ""} onClick={() => setStyleId(s.id)}>
                       {s.name}

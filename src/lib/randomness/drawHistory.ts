@@ -8,7 +8,7 @@ import type { DrawHistory, SessionDraw } from "./draw.ts";
 export const HISTORY_WINDOW = 12;
 
 export interface DrawRecord {
-  /** 与 SessionDraw.layers 同构：stage:xxx / mech:xxx / persona:xxx / quirk:xxx */
+  /** 与 SessionDraw.layers 同构：stage:xxx / mech:xxx / slot:xxx / persona:xxx / skel:xxx */
   layers: string[];
   at: number;
 }
@@ -22,8 +22,12 @@ export function emptyStoredHistory(): StoredHistory {
   return { version: 1, records: [] };
 }
 
-export function recordFromDraw(draw: SessionDraw, at = Date.now()): DrawRecord {
-  return { layers: draw.layers.slice(), at };
+export function recordFromDraw(
+  draw: SessionDraw,
+  at = Date.now(),
+  extraLayers: readonly string[] = [],
+): DrawRecord {
+  return { layers: [...draw.layers, ...extraLayers], at };
 }
 
 /** 追加一局并把窗口裁到最近 N 局 */
@@ -36,8 +40,9 @@ export function appendRecord(history: StoredHistory, record: DrawRecord): Stored
 export function toDrawHistory(history: StoredHistory): DrawHistory {
   const stageCounts: Record<string, number> = {};
   const mechanicCounts: Record<string, number> = {};
+  const slotCounts: Record<string, number> = {};
   const personaCounts: Record<string, number> = {};
-  const quirkCounts: Record<string, number> = {};
+  const skeletonCounts: Record<string, number> = {};
 
   const bump = (map: Record<string, number>, id: string) => {
     map[id] = (map[id] ?? 0) + 1;
@@ -52,16 +57,18 @@ export function toDrawHistory(history: StoredHistory): DrawHistory {
       if (!id) continue;
       if (kind === "stage") bump(stageCounts, id);
       else if (kind === "mech") bump(mechanicCounts, id);
+      else if (kind === "slot") bump(slotCounts, id);
       else if (kind === "persona") bump(personaCounts, id);
-      else if (kind === "quirk") bump(quirkCounts, id);
+      else if (kind === "skel") bump(skeletonCounts, id);
     }
   }
 
   return {
     stageCounts,
     mechanicCounts,
+    slotCounts,
     personaCounts,
-    quirkCounts,
+    skeletonCounts,
     recentLayers: history.records.map((record) => record.layers),
   };
 }

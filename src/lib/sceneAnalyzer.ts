@@ -87,7 +87,7 @@ export function buildAnalyzePrompt(
     ? `, "origin": "${originChoices.map((o) => originBadgeLabel(o, voiceMode)).join(" / ")} / 未知"`
     : "";
   return `你是小说版面编辑。根据下方故事正文，提取版面信息并严格输出 JSON（不要 Markdown 代码块标记，不要任何解释文字，只输出 JSON 对象本身）：
-${arc ? `\n【本卷主线】${arc.goal}；对手：${arc.antagonist}；主线地点：${arc.place}\n` : ""}
+${arc ? `\n【本卷主线】${arc.goal}${arc.antagonist ? `；关键人物/对手：${arc.antagonist}` : ""}；主线地点：${arc.place}\n` : ""}
 {
   "chapterTitle": "章节名：仅当剧情推进到新阶段（场景切换/重大事件/时间跳跃）时才更新，4-10 字古典章回体风格（如：初入宗门、山门惊变）；否则原样返回当前章节名${currentChapterTitle ? `「${currentChapterTitle}」` : "（没有则返回空字符串）"}",
   "location": "当前具体地点，一句话",
@@ -98,7 +98,7 @@ ${arc ? `\n【本卷主线】${arc.goal}；对手：${arc.antagonist}；主线�
   "cast": [{"name": "本段出场的有名字的人（不含主角）", "toward": "yield / hold / none"${castOriginField}}],
   "extras": ["本段出场但没有名字的路人，如「拎保温杯的大姐」「工作人员」，最多 4 条"],
   "arcResolved": 这一段是否把本卷的主要冲突写到了结局（true / false）,${withArc ? `
-  "onArc": 主角是否主动推进本卷卷纲主线、或主动和卷纲对手交手（true / false；日常起居、帮工、闲聊、闲逛，以及避开对手一律 false）` : ""}
+  "onArc": 主角是否主动推进本卷卷纲主线、或主动与本卷关键人物/对手正面互动交锋（true / false；日常起居、帮工、闲聊、闲逛，以及避开主线与关键人物一律 false）` : ""}
   "suggestions": ["下一步可执行的剧情行动或对话", "第二条", "第三条"]${withTitle ? `,
   "storyTitle": "故事书名：用正文呈现的故事内核起一个 4-8 字书名（如：青云问道、雾港档案），不要用「主角的冒险」这类占位名"` : ""}${withProtagonist ? `,
   "protagonist": {"identity": "主角当前身份/处境（8-22字）", "location": "主角此刻身处何地（6-18字）", "goal": "主角眼前最紧迫的目标（8-24字）"}` : ""}${includeHiddenProgress ? `,
@@ -113,7 +113,7 @@ ${arc ? `\n【本卷主线】${arc.goal}；对手：${arc.antagonist}；主线�
   yield = 顺着主角、附和他、夸他；hold = 坚持自己的打算、拒绝、提条件；none = 和主角没有直接来往
 - cast 只写有名字的人：姓名（沈砚舟）、称号（沈嬷嬷）、固定称呼（赵师兄、柳掌柜）都算；
   「翻手机的男人」「工作人员」「拎保温杯的大姐」这类没有名字的路人一律写进 extras，不要写进 cast
-- arcResolved 只在「这一段已经把本卷的主要冲突解决掉」时才给 true，普通推进一律 false${withArc ? "\n- onArc：只有主角主动去做跟【本卷主线】有关的事才算 true——追查、准备、和对手或对手的人正面交锋；主角离开主线地点、在做别的事时，哪怕对手的人追到眼前、正文提了一句主线，只要主角避开、无视或拒绝，就算 false" : ""}
+- arcResolved 只在「这一段已经把本卷的主要冲突解决掉」时才给 true，普通推进一律 false${withArc ? "\n- onArc：只有主角主动去做跟【本卷主线】有关的事才算 true——追查、准备、沟通推进、与关键人物或对手正面交锋；主角离开主线地点、在做别的事时，哪怕对方找上门或正文顺口提了一句主线，只要主角避开、无视或拒绝，就算 false" : ""}
 - 所有字段值为空时用空字符串（cast / extras 用空数组、arcResolved 用 false）
 - 整个 JSON 控制在 800 token 以内，不要解释
 

@@ -165,9 +165,9 @@ export function buildOpenAICompatThinking(input: {
       return { reasoning: { effort: level } };
 
     case "api.deepseek.com":
-      // deepseek-chat 是官方的非思考模型：默认（自动 / 关闭）不发思考参数，保持原来的行为；
-      // 用户手动选了具体档位，或服务商设成「总是发送」时才照常发。
-      if (mode === "auto" && /^deepseek-chat\b/i.test(m) && (level === "auto" || level === "off")) {
+      // deepseek-chat 是官方的非思考模型：auto 模式下除非用户在模型列表手动标记为支持思考，
+      // 否则不因默认思考档位（如 low / auto）强行开启思考；服务商选「始终发送」时才照常发。
+      if (mode === "auto" && /^deepseek-chat\b/i.test(m) && !reasoning) {
         return {};
       }
       return deepseekStyle(level, m);

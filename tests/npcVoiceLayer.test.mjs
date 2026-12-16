@@ -51,12 +51,36 @@ test("assignCastOriginLayers separates infinite teammates from dungeon natives",
     "world_native",
   ]);
   assert.deepEqual(assignCastOriginLayers("rulehorror", slots), [
-    "anomaly",
+    "insider",
     "civilian",
     "anomaly",
     "anomaly",
   ]);
   assert.deepEqual(assignCastOriginLayers(null, slots), [undefined, undefined, undefined, undefined]);
+});
+
+test("assignCastOriginLayers aligns with thriller pack slots for infinite and rulehorror", () => {
+  const thrillerSlots = [
+    { slot: "site_order" },
+    { slot: "partner" },
+    { slot: "threat" },
+    { slot: "veteran" },
+    { slot: "bystander" },
+  ];
+  assert.deepEqual(assignCastOriginLayers("infinite", thrillerSlots), [
+    "world_native",
+    "reincarnator",
+    "world_native",
+    "reincarnator",
+    "world_native",
+  ]);
+  assert.deepEqual(assignCastOriginLayers("rulehorror", thrillerSlots), [
+    "insider",
+    "civilian",
+    "anomaly",
+    "insider",
+    "civilian",
+  ]);
 });
 
 test("normalizeNpcOrigin and mergeNpcOrigin enforce mode boundaries and upgrade direction", () => {

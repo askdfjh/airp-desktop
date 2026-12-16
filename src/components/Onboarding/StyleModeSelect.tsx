@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useGenerationStore } from "@/stores/generationStore";
 import { useUIStore } from "@/stores/uiStore";
 
@@ -36,12 +36,6 @@ export function StyleModeSelect() {
     boxShadow: active ? "0 0 0 1px var(--seed-accent), 0 8px 24px -12px var(--seed-accent-glow)" : undefined,
   });
 
-  useEffect(() => {
-    if (selectedMode === "player" && activePresetId !== "player-control") {
-      setActivePreset("player-control");
-    }
-  }, [selectedMode, activePresetId, setActivePreset]);
-
   const chooseStyle = (id: string | null, name: string | null) => {
     setSelectedStyle(id);
     setSelectedStylePreset(id, name);
@@ -51,7 +45,6 @@ export function StyleModeSelect() {
   const chooseMode = (mode: "novel" | "player" | "custom") => {
     setSelected(mode);
     setSelectedMode(mode);
-    if (mode === "player") setActivePreset("player-control");
   };
 
   return (

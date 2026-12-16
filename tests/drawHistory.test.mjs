@@ -22,19 +22,19 @@ test("窗口只保留最近 N 局", () => {
   assert.equal(history.records[history.records.length - 1].at, HISTORY_WINDOW + 4);
 });
 
-test("窗口内 layers 汇总成四类计数", () => {
+test("窗口内 layers 汇总成四类计数（含可选岗位冷却，旧 quirk 记录静默忽略）", () => {
   const history = {
     version: 1,
     records: [
-      { layers: ["stage:modern", "mech:system", "persona:p01-01", "persona:p01-01", "quirk:q-01"], at: 1 },
-      { layers: ["stage:modern", "persona:p01-02"], at: 2 },
+      { layers: ["stage:modern", "mech:system", "slot:patron", "persona:p01-01", "persona:p01-01", "quirk:q-01"], at: 1 },
+      { layers: ["stage:modern", "slot:patron", "slot:mentor", "persona:p01-02"], at: 2 },
     ],
   };
   const d = toDrawHistory(history);
   assert.deepEqual(d.stageCounts, { modern: 2 });
   assert.deepEqual(d.mechanicCounts, { system: 1 });
+  assert.deepEqual(d.slotCounts, { patron: 2, mentor: 1 });
   assert.deepEqual(d.personaCounts, { "p01-01": 2, "p01-02": 1 });
-  assert.deepEqual(d.quirkCounts, { "q-01": 1 });
   assert.equal(d.recentLayers.length, 2);
 });
 

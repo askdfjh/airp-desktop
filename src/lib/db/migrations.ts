@@ -192,6 +192,13 @@ const MIGRATIONS: Migration[] = [
       await tryAlter(d, `ALTER TABLE sessions ADD COLUMN people TEXT;`);
     },
   },
+  {
+    version: 14,
+    description: "配角与局势套系：session_stage_state.castPack（跨底座情感/日常不再退回高危局势措辞）",
+    up: async (d) => {
+      await tryAlter(d, `ALTER TABLE session_stage_state ADD COLUMN castPack TEXT;`);
+    },
+  },
 ];
 
 export async function runMigrations(d: Database, options: MigrationOptions = {}): Promise<void> {

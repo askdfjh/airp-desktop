@@ -3,6 +3,7 @@
 // 生命周期 1~2 年，全部数据化，禁止写进 if-else。
 
 import { audienceFits, type Audience } from "./audience.ts";
+import type { CastPackId } from "./castPacks.ts";
 
 export type MechanicClass = "additive" | "replacement" | "relationship" | "pressure";
 
@@ -17,6 +18,8 @@ export interface MechanicPack {
   effect: string;
   /** 白名单：只有列出的舞台允许叠加 */
   allowedStages: string[];
+  /** 不适配的配角套系（如跨底座的情感婚恋/轻松日常不抽幕后流、规则博弈等） */
+  blockedPacks?: readonly CastPackId[];
   /** 依赖：必须同时存在其中之一 */
   requires?: string[];
   /** 互斥：不能与之共存 */
@@ -38,8 +41,9 @@ export const MECHANIC_PACKS: readonly MechanicPack[] = [
     label: "系统",
     audience: "all",
     klass: "replacement",
-    effect: "给角色一个只发任务与代价、不解释来历的面板；奖励必须绑定可见代价，不能替角色做决定，也不得替代舞台原有资源体系。",
+    effect: "角色身边多了一个来历不明的任务面板，只抛出条件与回报、很少多作解释；每次兑现往往伴随着相应代价，最终怎么取舍仍落在角色自己手上。",
     allowedStages: ["modern", "workplace", "school", "entertainment", "esports", "cultivation", "fantasy", "apocalypse", "infinite", "scifi", "cyber", "western", "steampunk"],
+    blockedPacks: ["romance"],
     excludes: ["rulegame"],
     weight: 1.2,
     worldHostility: 0,
@@ -50,7 +54,7 @@ export const MECHANIC_PACKS: readonly MechanicPack[] = [
     label: "重生",
     audience: "all",
     klass: "additive",
-    effect: "角色带着一段记忆回到当下，只提供信息差；开局必须出现他这次一定要拦下的那件事。",
+    effect: "角色带着一段先前的记忆回到眼下节点，手头握着些旁人不知的信息差；开局便隐约碰上那件最想改写或拦下的旧事。",
     allowedStages: ["modern", "workplace", "romance", "palace", "zhaidou", "retro", "cultivation", "fantasy", "apocalypse", "history", "entertainment"],
     excludes: ["transmigration"],
     weight: 1.1,
@@ -61,7 +65,7 @@ export const MECHANIC_PACKS: readonly MechanicPack[] = [
     label: "穿越 / 穿书",
     audience: "all",
     klass: "additive",
-    effect: "角色带着错位身份进入现成关系网，开局就撞上这个身份的债务或仇人；不引用任何具体作品。",
+    effect: "角色顶着略带错位的身份落进现成关系网，刚站稳脚跟便要接手这具身份留下的烂摊子与旧纠葛；保持原创背景，不点名具体作品。",
     allowedStages: ["cultivation", "fantasy", "western", "steampunk", "scifi", "cyber", "palace", "zhaidou", "apocalypse", "infinite", "school"],
     excludes: ["rebirth"],
     weight: 1.0,
@@ -72,7 +76,7 @@ export const MECHANIC_PACKS: readonly MechanicPack[] = [
     label: "快穿",
     audience: "female",
     klass: "additive",
-    effect: "同一角色在多个舞台间切换身份，每段开头必须先交代本次身份的一条硬约束。",
+    effect: "同一角色在不同处境间轮换身份，每段旅程开头都先交代眼前这重身份最绕不开的顾忌与处境。",
     allowedStages: ["romance", "palace", "zhaidou", "entertainment", "school"],
     weight: 0.7,
     worldHostility: 0,
@@ -85,7 +89,7 @@ export const MECHANIC_PACKS: readonly MechanicPack[] = [
     label: "女配翻身",
     audience: "female",
     klass: "additive",
-    effect: "角色是原叙事的配角，只知道部分剧情；改命必须靠当下行动，不能靠预知一路平推。",
+    effect: "角色原本只是旧局里不起眼的一角，对后续走向只知晓零星片段；想要扭转处境仍要靠眼下步步筹谋，单凭先知很难轻松过关。",
     allowedStages: ["palace", "zhaidou", "romance", "school", "entertainment"],
     requires: ["rebirth", "transmigration"],
     weight: 0.9,
@@ -96,7 +100,7 @@ export const MECHANIC_PACKS: readonly MechanicPack[] = [
     label: "团宠",
     audience: "female",
     klass: "relationship",
-    effect: "角色身边有几个愿意让利的保护者，但每个保护者都要回报；不允许无条件付出。",
+    effect: "角色身边有几位格外偏爱与护短的亲友或长辈，但这份照拂往往带着各自的期许、管束或微妙立场，未必总是轻松顺遂。",
     allowedStages: ["romance", "school", "entertainment", "modern"],
     excludes: ["mastermind"],
     weight: 0.8,
@@ -107,8 +111,9 @@ export const MECHANIC_PACKS: readonly MechanicPack[] = [
     label: "苟道",
     audience: "male",
     klass: "additive",
-    effect: "角色优先保命与藏拙，遇事先算退路；冲突由他被迫出手触发，而不是主动挑衅。",
+    effect: "角色习惯藏锋守拙、遇事先留退路，轻易不露底牌；大多只在局势推到眼前、避无可避时才选择出手。",
     allowedStages: ["cultivation", "fantasy", "scifi", "apocalypse", "infinite", "history", "wuxia", "cyber", "workplace"],
+    blockedPacks: ["romance"],
     excludes: ["invincible", "mastermind"],
     weight: 0.8,
     worldHostility: 0,
@@ -118,8 +123,9 @@ export const MECHANIC_PACKS: readonly MechanicPack[] = [
     label: "无敌流",
     audience: "male",
     klass: "additive",
-    effect: "角色实力高于当前环境一档，真正的冲突来自「不能动手」的理由，而不是打不过。",
+    effect: "角色底气与实力高出当前环境一档，真正的牵绊往往来自「不宜轻动」的顾忌与代价，而非实力不济。",
     allowedStages: ["cultivation", "fantasy", "apocalypse", "infinite", "wuxia", "scifi"],
+    blockedPacks: ["romance"],
     excludes: ["cautious"],
     weight: 0.9,
     worldHostility: 0,
@@ -129,8 +135,9 @@ export const MECHANIC_PACKS: readonly MechanicPack[] = [
     label: "幕后流",
     audience: "all",
     klass: "additive",
-    effect: "角色不直接出场，通过代理人行动；每次出手必须留下一个可被追查的痕迹。",
-    allowedStages: ["fantasy", "history", "palace", "zhaidou", "workplace", "mystery", "scifi", "wuxia", "rulehorror", "mythos", "esports"],
+    effect: "角色习惯隐在幕后、借中间人或间接安排推动局势；每次落子往往也会带出可供旁人顺藤摸瓜的线索。",
+    allowedStages: ["fantasy", "history", "palace", "zhaidou", "workplace", "mystery", "scifi", "wuxia", "rulehorror", "mythos"],
+    blockedPacks: ["romance", "life"],
     excludes: ["pet", "cautious"],
     weight: 0.7,
     worldHostility: 0,
@@ -140,7 +147,7 @@ export const MECHANIC_PACKS: readonly MechanicPack[] = [
     label: "种田经营",
     audience: "all",
     klass: "additive",
-    effect: "把冲突落在产能、账目与分配上；每次危机必须能用一个具体决定化解或恶化，不得改写舞台主轴。",
+    effect: "把日常起伏落在产出、账目、人手与分配等实在事上，每一次取舍都会切实牵动眼前的生计、口碑与人情往来。",
     allowedStages: ["rural", "retro", "history", "cultivation", "fantasy", "apocalypse", "western", "cyber", "silver", "steampunk"],
     weight: 1.1,
     worldHostility: 0,
@@ -150,7 +157,7 @@ export const MECHANIC_PACKS: readonly MechanicPack[] = [
     label: "家族流",
     audience: "all",
     klass: "relationship",
-    effect: "以家族为单位行动，个人目标必须与家族决策冲突一次；族老会有权否决主角。",
+    effect: "以家族或门第为共同体进退，个人心愿常与家中长辈的安排、整体利益产生拉扯，许多重要决定绕不开家门商议。",
     allowedStages: ["cultivation", "fantasy", "palace", "zhaidou", "history", "wuxia", "western", "apocalypse", "rural", "retro", "folklore"],
     weight: 0.9,
     worldHostility: 0,
@@ -160,8 +167,9 @@ export const MECHANIC_PACKS: readonly MechanicPack[] = [
     label: "修仙资本流",
     audience: "male",
     klass: "additive",
-    effect: "把修炼资源写成债务与利息：突破要背贷、飞升要报税，越强越欠。",
+    effect: "把进阶资源写成债务与利息：突破要背账、晋阶要缴份，走得越远，牵连的账面越深。",
     allowedStages: ["cultivation", "fantasy", "modern", "cyber"],
+    blockedPacks: ["romance", "life"],
     weight: 0.8,
     worldHostility: 0,
     from: 2024,
@@ -171,10 +179,10 @@ export const MECHANIC_PACKS: readonly MechanicPack[] = [
     label: "发疯文学",
     audience: "all",
     klass: "additive",
-    effect: "角色用不合社交常规的方式回应压力，行为越界但逻辑自洽；不解释自己为什么这样。",
+    effect: "角色面对压力与客套时常不按常理出牌，言行直白跳脱却自有一套内在逻辑，懒得迎合旁人的体面规矩。",
     allowedStages: ["modern", "workplace", "school", "entertainment", "esports", "romance", "cyber", "scifi", "steampunk"],
     excludes: ["rulegame"],
-    weight: 0.9,
+    weight: 0.7,
     worldHostility: 0,
     from: 2024,
   },
@@ -183,8 +191,9 @@ export const MECHANIC_PACKS: readonly MechanicPack[] = [
     label: "灵异复苏",
     audience: "all",
     klass: "additive",
-    effect: "超自然现象逐日变多，且被当权者或地方势力压着不许声张；知情者之间互不信任，公开谈论会被当作把柄。",
-    allowedStages: ["mystery", "folklore", "rulehorror", "mythos", "modern", "rural", "history"],
+    effect: "寻常生活表层之下，难以解释的异象近来渐多，各方默契地压着消息不愿声张；知情者彼此留着几分戒心，轻易不肯把话说破。",
+    allowedStages: ["mystery", "folklore", "rulehorror", "mythos"],
+    blockedPacks: ["romance", "life"],
     weight: 1.0,
     worldHostility: 0,
   },
@@ -193,8 +202,9 @@ export const MECHANIC_PACKS: readonly MechanicPack[] = [
     label: "规则博弈",
     audience: "all",
     klass: "additive",
-    effect: "每一轮公布一条新规则，角色必须先验证真伪再行动；说谎者不会被立刻揭穿。",
+    effect: "局中不时会浮出新的规矩或禁忌，真假往往混在一处，行动前多半要先试探虚实；浑水摸鱼的人也未必会被当场拆穿。",
     allowedStages: ["infinite", "rulehorror", "apocalypse", "mythos", "cyber", "scifi", "mystery"],
+    blockedPacks: ["romance", "life"],
     excludes: ["system", "madness"],
     weight: 1.1,
     worldHostility: 0,
@@ -205,7 +215,7 @@ export const MECHANIC_PACKS: readonly MechanicPack[] = [
     label: "债务关系",
     audience: "all",
     klass: "relationship",
-    effect: "主角对某个在场角色欠着一笔明确的债（钱、命或人情），债主可以随时提出一次不合时宜的索取。",
+    effect: "主角与某位在场人物之间有一笔记在明面上的旧账或人情，对方随时有理由在不算顺手的时候开口要个交代或让步。",
     allowedStages: ["modern", "workplace", "rural", "cyber", "history", "palace", "silver", "retro", "western", "esports", "mythos", "folklore"],
     weight: 1.0,
     worldHostility: 0,
@@ -215,19 +225,42 @@ export const MECHANIC_PACKS: readonly MechanicPack[] = [
     label: "限期",
     audience: "all",
     klass: "pressure",
-    effect: "给出一个可见的倒计时（药效、船期、审批日），每轮都要显示它推进了多少；到期必须结算。",
+    effect: "眼前悬着一个看得见的期限（如船期、审批日、考核点或约定之期），随着时间一点点临近，留给众人回旋的余地也越来越窄。",
     allowedStages: ["mystery", "workplace", "infinite", "rulehorror", "apocalypse", "esports", "history", "silver", "rural", "retro", "steampunk", "mythos", "folklore"],
     weight: 1.0,
     worldHostility: 0,
   },
   {
     id: "oldgrudge",
-    label: "旧仇",
+    label: "旧怨未清",
     audience: "all",
     klass: "relationship",
-    effect: "主角与某个在场角色有一段没算完的旧账，双方都记得，但都假装忘了。",
-    allowedStages: ["wuxia", "palace", "zhaidou", "modern", "workplace", "mythos", "folklore", "rural", "silver", "esports", "rulehorror"],
+    effect: "主角与某位在场人物之间压着一段没算清的旧怨，两边心里都有数，明面上却都默契地装作早已翻篇。",
+    allowedStages: ["wuxia", "palace", "zhaidou", "workplace", "mythos", "folklore", "esports", "rulehorror", "mystery", "history"],
+    blockedPacks: ["romance"],
+    excludes: ["reunion"],
     weight: 1.0,
+    worldHostility: 0,
+  },
+  {
+    id: "contract",
+    label: "契约约定",
+    audience: "all",
+    klass: "relationship",
+    effect: "角色与某位在场人物因现实缘由立有明面约定（合作、联姻、暂住或共同项目等），原本说好公私分明，却容易在朝夕相处里渐渐越过最初的界线。",
+    allowedStages: ["romance", "modern", "workplace", "entertainment", "palace", "zhaidou", "retro"],
+    weight: 1.1,
+    worldHostility: 0,
+  },
+  {
+    id: "reunion",
+    label: "故人重逢",
+    audience: "all",
+    klass: "relationship",
+    effect: "角色与某位在场人物有过早年交集却因故走散或错过，如今在新的处境里再度碰面，当年没来得及说开的心事仍在两人的分寸之间隐约作响。",
+    allowedStages: ["romance", "modern", "school", "entertainment", "retro", "silver", "rural", "zhaidou"],
+    excludes: ["oldgrudge"],
+    weight: 1.1,
     worldHostility: 0,
   },
 ];
@@ -245,10 +278,18 @@ export function getMechanic(id: string): MechanicPack | undefined {
   return MECHANIC_BY_ID.get(id);
 }
 
-/** 舞台 × 受众 → 可选机制（白名单，默认拒绝） */
-export function compatibleMechanics(stageId: string, audience: Audience): MechanicPack[] {
+/** 舞台 × 受众（× 配角套系） → 可选机制（白名单，默认拒绝） */
+export function compatibleMechanics(
+  stageId: string,
+  audience: Audience,
+  castPack?: CastPackId,
+): MechanicPack[] {
   return MECHANIC_PACKS.filter(
-    (pack) => !pack.pending && pack.allowedStages.includes(stageId) && audienceFits(pack.audience, audience),
+    (pack) =>
+      !pack.pending &&
+      pack.allowedStages.includes(stageId) &&
+      audienceFits(pack.audience, audience) &&
+      (!castPack || !pack.blockedPacks?.includes(castPack)),
   );
 }
 

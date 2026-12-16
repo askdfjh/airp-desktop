@@ -55,7 +55,7 @@ export function ToolsPanel() {
         <div className="nx-set-row">
           <span className="nx-set-row-b">
             <span className="nx-set-t">联网搜索</span>
-            <span className="nx-set-d">让 AI 在对话中搜索互联网获取最新信息</span>
+            <span className="nx-set-d">默认关闭；开启后未单独设置的对话将默认启用联网，也可在单个对话的「+」菜单随时开关</span>
           </span>
           <button
             className={"nx-switch" + (enabled ? " on" : "")}

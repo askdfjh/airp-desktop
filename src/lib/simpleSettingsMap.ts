@@ -1,5 +1,35 @@
-import type { GenerationPreset } from "@/types";
+import type { GenerationPreset, ThinkingLevel } from "@/types";
 import type { MessageFontSize, ReaderFont, ReplyLength, ThemeMode } from "@/stores/uiStore";
+
+/** 新建会话默认的思考档位（低档：轻度推理，兼顾响应速度与剧情质量） */
+export const DEFAULT_THINKING_LEVEL: ThinkingLevel = "low";
+
+export const THINKING_LEVEL_OPTIONS: Array<{ id: ThinkingLevel; label: string; hint: string }> = [
+  { id: "off", label: "关闭", hint: "不启用思考，回复最快" },
+  { id: "low", label: "低", hint: "轻度思考，兼顾速度与质量（默认）" },
+  { id: "medium", label: "中", hint: "适度思考，适合较复杂剧情" },
+  { id: "high", label: "高", hint: "深度思考，耗时较长" },
+  { id: "xhigh", label: "很高", hint: "高预算深度思考" },
+  { id: "max", label: "最高", hint: "最大思考预算" },
+  { id: "auto", label: "自动", hint: "由模型自行决定思考深度" },
+];
+
+/** 简洁设置展示的常用 5 档（高级设置可调全部 7 档） */
+export const SIMPLE_THINKING_OPTIONS = THINKING_LEVEL_OPTIONS.filter((o) =>
+  o.id === "off" || o.id === "low" || o.id === "medium" || o.id === "high" || o.id === "auto",
+);
+
+export function thinkingLevelLabel(level: ThinkingLevel): string {
+  return THINKING_LEVEL_OPTIONS.find((o) => o.id === level)?.label ?? "低";
+}
+
+export function thinkingLevelHint(level: ThinkingLevel): string {
+  return THINKING_LEVEL_OPTIONS.find((o) => o.id === level)?.hint ?? "轻度思考，兼顾速度与质量（默认）";
+}
+
+export function isSimpleThinkingLevel(level: ThinkingLevel): boolean {
+  return SIMPLE_THINKING_OPTIONS.some((o) => o.id === level);
+}
 
 /** 主题选项：全应用唯一来源（跟随系统 / 浅色 / 深色） */
 export const THEME_OPTIONS: Array<{ id: ThemeMode; label: string }> = [
@@ -14,29 +44,35 @@ export const THEME_OPTIONS: Array<{ id: ThemeMode; label: string }> = [
  * 这里只放纯函数，便于单测；读写 store 的动作留在组件里。
  */
 
-export type StyleChoice = "stable" | "balanced" | "creative";
-/** 创作风格的三档；custom = 当前这一档预设的温度或 Top P 被高级设置改过 */
+export type StyleChoice = "auto" | "stable" | "balanced" | "creative";
+/** 创作风格的档位；auto = 按题材自动匹配故事文风参数；custom = 当前这一档预设的温度或 Top P 被高级设置改过 */
 export type StyleState = StyleChoice | "custom";
 
 export const STYLE_OPTIONS: Array<{ id: StyleChoice; label: string; hint: string }> = [
-  { id: "stable", label: "稳定", hint: "回答更准、更少意外" },
-  { id: "balanced", label: "平衡", hint: "稳定与惊喜兼顾（默认）" },
-  { id: "creative", label: "天马行空", hint: "更多转折与脑洞" },
+  { id: "auto", label: "自动", hint: "按故事题材自动匹配文风与放开程度（默认）" },
+  { id: "stable", label: "稳定", hint: "更稳重克制，逻辑连贯、少跑偏" },
+  { id: "balanced", label: "平衡", hint: "稳定与鲜活兼顾" },
+  { id: "creative", label: "天马行空", hint: "更放得开，变数与想象力更足" },
 ];
 
-/** 创作风格只覆盖这两个参数，其余仍来自故事绑定的文风预设（V2） */
-export const CREATIVITY_PARAMS: Record<StyleChoice, { temperature: number; topP: number }> = {
+export function styleHintOf(choice: StyleChoice): string {
+  return STYLE_OPTIONS.find((o) => o.id === choice)?.hint ?? STYLE_OPTIONS[0].hint;
+}
+
+/** 固定三档创作风格只覆盖这两个参数，其余仍来自故事绑定的文风预设（V2） */
+export const CREATIVITY_PARAMS: Record<Exclude<StyleChoice, "auto">, { temperature: number; topP: number }> = {
   stable: { temperature: 0.6, topP: 0.9 },
   balanced: { temperature: 0.9, topP: 0.95 },
   creative: { temperature: 1.0, topP: 0.98 },
 };
 
-/** 当前这一档预设的“放开程度”是否被高级设置改过（只看温度与 Top P） */
+/** 当前这一档预设的“放开程度”是否被高级设置改过（只看温度与 Top P；auto 跟随故事预设不判自定义） */
 export function creativityCustomized(
   choice: StyleChoice,
   presets: GenerationPreset[],
   builtins: GenerationPreset[],
 ): boolean {
+  if (choice === "auto") return false;
   const cur = presets.find((p) => p.id === choice);
   const base = builtins.find((p) => p.id === choice);
   if (!cur || !base) return false;
@@ -142,7 +178,8 @@ export function generationParamsOf(input: GenerationParamsInput): Record<string,
 
   let temperature = p.temperature;
   let topP = p.topP;
-  if (input.uiMode === "simple") {
+  // 简洁模式下：auto 沿用故事自动/手动绑定的文风预设参数；选了具体档位才覆盖温度与 Top P
+  if (input.uiMode === "simple" && input.creativity !== "auto") {
     const stylePreset = input.presets?.find((x) => x.id === input.creativity);
     const creativity = CREATIVITY_PARAMS[input.creativity] ?? CREATIVITY_PARAMS.balanced;
     temperature = stylePreset?.temperature ?? creativity.temperature;

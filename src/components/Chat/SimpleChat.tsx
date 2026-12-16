@@ -297,11 +297,13 @@ export function SimpleChat() {
   const supportsImages = modelSupportsImages(provider, activeModel);
   const toolsUnsupported = !!provider?.toolsUnsupportedModels?.includes(activeModel);
   const thinkingSupported = !!provider && !!activeModel && modelCaps(provider, activeModel).thinking;
-  // 思考档位：旧数据按 thinkingEnabled 换算（true → auto，false → off）
-  const thinkingLevel = normalizeThinkingLevel(activeSession?.thinkingLevel ?? activeSession?.thinkingEnabled ?? true);
+  // 思考档位：旧数据按 thinkingEnabled 换算；缺省走设置里的默认档位
+  const thinkingLevel = normalizeThinkingLevel(
+    activeSession?.thinkingLevel ?? activeSession?.thinkingEnabled ?? ui.defaultThinkingLevel,
+  );
   const webSearchOn = activeSession
     ? activeSession.webSearchOn === undefined || activeSession.webSearchOn === null
-      ? isChat
+      ? ui.webSearchOn || profile.webSearchDefault
       : !!activeSession.webSearchOn
     : ui.webSearchOn;
 

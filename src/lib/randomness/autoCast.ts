@@ -4,11 +4,12 @@
 import { chatStream } from "@/providers/openai";
 import type { CharacterCard } from "@/types";
 import type { CardDraft, StoryCardContext } from "./cardPrompt.ts";
-import { drawSession, type SessionDraw } from "./draw.ts";
+import { drawSession, type CastPackId, type SessionDraw } from "./draw.ts";
 import { generateAndPersistCast } from "./castWiring.ts";
 import { stagesForBase, genericStagesForBase } from "./baseStages.ts";
 import { stageFitsChannel, type Audience } from "./audience.ts";
 import { loadDrawHistory, recordDraw } from "./drawHistoryStore.ts";
+import { renderSketch } from "./skeleton.ts";
 
 /** 在底座允许的舞台里随机一个；有 preferredStages 时优先收敛到匹配舞台 */
 function pickStage(
@@ -38,31 +39,43 @@ function pickStage(
   return { stageId: pool[index], channel: filtered.length > 0 ? channel : undefined };
 }
 
-/** 解析本次开局使用的抽签结果（优先复用同底座或该底座允许池内的预览抽签，否则现场抽一套） */
+/** 解析本次开局使用的抽签结果（优先复用同底座、已命中 preferredStages 或该底座允许池内的抽签，否则现场抽一套） */
 export function resolveSessionDraw(params: {
   worldBaseId: string;
   audience?: Audience;
   genericOnly?: boolean;
   draw?: SessionDraw;
   preferredStages?: readonly string[];
+  castPack?: CastPackId;
+  /** 禁用随机机制（用户定向选题材/规则书开局时，避免后台 NPC 卡擅自塞入主线未启用的机制） */
+  disableMechanics?: boolean;
 }): SessionDraw {
   const allowed = params.genericOnly
     ? genericStagesForBase(params.worldBaseId)
     : stagesForBase(params.worldBaseId);
+  const hasPreferred = !!params.preferredStages && params.preferredStages.length > 0;
   const preferredOk =
-    !params.preferredStages ||
-    params.preferredStages.length === 0 ||
-    (params.draw ? params.preferredStages.includes(params.draw.stage.id) : false);
-  if (
-    params.draw &&
-    preferredOk &&
-    (params.draw.stage.base === params.worldBaseId || allowed.includes(params.draw.stage.id))
-  ) {
+    !hasPreferred || (params.draw ? params.preferredStages!.includes(params.draw.stage.id) : false);
+  const packOk = !params.castPack || (params.draw ? params.draw.castPack === params.castPack : false);
+  // 跨底座题材（如规则怪谈/民俗/末世挂在 modern 底座下）时，preferredStages 本身即显式白名单，
+  // 命中 preferredStages 即允许复用已抽结果，不再被原底座的默认舞台池误拒。
+  const baseOrScopeOk =
+    !!params.draw &&
+    (hasPreferred
+      ? preferredOk
+      : params.draw.stage.base === params.worldBaseId || allowed.includes(params.draw.stage.id));
+  if (params.draw && preferredOk && packOk && baseOrScopeOk) {
     return params.draw;
   }
   const history = loadDrawHistory();
   const picked = pickStage(params.worldBaseId, params.audience, params.genericOnly, params.preferredStages);
-  return drawSession({ stageId: picked.stageId, channel: picked.channel, history });
+  return drawSession({
+    stageId: picked.stageId,
+    castPack: params.castPack,
+    channel: picked.channel,
+    disableMechanics: params.disableMechanics,
+    history,
+  });
 }
 
 export interface AutoCastConnection {
@@ -91,6 +104,12 @@ export async function autoGenerateCast(params: {
    * 若预览的舞台底座与本次世界不一致（题材回退），则以世界为准重抽。
    */
   draw?: SessionDraw;
+  /** 显式指定配角岗位套系；未传时由抽中的舞台默认套系决定 */
+  castPack?: CastPackId;
+  /** 本局收敛后的舞台白名单（跨底座题材透传给 resolveSessionDraw，避免复用已抽签时被误拒重抽） */
+  preferredStages?: readonly string[];
+  /** 禁用随机机制（定向选题材/规则书开局时透传，避免万一回退重抽又带出随机机制） */
+  disableMechanics?: boolean;
   /** 完全自建的书没有 worldBaseId：底座退回题材，但舞台只从通用类里抽 */
   genericOnly?: boolean;
   onPersisted?: (payload: { cards: CharacterCard[]; drafts: CardDraft[]; draw: SessionDraw }) => void;
@@ -106,9 +125,14 @@ export async function autoGenerateCast(params: {
     audience: params.audience,
     genericOnly: params.genericOnly,
     draw: params.draw,
+    preferredStages: params.preferredStages,
+    castPack: params.castPack,
+    disableMechanics: params.disableMechanics,
   });
-  // 抽取已生效（无论模型是否生成成功），记进冷却窗口，避免下局又抽到同一套
-  recordDraw(draw);
+  const history = loadDrawHistory();
+  const sketch = renderSketch(draw, draw.seed, history.skeletonCounts);
+  // 抽取与命中的暗线/状态骨架一并记进冷却窗口，避免下局重复同一套
+  recordDraw(draw, [`skel:${sketch.ids.secret}`, `skel:${sketch.ids.world}`]);
 
   const result = await generateAndPersistCast({
     draw,
@@ -116,6 +140,7 @@ export async function autoGenerateCast(params: {
     sessionId: params.sessionId,
     worldBookId: params.worldBookId ?? null,
     context: params.context,
+    sketch,
     stream: chatStream,
     signal: params.signal,
   });

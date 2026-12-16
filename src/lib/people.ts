@@ -7,6 +7,7 @@ import { pickArray, pickKey } from "./jsonPick.ts";
 import { isGenericName } from "./castWatch.ts";
 import { secureFloat } from "./randomness/openingCooldown.ts";
 import { sanitizeNpcIdentity } from "./identitySanitizer.ts";
+import { agendaStepsForPack, isCoreAgendaSlot, SLOT_DEFS, type CastPackId, type SlotId } from "./randomness/castPacks.ts";
 import {
   mergeNpcOrigin,
   normalizeNpcOrigin,
@@ -603,8 +604,8 @@ export function buildMindPrompt(
 1. 输出 {"people":[{"name":"…","identity":"…","want":"…","redLine":"…","refusal":"…","temper":"easy/normal/hard"}]}
 2. 只写给定名单里的人，不得新增；只补他缺的字段，已有的不要重写。
 3. identity 一句话说清他是谁（职业 / 位置 / 靠什么活），不超过 30 字。
-4. want 是他自己想要的（保住位置、还清债、找到人），不是「想和主角好」。
-5. redLine 是他不会越过的底线；refusal 是他和主角意见不同时怎么拒绝（拒答 / 反问 / 提条件 / 冷处理）。
+4. want 是这个人自己想要的（稳住位置、攒钱开店、解开心结、完成心愿等），不是「想和主角好」。
+5. redLine 是这个人不会轻易越过的底线；refusal 是和主角意见不同时的自然回应方式（婉拒 / 岔开话题 / 提条件 / 冷处理 / 反问）。
 6. temper 是好亲近程度：easy 容易说通、normal、hard 认死理。
 7. 必须从这个人自己的言行和身份推，不准从他和主角的关系推，不准写他对主角的感情。
 8. 拿不准就留空字符串，不要编。`;
@@ -909,8 +910,8 @@ export function pickComplianceCard(
     if (rand() <= chance) {
       p.complianceHits = 0;
       p.lastComplyTurn = turn;
-      const want = p.want || "他有自己的盘算";
-      const card = `这一段${p.name}按自己的打算行事——${want}，主角的话不一定合他的意。`;
+      const want = p.want || "各有自己的打算";
+      const card = `这一段${p.name}按自己的打算行事——${want}，主角的话不一定合心意。`;
       return { people: next, card, target: p.name };
     }
     p.complianceHits = (p.complianceHits ?? 0) + 1;
@@ -1005,27 +1006,32 @@ export interface CastSeedPerson {
   origin?: NpcOriginLayer;
 }
 
-const DEFAULT_SEED_STEPS = ["试探口风", "施压逼人", "收网兑现"];
-
 /**
  * 把后台合成的角色卡同步进人物表（PeopleState）：
  * - 已存在的人物不覆盖已有字段或已锁字段，只补空白；
  * - 新人物建档为尚未出场（firstTurn=0, lastSeenTurn=0），完整保留 want/redLine/refusal；
- * - 优先为前 2 名核心驱动槽位（crisis/order）预置初始议程，若无则给首位有 goal 的角色挂 1 个议程。
+ * - 优先为前 2 名核心驱动槽位预置与套系匹配的初始议程，若无则给首位有 goal 的角色挂 1 个议程。
  */
 export function seedPeopleFromCast(
   state: PeopleState,
   drafts: readonly CastSeedPerson[],
   _turn = 1,
+  castPack?: CastPackId,
 ): PeopleState {
   const dropped = new Set((state.dropped ?? []).map((n) => n.trim()).filter(Boolean));
   const next = state.people.map((p) => ({ ...p }));
   let agendaCount = next.filter((p) => !!p.agenda).length;
-  const hasCoreSlot = drafts.some((d) => d.slot === "crisis" || d.slot === "order");
+  const hasCoreSlot = drafts.some((d) => isCoreAgendaSlot(d.slot));
 
-  const makeAgenda = (goal: string): Person["agenda"] => ({
+  const inferPack = (slot?: string): CastPackId | undefined => {
+    if (castPack) return castPack;
+    if (slot && slot in SLOT_DEFS) return SLOT_DEFS[slot as SlotId].pack;
+    return undefined;
+  };
+
+  const makeAgenda = (goal: string, slot?: string): Person["agenda"] => ({
     goal: str(goal) || "推进自己的打算",
-    steps: [...DEFAULT_SEED_STEPS],
+    steps: agendaStepsForPack(inferPack(slot)),
     filled: 0,
     lastMove: "",
     lastMoveTurn: 0,
@@ -1035,7 +1041,7 @@ export function seedPeopleFromCast(
   for (const draft of drafts) {
     const name = str(draft.name, 20);
     if (!name || NOT_PERSON.has(name) || dropped.has(name)) continue;
-    const isCore = draft.slot === "crisis" || draft.slot === "order";
+    const isCore = isCoreAgendaSlot(draft.slot);
     const wantAgenda = agendaCount < 2 && (hasCoreSlot ? isCore : !!str(draft.goal));
     const existing = findPerson(next, name);
     if (existing) {
@@ -1047,7 +1053,7 @@ export function seedPeopleFromCast(
       if (!existing.redLine && draft.redLine) existing.redLine = str(draft.redLine);
       if (!existing.refusal && draft.refusalStyle) existing.refusal = str(draft.refusalStyle);
       if (!existing.agenda && wantAgenda && (existing.want || draft.goal)) {
-        existing.agenda = makeAgenda(existing.want || draft.goal);
+        existing.agenda = makeAgenda(existing.want || draft.goal, draft.slot);
         agendaCount += 1;
       }
       continue;
@@ -1059,7 +1065,7 @@ export function seedPeopleFromCast(
     person.redLine = str(draft.redLine);
     person.refusal = str(draft.refusalStyle);
     if (wantAgenda && person.want) {
-      person.agenda = makeAgenda(person.want);
+      person.agenda = makeAgenda(person.want, draft.slot);
       agendaCount += 1;
     }
     next.push(person);

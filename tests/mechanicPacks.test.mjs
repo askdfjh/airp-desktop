@@ -52,6 +52,7 @@ test("互斥组合被拒绝", () => {
   assert.equal(validateCombo(["cautious", "invincible"]).ok, false);
   assert.equal(validateCombo(["madness", "rulegame"]).ok, false);
   assert.equal(validateCombo(["rebirth", "transmigration"]).ok, false);
+  assert.equal(validateCombo(["reunion", "oldgrudge"]).ok, false);
 });
 
 test("依赖缺失时拒绝，满足后通过", () => {
@@ -91,4 +92,34 @@ test("修仙资本流只出现在有修炼体系的舞台", () => {
   assert.ok(isMechanicCompatible("cyber", "capitalcultivation"));
   assert.ok(!isMechanicCompatible("esports", "capitalcultivation"));
   assert.ok(!isMechanicCompatible("palace", "capitalcultivation"));
+});
+
+test("机制措辞不含绝对化强指令词、性别代词或内部术语", () => {
+  const banned = ["必须", "一定", "绝对", "永远", "绝不", "从不", "彻底", "完全", "不允许", "不得", "严禁", "不许", "被迫", "不得不", "无条件", "硬约束", "原叙事", "舞台主轴", "他", "她"];
+  for (const pack of MECHANIC_PACKS) {
+    for (const word of banned) {
+      assert.ok(!pack.effect.includes(word), `${pack.id} 措辞含禁用词「${word}」：${pack.effect}`);
+    }
+  }
+});
+
+test("跨底座配角套系会过滤不适配机制，且情感/日常舞台不含违和机制", () => {
+  const zhaidouRom = compatibleMechanics("zhaidou", "female", "romance").map((p) => p.id);
+  assert.ok(!zhaidouRom.includes("mastermind"), "古言婚恋不应抽到幕后流");
+  assert.ok(!zhaidouRom.includes("oldgrudge"), "古言婚恋不应抽到旧怨未清");
+  assert.ok(zhaidouRom.includes("contract") && zhaidouRom.includes("reunion"));
+
+  const cultRom = compatibleMechanics("cultivation", "female", "romance").map((p) => p.id);
+  assert.ok(!cultRom.includes("system"), "仙侠情感不应抽到系统");
+  assert.ok(cultRom.length >= 3);
+
+  const modernLife = compatibleMechanics("modern", "all", "life").map((p) => p.id);
+  assert.ok(!modernLife.includes("spiritualrevival"), "现代日常不应抽到灵异复苏");
+  assert.ok(!modernLife.includes("capitalcultivation"), "现代日常不应抽到修仙资本流");
+
+  const ruralLife = compatibleMechanics("rural", "all", "life").map((p) => p.id);
+  assert.ok(!ruralLife.includes("spiritualrevival"), "乡土市井不应抽到灵异复苏");
+
+  const esportsLife = compatibleMechanics("esports", "all", "life").map((p) => p.id);
+  assert.ok(!esportsLife.includes("mastermind"), "电竞不应抽到幕后流");
 });

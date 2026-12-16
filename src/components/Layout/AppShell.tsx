@@ -176,13 +176,8 @@ export function AppShell() {
             bg(setAppSetting("web_search_enabled", "0"), "AppShell:setWebSearchOff");
           }
           setWebSearchOn(isOn);
-          const mcpIdsRaw = await getAppSetting("mcp_active_server_ids");
-          if (mcpIdsRaw) {
-            try {
-              const ids: string[] = JSON.parse(mcpIdsRaw);
-              if (ids.length > 0) setMcpActive(true);
-            } catch {}
-          }
+          // 外部工具服务器默认保持关闭，不自动在启动时拉起
+          setMcpActive(false);
         } catch {}
 
         // 有历史会话则激活最近一条，避免回到空白对话

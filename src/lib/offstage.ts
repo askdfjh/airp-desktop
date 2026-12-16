@@ -5,11 +5,13 @@ import type { Person, PersonAgenda } from "@/types";
 import type { Phase } from "./pacing";
 import { TIERS, tierOf } from "./people";
 import { pickArray, pickKey } from "./jsonPick.ts";
+import { PACK_AGENDA_STEPS, agendaStepsForPack, type CastPackId } from "./randomness/castPacks.ts";
 
+export { PACK_AGENDA_STEPS, agendaStepsForPack };
 export const MAX_AGENDAS = 3;
 /** R32：一条议程办完之后，同一人至少隔这么多轮才会被重新挑中 */
 export const DONE_COOLDOWN = 12;
-export const AGENDA_STEPS = ["试探口风", "施压逼人", "收网兑现"];
+export const AGENDA_STEPS: readonly string[] = PACK_AGENDA_STEPS.power;
 const MAX_MOVE = 40;
 const MAX_LINE = 60;
 /** 模型拿来凑数的空动向（实测出现过「未提及。」「本轮未出场，未行动。」）：
@@ -24,10 +26,12 @@ export function canAdvance(phase: Phase): boolean {
   return phase === "rise" || phase === "climax";
 }
 
-export function defaultAgenda(person: Person): PersonAgenda {
+export function defaultAgenda(person: Person, pack?: CastPackId): PersonAgenda {
+  const fallbackGoal =
+    pack === "romance" ? "理清眼下的关系" : pack === "life" ? "把眼前的事办妥" : "稳住自己的处境";
   return {
-    goal: person.want || "保住自己的位置",
-    steps: [...AGENDA_STEPS],
+    goal: person.want || fallbackGoal,
+    steps: agendaStepsForPack(pack),
     filled: 0,
     lastMove: "",
     lastMoveTurn: 0,
@@ -124,6 +128,8 @@ export interface AgendaAdvanceInput {
   turn: number;
   rivals?: readonly string[];
   moves: readonly AgendaMove[];
+  /** 当前会话配角与局势套系：中途新出场人物首次起议程时按套系匹配步骤，避免退回权谋三步 */
+  castPack?: CastPackId;
 }
 
 export interface AgendaAdvanceResult {
@@ -146,14 +152,14 @@ export function advanceAgendas(input: AgendaAdvanceInput): AgendaAdvanceResult {
   const moved: AgendaAdvanceResult["moved"] = [];
   const people = input.people.map((p) => {
     if (!names.includes(p.name)) return p;
-    const agenda = p.agenda ?? defaultAgenda(p);
+    const agenda = p.agenda ?? defaultAgenda(p, input.castPack);
     const ready = agenda.lastMoveTurn === 0 || turn - agenda.lastMoveTurn >= interval;
     const m = byName.get(p.name);
     if (budget <= 0 || !ready || !m) {
       return { ...p, agenda: { ...agenda, quiet: !m } };
     }
     budget -= 1;
-    const steps = agenda.steps.length > 0 ? agenda.steps : [...AGENDA_STEPS];
+    const steps = agenda.steps.length > 0 ? agenda.steps : agendaStepsForPack(input.castPack);
     const filled = m.interfered ? Math.max(0, agenda.filled - 1) : Math.min(steps.length, agenda.filled + 1);
     const surfaced = filled >= steps.length;
     const line = m.interfered ? `${p.name}的打算被搅乱，退了一步` : `${p.name}：${m.move}`;
@@ -202,12 +208,51 @@ export function buildOffstageLines(people: readonly Person[], turn: number, limi
     .map((p) => `- ${p.name}：${p.agenda!.lastMove}`);
 }
 
+const RUMOR_TEMPLATES: Readonly<Record<CastPackId, ReadonlyArray<(name: string, goal: string) => string>>> = {
+  romance: [
+    (name, goal) => `- 身边人顺口提到，${name}近来一直惦记着「${goal}」，心思藏得不深。`,
+    (name, goal) => `- 熟人闲聊时提起，${name}最近为「${goal}」留了心，只是还没当面明说。`,
+    (name, goal) => `- 听说${name}这几天正围绕「${goal}」盘算着什么，态度比先前认真了不少。`,
+    (name, goal) => `- 隐约听人说起，${name}对「${goal}」似乎已经有了想法，正在等个合适由头开口。`,
+  ],
+  life: [
+    (name, goal) => `- 圈里传出些动静，${name}近来一直在忙「${goal}」，看样子快有眉目了。`,
+    (name, goal) => `- 有人顺口提了一句，${name}最近为「${goal}」跑动得挺勤，多半快到见分晓的时候。`,
+    (name, goal) => `- 听说${name}这阵子悄悄在为「${goal}」做准备，暂时还没对外张扬。`,
+    (name, goal) => `- 熟人聊起来说，${name}手头正紧盯着「${goal}」，这几天大概会有新动作。`,
+  ],
+  power: [
+    (name, goal) => `- 有风声说，${name}近来一直在围绕「${goal}」做准备，旁人摸不清底细。`,
+    (name, goal) => `- 外头隐约传出动静，${name}对「${goal}」似乎快走到最后一步，不少人都在观望。`,
+    (name, goal) => `- 听说${name}这几天暗中为「${goal}」铺好了路，只差一个挑明的契机。`,
+    (name, goal) => `- 有人留意到，${name}近来频频插手「${goal}」相关事务，看架势不打算再按兵不动。`,
+  ],
+  thriller: [
+    (name, goal) => `- 有风声说，${name}近来一直在围绕「${goal}」暗中布局，旁人摸不清底细。`,
+    (name, goal) => `- 暗地里传出动静，${name}对「${goal}」似乎快走到最后一步，局势随时可能生变。`,
+    (name, goal) => `- 听说${name}这几天悄悄为「${goal}」留好了后手，只差一个动手的时机。`,
+    (name, goal) => `- 有人留意到，${name}近来频频试探「${goal}」相关的细节，气氛隐约紧了起来。`,
+  ],
+};
+
+function stableIndex(seed: string, len: number): number {
+  let h = 0;
+  for (let i = 0; i < seed.length; i++) h = (h * 31 + seed.charCodeAt(i)) >>> 0;
+  return len > 0 ? h % len : 0;
+}
+
 /**
  * 风声（N3）：议程走到倒数第二步时给一句风声。
  * 它不算世界事件、不占事件间隔，只作为【幕后动向】的一行；
- * 已经浮出台面（surfaced）的人不再给风声。
+ * 按套系与轮次轮换多句中性模板，避免每轮复读同一句特务腔。
  */
-export function buildRumorLines(people: readonly Person[], turn: number, limit = 1): string[] {
+export function buildRumorLines(
+  people: readonly Person[],
+  turn: number,
+  limit = 1,
+  pack: CastPackId = "power",
+): string[] {
+  const bank = RUMOR_TEMPLATES[pack] ?? RUMOR_TEMPLATES.power;
   return people
     .filter((p) => {
       const a = p.agenda;
@@ -219,7 +264,11 @@ export function buildRumorLines(people: readonly Person[], turn: number, limit =
     })
     .sort((a, b) => (b.agenda?.lastMoveTurn ?? 0) - (a.agenda?.lastMoveTurn ?? 0))
     .slice(0, limit)
-    .map((p) => `- 有风声说，${p.name}最近在打听「${(p.agenda!.goal || "自己的打算").slice(0, 30)}」，没人说得清他想做什么。`);
+    .map((p) => {
+      const goal = (p.agenda!.goal || "自己的打算").slice(0, 30);
+      const tpl = bank[stableIndex(`${p.name}:${turn}`, bank.length)];
+      return tpl(p.name, goal);
+    });
 }
 
 /** 正文泄露「【幕后动向】」整行清掉（表头后面跟的列表项也一起清），返回清理后的正文与被删的行 */

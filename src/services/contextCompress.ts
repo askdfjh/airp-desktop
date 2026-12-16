@@ -236,7 +236,7 @@ async function generateArchive(
     "要求：只写事实不评价；不要对话原文；不要【场景信息】等标签模板；" +
     (parentArchive ? "必须衔接上卷档案——上卷的重大事件结果与伏笔去向要纳入本卷（上卷档案见下）。\n上卷档案：\n" + parentArchive + "\n" : "（无上卷档案）\n") +
     "档案正文写完后，另起一块输出本卷卷记录（JSON 对象，不要 markdown 代码块），格式：\n" +
-    '{"goal":"本卷主线目标（一句话）","antagonists":["本卷主要对手"],"places":["本卷关键地点"],"climax":"本卷最高潮的一个场面","ending":"本卷结局（怎么结束的）","unfinished":"本卷没解决的主线（一句话）"}\n' +
+    '{"goal":"本卷主线目标（一句话）","antagonists":["本卷主要对手或关键人物（没有可留空数组）"],"places":["本卷关键地点"],"climax":"本卷最高潮或关键转折场面","ending":"本卷结局（怎么结束的）","unfinished":"本卷没解决的主线（一句话）"}\n' +
     (opts.resolved
       ? "本卷已到收束阶段：ending 写清本卷是怎么收的，unfinished 留空。\n"
       : "本卷还没到收束阶段：ending 写「未完」，unfinished 写清本卷还没解决的主线。\n") +

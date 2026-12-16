@@ -99,6 +99,9 @@ test("R46 有卷纲时提示词带【本卷主线】目标/对手/地点原文�
   assert.ok(withArc.includes("只有主角主动去做跟【本卷主线】有关的事才算 true"));
   assert.ok(withArc.includes("只要主角避开、无视或拒绝，就算 false"));
   assert.ok(withArc.indexOf("【本卷主线】") < withArc.indexOf('"chapterTitle"'));
+  const noAntArc = buildAnalyzePrompt("正文", undefined, true, false, true, { goal: "在调动前说清心意", antagonist: "", place: "临江旧书店" });
+  assert.ok(noAntArc.includes("【本卷主线】在调动前说清心意；主线地点：临江旧书店"));
+  assert.ok(!noAntArc.includes("对手：；"), "无对手时不应拼出空的对手字段");
   const without = buildAnalyzePrompt("正文", undefined, true, false);
   assert.ok(!without.includes("【本卷主线】"));
 });

@@ -28,6 +28,7 @@ const SEARCH_INDEX: Array<{ label: string; tab: AdvTab; keywords: string }> = [
   { label: "视觉标记", tab: "models", keywords: "视觉 看图 图片 vision" },
   { label: "提示词注入", tab: "models", keywords: "提示词 注入 prompt 模板" },
   { label: "回复长度 / 创作风格", tab: "generation", keywords: "回复长度 创作风格 字数 稳定 平衡 天马行空" },
+  { label: "默认思考档位", tab: "generation", keywords: "默认 思考 档位 低 中 高 自动 关闭 thinking level" },
   { label: "预设选择 / 新建预设", tab: "generation", keywords: "预设 文风 输出 风格" },
   { label: "温度 / Top P / Top K / Min P / 惩罚", tab: "generation", keywords: "温度 temperature top p k min 惩罚 penalty" },
   { label: "最大输出 / 输出风格指令", tab: "generation", keywords: "最大输出 max tokens 风格指令" },

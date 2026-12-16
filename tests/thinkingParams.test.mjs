@@ -193,9 +193,20 @@ test("R6：DeepSeek 官方接口不靠模型名判断，deepseek-flash 也能拿
   // 任意模型名（官方现有模型都支持开关），但 omit 仍为空
   assert.deepEqual(map("https://api.deepseek.com", "随便写的名字", "auto"), { thinking: { type: "enabled" } });
   assert.deepEqual(map("https://api.deepseek.com", "随便写的名字", "auto", "omit"), {});
-  // deepseek-chat 是非思考模型：自动 / 关闭不发；手动选档或「总是发送」才发
+  // deepseek-chat 是非思考模型：auto 模式下默认 low / auto / off 均不强开思考；手动标记支持思考或「总是发送」才发
   assert.deepEqual(map("https://api.deepseek.com", "deepseek-chat", "auto", "auto"), {});
   assert.deepEqual(map("https://api.deepseek.com", "deepseek-chat", "off", "auto"), {});
+  assert.deepEqual(map("https://api.deepseek.com", "deepseek-chat", "low", "auto"), {});
+  assert.deepEqual(
+    buildOpenAICompatThinking({
+      baseUrl: "https://api.deepseek.com",
+      model: "deepseek-chat",
+      level: "low",
+      mode: "auto",
+      reasoning: true,
+    }),
+    { thinking: { type: "enabled" }, reasoning_effort: "low" },
+  );
   assert.deepEqual(map("https://api.deepseek.com", "deepseek-chat", "high"), {
     thinking: { type: "enabled" },
     reasoning_effort: "high",

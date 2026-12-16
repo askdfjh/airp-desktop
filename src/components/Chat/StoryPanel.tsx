@@ -27,7 +27,8 @@ import { useSessionStore, ensureSessionHydrated } from "@/stores/sessionStore";
 import { useUIStore } from "@/stores/uiStore";
 import { BLANK_ID, bookForSession, sessionProfile } from "@/lib/sessionProfile";
 import { Drawer, TabIndicator } from "@/components/motion";
-import { resolveAutoStyleForSession } from "@/lib/styleMatcher";
+import { resolveAutoProseCraft } from "@/lib/styleMatcher";
+import { inferWorldBase } from "@/lib/worldBaseMatch";
 
 type Tab = "scene" | "cast" | "world" | "style";
 
@@ -163,9 +164,14 @@ export function StoryPanel({
   const appearedCast = cast.filter((c) => c.name && appearedText.includes(c.name));
 
   const currentStyle = session.stylePresetId ?? null;
-  const autoStyleId = resolveAutoStyleForSession(session);
-  const autoStylePreset = presets.find((p) => p.id === autoStyleId);
-  const autoStyleName = autoStylePreset?.name ?? "平衡叙事";
+  const inferredBase = activeBook ? inferWorldBase(activeBook) : "custom";
+  const autoProse = resolveAutoProseCraft({
+    genre: session.genre,
+    worldBaseId: inferredBase === "custom" ? null : inferredBase,
+    systemPrompt: session.systemPrompt,
+  });
+  const autoStylePreset = presets.find((p) => p.id === autoProse.presetId);
+  const autoStyleName = `${autoProse.label} · ${autoStylePreset?.name ?? "平衡叙事"}`;
   const currentStylePreset = currentStyle && currentStyle !== BLANK_ID ? presets.find((p) => p.id === currentStyle) : null;
 
   const allTabs: [Tab, string][] = [
@@ -694,7 +700,7 @@ export function StoryPanel({
                 <span className="nx-style-d">
                   {currentStyle === BLANK_ID
                     ? "未附带文风提示"
-                    : currentStylePreset?.description || autoStylePreset?.description || "已按开局题材锁定该故事文风"}
+                    : currentStylePreset?.description || autoProse.craft || autoStylePreset?.description || "已按开局题材自动匹配该故事文风"}
                 </span>
                 <Check size={14} />
               </div>

@@ -15,7 +15,7 @@ import { useProviderStore } from "@/stores/providerStore";
 import { useSessionStore, ensureSessionHydrated } from "@/stores/sessionStore";
 import { loadMessages, insertMessage, updateMessageContent, updateMessageThinking, updateMessageTokenUsage, deleteMessage as deleteMessageDb, loadCharacterStates, loadStageState } from "@/lib/db";
 import type { CharacterState } from "@/lib/randomness/characterState";
-import type { StageState } from "@/lib/randomness/stageState";
+import { resolveStatePack, type StageState } from "@/lib/randomness/stageState";
 import { refreshStatesForTurn, refreshStageForTurn } from "@/lib/randomness/stateWiring";
 import { detectKeyDeed, bondPassDue } from "@/lib/keyDeed";
 import { shouldRewrite } from "@/lib/randomness/repetition";
@@ -388,9 +388,9 @@ export function useChat() {
         let resolvedReplay: ChatStreamChunk["replay"] | undefined;
         let resolvedToolReasoning = "";
         const sessionForGen = useSessionStore.getState().sessions.find((s) => s.id === sessionId);
-        // 思考档位：旧数据按 thinkingEnabled 换算（true → auto，false → off）
+        // 思考档位：旧数据按 thinkingEnabled 换算；全新缺省走设置里的默认档位
         const thinkingLevel = normalizeThinkingLevel(
-          sessionForGen?.thinkingLevel ?? sessionForGen?.thinkingEnabled ?? true,
+          sessionForGen?.thinkingLevel ?? sessionForGen?.thinkingEnabled ?? useUIStore.getState().defaultThinkingLevel,
         );
         const profile = sessionProfile(sessionForGen, activeWorldBook?.id ?? null);
         let pendingContent = "";
@@ -438,6 +438,8 @@ export function useChat() {
               session: sessionForGen,
               presets: genState.presets,
               activePreset: activeGenPreset,
+              stageState: stageStateRef.current,
+              worldBaseId: activeWorldBook?.worldBaseId ?? null,
             });
             replyCleaner = p?.replyMode === "native" ? createNativeReplyCleaner() : null;
             Object.assign(
@@ -622,7 +624,12 @@ export function useChat() {
                 // N2 第 4 节：议程推进（程序控节奏，模型只给一句动向）；扛事加评的那一轮不推进议程
                 agenda:
                   bondDue && decayed.people.length > 0 && useUIStore.getState().peopleOn
-                    ? { phase: pacing3.phase, turn: turn3, castNames: bondCast }
+                    ? {
+                        phase: pacing3.phase,
+                        turn: turn3,
+                        castNames: bondCast,
+                        castPack: stageStateRef.current ? resolveStatePack(stageStateRef.current) : undefined,
+                      }
                     : undefined,
                 turn: turn3,
                 savePeople: async (nextPeople) => {

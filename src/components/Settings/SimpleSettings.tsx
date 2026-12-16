@@ -22,7 +22,9 @@ import { effectiveReduced, isSystemReduced, subscribeSystemMotion, type MotionPr
 import {
   STYLE_OPTIONS, FONT_OPTIONS, REPLY_OPTIONS, STORY_ASSIST_HINT,
   READER_FONT_OPTIONS, THEME_OPTIONS,
-  styleStateOf, fontStateOf, fontSizeOf, storyAssistStateOf, creativityCustomized,
+  SIMPLE_THINKING_OPTIONS, thinkingLevelHint, thinkingLevelLabel, isSimpleThinkingLevel,
+  styleHintOf, styleStateOf, fontStateOf, fontSizeOf, storyAssistStateOf, creativityCustomized,
+  type StyleChoice,
 } from "@/lib/simpleSettingsMap";
 import { loadAskBackupPassword, saveAskBackupPassword } from "@/lib/simpleBackupPref";
 import { exportDiagnosticFile } from "@/services/diagnosticExport";
@@ -70,6 +72,8 @@ export function SimpleSettings() {
   const setReplyLength = useUIStore((s) => s.setReplyLength);
   const creativity = useUIStore((s) => s.creativity);
   const setCreativity = useUIStore((s) => s.setCreativity);
+  const defaultThinkingLevel = useUIStore((s) => s.defaultThinkingLevel);
+  const setDefaultThinkingLevel = useUIStore((s) => s.setDefaultThinkingLevel);
   const storyAssistOn = useUIStore((s) => s.storyAssistOn);
   const pacingOn = useUIStore((s) => s.pacingOn);
   const peopleOn = useUIStore((s) => s.peopleOn);
@@ -101,21 +105,23 @@ export function SimpleSettings() {
   const assistState = storyAssistStateOf({ storyAssistOn, pacingOn, peopleOn, hiddenProgressOn });
   const formatOff = formatModel.mode === "off";
 
-  // 自定义状态点选三档前先确认（会覆盖高级设置里调过的参数）
-  const [styleConfirm, setStyleConfirm] = useState<null | "stable" | "balanced" | "creative">(null);
+  // 自定义状态点选固定三档前先确认（会覆盖高级设置里调过的参数）
+  const [styleConfirm, setStyleConfirm] = useState<null | StyleChoice>(null);
 
-  const applyStyle = (id: "stable" | "balanced" | "creative") => {
-    // 只把这一档被改过的温度 / Top P 恢复为初始值；文风、视角和其他参数都不动
-    const builtin = BUILTIN_PRESETS.find((p) => p.id === id);
-    const current = presets.find((p) => p.id === id);
-    if (builtin && current && (current.temperature !== builtin.temperature || current.topP !== builtin.topP)) {
-      upsertPreset({ ...current, temperature: builtin.temperature, topP: builtin.topP });
+  const applyStyle = (id: StyleChoice) => {
+    // 只把这一档被改过的温度 / Top P 恢复为初始值；auto 直接跟随故事预设
+    if (id !== "auto") {
+      const builtin = BUILTIN_PRESETS.find((p) => p.id === id);
+      const current = presets.find((p) => p.id === id);
+      if (builtin && current && (current.temperature !== builtin.temperature || current.topP !== builtin.topP)) {
+        upsertPreset({ ...current, temperature: builtin.temperature, topP: builtin.topP });
+      }
     }
     setCreativity(id);
   };
 
-  const pickStyle = (id: "stable" | "balanced" | "creative") => {
-    if (styleCustomized) {
+  const pickStyle = (id: StyleChoice) => {
+    if (styleCustomized && id !== "auto") {
       setStyleConfirm(id);
       return;
     }
@@ -487,16 +493,48 @@ export function SimpleSettings() {
               </div>
 
               <div className="nx-set-row nx-set-row--wrap">
-                <span className="nx-set-label">
-                  创作风格
-                  {styleState === "custom" && <span className="nx-set-custom">已自定义</span>}
+                <span className="nx-set-row-b">
+                  <span className="nx-set-t">
+                    创作风格
+                    {styleState === "custom" && <span className="nx-set-custom">已自定义</span>}
+                  </span>
+                  <span className="nx-set-d">
+                    {styleHintOf(creativity)}
+                  </span>
                 </span>
                 <div className="nx-set-seg">
                   {STYLE_OPTIONS.map((o) => (
                     <button
                       key={o.id}
                       className={styleState === o.id ? "on" : ""}
+                      title={o.hint}
                       onClick={() => pickStyle(o.id)}
+                    >
+                      {o.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="nx-set-row nx-set-row--wrap">
+                <span className="nx-set-row-b">
+                  <span className="nx-set-t">
+                    默认思考档位
+                    {!isSimpleThinkingLevel(defaultThinkingLevel) && (
+                      <span className="nx-set-custom">{thinkingLevelLabel(defaultThinkingLevel)}</span>
+                    )}
+                  </span>
+                  <span className="nx-set-d">
+                    {thinkingLevelHint(defaultThinkingLevel)}（对新建故事与对话生效）
+                  </span>
+                </span>
+                <div className="nx-set-seg">
+                  {SIMPLE_THINKING_OPTIONS.map((o) => (
+                    <button
+                      key={o.id}
+                      className={defaultThinkingLevel === o.id ? "on" : ""}
+                      title={o.hint}
+                      onClick={() => setDefaultThinkingLevel(o.id)}
                     >
                       {o.label}
                     </button>

@@ -3,6 +3,7 @@
 
 import type { CharacterCard } from "@/types";
 import { buildCardPrompt, parseCardResponse, toCharacterCard, type CardDraft, type StoryCardContext } from "./cardPrompt.ts";
+import type { Sketch } from "./skeleton.ts";
 import type { SessionDraw } from "./draw.ts";
 
 export interface GenerateCastOptions {
@@ -11,6 +12,8 @@ export interface GenerateCastOptions {
   complete: (system: string, user: string) => Promise<string>;
   worldBookId?: string | null;
   context?: StoryCardContext;
+  /** 可选：预渲染好的冷却骨架，不传则按 draw.seed 现场生成 */
+  sketch?: Sketch;
   attempts?: number;
 }
 
@@ -22,9 +25,9 @@ export interface GenerateCastResult {
 }
 
 export async function generateCastCards(options: GenerateCastOptions): Promise<GenerateCastResult> {
-  const { draw, complete, worldBookId = null, context } = options;
+  const { draw, complete, worldBookId = null, context, sketch } = options;
   const maxAttempts = Math.max(1, options.attempts ?? 2);
-  const prompt = buildCardPrompt(draw, undefined, context);
+  const prompt = buildCardPrompt(draw, sketch, context);
 
   let best: GenerateCastResult = { cards: [], drafts: [], errors: [], attempts: 0 };
   let lastError = "";

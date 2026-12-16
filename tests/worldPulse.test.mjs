@@ -376,3 +376,21 @@ test("熟悉阶段空档：真正掷骰时按递增概率命中，仍受 4 轮�
   assert.equal(after.probability, 0.45);
   assert.equal(after.fired, false);
 });
+
+test("模块4：情感套系的世界事件使用情感氛围模板，不出现问价/手里有货/提防先动手与绝对词", () => {
+  const romDraw = drawSession({ seed: "pulse-rom", stageId: "romance", channel: "female" });
+  const romStage = seedStageState(romDraw);
+  const banned = ["问了一句价", "手里有货", "提防别人先动手", "老规矩不再算数", "不得不", "必须", "绝不", "永远"];
+  let state = baseState();
+  let fired = 0;
+  for (let i = 0; i < 12; i++) {
+    const r = pick({ state, turn: 1 + i * 5, phase: "rise", flatRounds: 3, stage: romStage, actors: ["沈知行"], rng: rngOf(0.05) });
+    state = r.state;
+    if (r.fired && r.line) {
+      fired++;
+      assert.ok(r.line.includes("【氛围·"), `情感事件应走氛围模板：${r.line}`);
+      for (const word of banned) assert.ok(!r.line.includes(word), `情感事件含禁用词「${word}」：${r.line}`);
+    }
+  }
+  assert.ok(fired >= 6, `情感事件触发过少：${fired}`);
+});

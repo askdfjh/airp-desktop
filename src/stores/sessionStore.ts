@@ -232,7 +232,9 @@ export const useSessionStore = create<SessionState>((set, get) => ({
 
   updateSessionModel: (id, providerId, model, thinkingSupported) => {
     const now = Date.now();
-    const level = thinkingSupported === undefined ? undefined : thinkingSupported ? "auto" : "off";
+    const defaultLevel = useUIStore.getState().defaultThinkingLevel;
+    const level = thinkingSupported === undefined ? undefined : thinkingSupported ? defaultLevel : "off";
+    const enabled = level === undefined ? undefined : level !== "off";
     set((st) => ({
       sessions: st.sessions.map((s) =>
         s.id === id
@@ -240,7 +242,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
               ...s,
               providerId,
               model,
-              thinkingEnabled: thinkingSupported !== undefined ? !!thinkingSupported : s.thinkingEnabled,
+              thinkingEnabled: enabled !== undefined ? enabled : s.thinkingEnabled,
               ...(level ? { thinkingLevel: level as ThinkingLevel } : {}),
               updatedAt: now,
             }
@@ -251,7 +253,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     updateSession(id, {
       providerId,
       model,
-      ...(thinkingSupported !== undefined ? { thinkingEnabled: thinkingSupported ? 1 : 0, thinkingLevel: level } : {}),
+      ...(enabled !== undefined ? { thinkingEnabled: enabled ? 1 : 0, thinkingLevel: level } : {}),
       updatedAt: now,
     }).catch((e) =>
       console.error("[db] updateSessionModel failed:", e)
@@ -445,14 +447,15 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   createBlankSession: () => {
     const now = Date.now();
     const id = 's_' + now + '_' + Math.random().toString(36).slice(2, 8);
+    const defaultThinking = useUIStore.getState().defaultThinkingLevel;
     const session = {
       id,
       title: '空白会话',
       systemPrompt: '',
       providerId: '',
       model: '',
-      thinkingEnabled: true,
-      thinkingLevel: 'auto' as const,
+      thinkingEnabled: defaultThinking !== 'off',
+      thinkingLevel: defaultThinking,
       kind: 'blank' as const,
       // 自由会话 = 三个设置全空白（0.3.5 会话合一）
       worldBookId: 'blank',
@@ -590,14 +593,15 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     const now = Date.now();
     const id = crypto.randomUUID();
     const ps = useProviderStore.getState();
+    const defaultThinking = useUIStore.getState().defaultThinkingLevel;
     const session: Session = {
       id,
       title: `扮演·${role.name}`,
       systemPrompt: role.systemPrompt,
       providerId: ps.activeProviderId ?? "",
       model: ps.activeModel ?? "",
-      thinkingEnabled: true,
-      thinkingLevel: "auto" as const,
+      thinkingEnabled: defaultThinking !== "off",
+      thinkingLevel: defaultThinking,
       kind: "blank",
       worldBookId: "blank",
       stylePresetId: "blank",
@@ -640,12 +644,14 @@ export const useSessionStore = create<SessionState>((set, get) => ({
 
   toggleThinking: (id) => {
     const now = Date.now();
+    const defaultLevel = useUIStore.getState().defaultThinkingLevel;
+    const fallbackOn: ThinkingLevel = defaultLevel !== "off" ? defaultLevel : "low";
     set((st) => ({
       sessions: st.sessions.map((s) => {
         if (s.id !== id) return s;
         const cur = normalizeThinkingLevel(s.thinkingLevel ?? s.thinkingEnabled);
-        // off ↔ 上一次非 off 的档位；记不住时用 auto
-        const next: ThinkingLevel = cur === "off" ? lastThinkingLevel.get(id) ?? "auto" : "off";
+        // off ↔ 上一次非 off 的档位；记不住时用默认档位（默认关闭时兜底 low）
+        const next: ThinkingLevel = cur === "off" ? lastThinkingLevel.get(id) ?? fallbackOn : "off";
         if (next !== "off") lastThinkingLevel.set(id, next);
         updateSession(id, {
           thinkingEnabled: next === "off" ? 0 : 1,
@@ -675,7 +681,8 @@ export const useSessionStore = create<SessionState>((set, get) => ({
 
   setThinkingEnabled: (id, enabled) => {
     const now = Date.now();
-    const level = enabled ? "auto" : "off";
+    const defaultLevel = useUIStore.getState().defaultThinkingLevel;
+    const level: ThinkingLevel = enabled ? (defaultLevel !== "off" ? defaultLevel : "low") : "off";
     set((st) => ({
       sessions: st.sessions.map((s) =>
         s.id === id

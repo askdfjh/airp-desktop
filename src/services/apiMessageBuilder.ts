@@ -15,10 +15,10 @@ import { buildOnstageBlock, normalizePeople } from "@/lib/people";
 import { resolveStoryVoiceMode } from "@/lib/randomness/npcVoiceLayer";
 import { buildOffstageLines, buildRumorLines } from "@/lib/offstage";
 import { splitCastPersons } from "@/lib/castWatch";
-import { buildStageAnchor, type StageState } from "@/lib/randomness/stageState";
+import { buildStageAnchor, resolveStatePack, type StageState } from "@/lib/randomness/stageState";
 import { buildWorldContextSplit } from "@/lib/worldBookEngine";
 import { useGenerationStore } from "@/stores/generationStore";
-import { resolveGenerationPreset } from "@/lib/generationPreset";
+import { resolveGenerationPreset, resolveSessionAutoProse } from "@/lib/generationPreset";
 import { sessionProfile } from "@/lib/sessionProfile";
 import { useWorldStore } from "@/stores/worldStore";
 import { estimateOccupancyTokens, getContextWindowTokens } from "@/services/contextCompress";
@@ -33,13 +33,16 @@ function replyLengthInstruction(len: "short" | "medium" | "long"): string {
 
 /**
  * 按会话解析"是否联网查资料"（规范 UI4-1）：
- * session.webSearchOn 未设置时，故事默认关、自由聊天默认开；经典模式的全局开关只在无会话时兜底。
+ * 会话单独设置过优先用会话值；未设置时跟随全局「联网搜索」默认开关（默认关闭）。
  */
 export function toolsOnForSession(sessionId: string): boolean {
   const st = useSessionStore.getState();
   const s = st.sessions.find((x) => x.id === sessionId);
-  if (!s) return useUIStore.getState().webSearchOn;
-  if (s.webSearchOn === undefined || s.webSearchOn === null) return sessionProfile(s, useWorldStore.getState().activeBook?.id ?? null).webSearchDefault;
+  const globalOn = useUIStore.getState().webSearchOn;
+  if (!s) return globalOn;
+  if (s.webSearchOn === undefined || s.webSearchOn === null) {
+    return globalOn || sessionProfile(s, useWorldStore.getState().activeBook?.id ?? null).webSearchDefault;
+  }
   return !!s.webSearchOn;
 }
 
@@ -121,19 +124,34 @@ export function buildApiMessageList(input: ApiMessageInput): ApiMessage[] {
   if (profile.baseId !== null && input.activeInjections.length > 0) {
     pushSystem("模型提示词注入", input.activeInjections.join("\n\n"));
   }
-  // 文风预设按会话（UI4-1）：显式绑定优先；冒险故事未绑定时按题材自动匹配；
-  // 空白排版会话才回落到全局预设，避免“自动匹配”再次变成跟随全局。
+  // 文风预设按会话（UI4-1）：显式绑定优先；未绑定（stylePresetId 为空）时按题材 × 舞台动态匹配预设与题材笔触；
+  // 切换手动预设或「文风空白」时立即干净切换，不在 systemPrompt 里留下残留。
   const genState = useGenerationStore.getState();
+  const bookBaseId = (input.activeWorldBook as { worldBaseId?: string } | null | undefined)?.worldBaseId ?? null;
   const sessionPreset = resolveGenerationPreset({
     session,
     presets: genState.presets,
     activePreset: input.activeGenPreset,
+    stageState: input.stageState,
+    worldBaseId: bookBaseId,
   });
   const presetBlocks = presetInjectionBlocks(sessionPreset?.promptBlocks);
   const hasPresetPrompt = presetBlocks.some((block) => block.content.trim());
-  const styleInstr = !profile.styleBlank && !hasPresetPrompt && sessionPreset?.outputStyle?.trim()
-    ? `【输出风格】${sessionPreset.outputStyle.trim()}`
-    : "";
+  const autoProse = !profile.styleBlank && !hasPresetPrompt
+    ? resolveSessionAutoProse(session, {
+        stageId: input.stageState?.stageId,
+        castPack: input.stageState?.castPack,
+        worldBaseId: bookBaseId,
+      })
+    : null;
+  const styleParts: string[] = [];
+  if (!profile.styleBlank && !hasPresetPrompt && sessionPreset?.outputStyle?.trim()) {
+    styleParts.push(`【输出风格】${sessionPreset.outputStyle.trim()}`);
+  }
+  if (autoProse) {
+    styleParts.push(`【题材文风·${autoProse.label}】${autoProse.craft}`);
+  }
+  const styleInstr = styleParts.join("\n\n");
   const promptTail = [basePrompt, styleInstr, sceneTemplate].filter(Boolean).join("\n\n");
   if (input.toolHint) {
     const now = new Date();
@@ -343,7 +361,8 @@ export function buildApiMessageList(input: ApiMessageInput): ApiMessage[] {
       ? (() => {
           const rounds = session?.pacing?.rounds ?? [];
           const lastTurn = rounds[rounds.length - 1]?.turn ?? 0;
-          return [...buildOffstageLines(peopleState.people, lastTurn), ...buildRumorLines(peopleState.people, lastTurn)];
+          const stagePack = input.stageState ? resolveStatePack(input.stageState) : undefined;
+          return [...buildOffstageLines(peopleState.people, lastTurn), ...buildRumorLines(peopleState.people, lastTurn, 1, stagePack)];
         })()
       : [];
   if (profile.format) {

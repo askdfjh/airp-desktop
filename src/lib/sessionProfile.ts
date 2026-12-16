@@ -51,7 +51,8 @@ export function sessionProfile(s: ProfileSource | null | undefined, globalActive
     styleId,
     styleBlank,
     format: formatFlag === undefined || formatFlag === null ? kind === "adventure" : !!formatFlag,
-    webSearchDefault: baseId === null,
+    // 联网与工具统一默认关闭，仅在用户手动开启时启用
+    webSearchDefault: false,
   };
 }
 

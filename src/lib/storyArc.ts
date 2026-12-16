@@ -14,7 +14,7 @@ const MAX_LIST_ITEMS = 6;
 
 const KEYS = {
   goal: ["goal", "本卷目标", "目标", "卷目标", "主线目标"],
-  antagonists: ["antagonists", "antagonist", "对手", "主要对手", "敌人", "反派"],
+  antagonists: ["antagonists", "antagonist", "keyPeople", "keyPerson", "对手", "主要对手", "敌人", "反派", "关键人物", "焦点人物", "核心人物"],
   places: ["places", "place", "地点", "关键地点", "场景", "主要地点"],
   climax: ["climax", "高潮", "高潮场面", "卷末高潮"],
   ending: ["ending", "结局", "本卷结局", "收束", "结尾"],

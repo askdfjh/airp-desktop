@@ -1,7 +1,9 @@
 import { useState } from "react";
 import { useGenerationStore, BUILTIN_PRESETS } from "@/stores/generationStore";
 import { useUIStore } from "@/stores/uiStore";
-import { REPLY_OPTIONS, STYLE_OPTIONS, styleStateOf } from "@/lib/simpleSettingsMap";
+import {
+  REPLY_OPTIONS, STYLE_OPTIONS, THINKING_LEVEL_OPTIONS, thinkingLevelHint, styleHintOf, styleStateOf,
+} from "@/lib/simpleSettingsMap";
 import { RotateCcw } from "lucide-react";
 import type { GenerationPreset, PresetPromptBlock, PromptRole } from "@/types";
 import { defaultPromptInjection } from "@/lib/promptInjectionConfig";
@@ -53,9 +55,13 @@ export function GenerationPanel() {
   const setReplyLength = useUIStore((s) => s.setReplyLength);
   const creativity = useUIStore((s) => s.creativity);
   const setCreativity = useUIStore((s) => s.setCreativity);
+  const defaultThinkingLevel = useUIStore((s) => s.defaultThinkingLevel);
+  const setDefaultThinkingLevel = useUIStore((s) => s.setDefaultThinkingLevel);
   const notify = useUIStore((s) => s.notify);
 
-  const [editingId, setEditingId] = useState<string>(() => (uiMode === "simple" ? creativity : activePresetId));
+  const [editingId, setEditingId] = useState<string>(() =>
+    uiMode === "simple" ? (creativity === "auto" ? "balanced" : creativity) : activePresetId,
+  );
   const selectedId = uiMode === "simple" ? editingId : activePresetId;
   const active = presets.find((p) => p.id === selectedId) || presets[0];
   const [draft, setDraft] = useState<GenerationPreset | null>(null);
@@ -74,10 +80,8 @@ export function GenerationPanel() {
   const handleSelect = (id: string) => {
     setDraft(null);
     if (uiMode === "simple") {
+      // 简洁模式下点预设卡片只切换下方查看/编辑对象，不静默覆盖顶部的「创作风格：自动」
       setEditingId(id);
-      if (id === "stable" || id === "balanced" || id === "creative") {
-        setCreativity(id);
-      }
       return;
     }
     if (activePresetId === id) {
@@ -123,52 +127,84 @@ export function GenerationPanel() {
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16, paddingBottom: 32 }}>
-      {uiMode === "simple" && (
-        <div className="nx-set-card">
-          <div className="nx-set-row nx-set-row--wrap">
-            <span className="nx-set-row-b">
-              <span className="nx-set-t">回复长度</span>
-              <span className="nx-set-d">
-                {(REPLY_OPTIONS.find((o) => o.id === replyLength)?.hint ?? "沿用所选文风") + "（仅对故事生效）"}
+      <div className="nx-set-card">
+        {uiMode === "simple" && (
+          <>
+            <div className="nx-set-row nx-set-row--wrap">
+              <span className="nx-set-row-b">
+                <span className="nx-set-t">回复长度</span>
+                <span className="nx-set-d">
+                  {(REPLY_OPTIONS.find((o) => o.id === replyLength)?.hint ?? "沿用所选文风") + "（仅对故事生效）"}
+                </span>
               </span>
-            </span>
-            <div className="nx-set-seg">
-              {REPLY_OPTIONS.map((o) => (
-                <button key={o.id} className={replyLength === o.id ? "on" : ""} onClick={() => setReplyLength(o.id)}>
-                  {o.label}
-                </button>
-              ))}
+              <div className="nx-set-seg">
+                {REPLY_OPTIONS.map((o) => (
+                  <button key={o.id} className={replyLength === o.id ? "on" : ""} onClick={() => setReplyLength(o.id)}>
+                    {o.label}
+                  </button>
+                ))}
+              </div>
             </div>
-          </div>
 
-          <div className="nx-set-row nx-set-row--wrap">
-            <span className="nx-set-label">
-              创作风格
-              {styleState === "custom" && <span className="nx-set-custom">已自定义</span>}
-            </span>
-            <div className="nx-set-seg">
-              {STYLE_OPTIONS.map((o) => (
-                <button
-                  key={o.id}
-                  className={styleState === o.id ? "on" : ""}
-                  title={o.hint}
-                  onClick={() => {
-                    setCreativity(o.id);
-                    setEditingId(o.id);
-                    setDraft(null);
-                  }}
-                >
-                  {o.label}
-                </button>
-              ))}
+            <div className="nx-set-row nx-set-row--wrap">
+              <span className="nx-set-row-b">
+                <span className="nx-set-t">
+                  创作风格
+                  {styleState === "custom" && <span className="nx-set-custom">已自定义</span>}
+                </span>
+                <span className="nx-set-d">{styleHintOf(creativity)}</span>
+              </span>
+              <div className="nx-set-seg">
+                {STYLE_OPTIONS.map((o) => (
+                  <button
+                    key={o.id}
+                    className={styleState === o.id ? "on" : ""}
+                    title={o.hint}
+                    onClick={() => {
+                      setCreativity(o.id);
+                      if (o.id !== "auto") {
+                        setEditingId(o.id);
+                        setDraft(null);
+                      }
+                    }}
+                  >
+                    {o.label}
+                  </button>
+                ))}
+              </div>
             </div>
-          </div>
+          </>
+        )}
 
-          <p className="nx-set-note">
-            温度与 Top P 以当前创作风格档位为准；下方各预设的其余参数与文风指令按故事绑定的文风生效。
-          </p>
+        <div className="nx-set-row nx-set-row--wrap">
+          <span className="nx-set-row-b">
+            <span className="nx-set-t">默认思考档位</span>
+            <span className="nx-set-d">
+              {thinkingLevelHint(defaultThinkingLevel)}（新建故事与对话的初始档位，对话内可随时单独切换）
+            </span>
+          </span>
+          <div className="nx-set-seg">
+            {THINKING_LEVEL_OPTIONS.map((o) => (
+              <button
+                key={o.id}
+                className={defaultThinkingLevel === o.id ? "on" : ""}
+                title={o.hint}
+                onClick={() => setDefaultThinkingLevel(o.id)}
+              >
+                {o.label}
+              </button>
+            ))}
+          </div>
         </div>
-      )}
+
+        {uiMode === "simple" && (
+          <p className="nx-set-note">
+            {creativity === "auto"
+              ? "当前为「自动」：每个故事按题材自动匹配的文风与采样参数生效；切到稳定/平衡/天马行空则会统一覆盖温度与 Top P。"
+              : "温度与 Top P 以当前创作风格档位为准；下方各预设的其余参数与文风指令按故事绑定的文风生效。"}
+          </p>
+        )}
+      </div>
 
       {/* 预设卡片列表 */}
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(210px, 1fr))", gap: 12 }}>
@@ -282,7 +318,7 @@ export function GenerationPanel() {
                   const idToRemove = editing.id;
                   removePreset(idToRemove);
                   setDraft(null);
-                  if (uiMode === "simple") setEditingId(creativity);
+                  if (uiMode === "simple") setEditingId(creativity === "auto" ? "balanced" : creativity);
                 }}
                 style={{ marginLeft: "auto", padding: "4px 10px", fontSize: 11, color: "var(--danger, #ef4444)" }}
               >

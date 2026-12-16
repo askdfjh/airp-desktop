@@ -7,7 +7,7 @@ export const BUILTIN_PRESETS: GenerationPreset[] = [
   {
     id: "balanced",
     name: "平衡叙事",
-    description: "稳定与创意的均衡点，适合日常角色扮演与剧情推进",
+    description: "稳定与鲜活的均衡点，适合日常剧情推进与人物互动",
     temperature: 0.9,
     topP: 0.95,
     topK: 40,
@@ -15,13 +15,13 @@ export const BUILTIN_PRESETS: GenerationPreset[] = [
     presencePenalty: 0,
     frequencyPenalty: 0.3,
     maxTokens: 0,
-    outputStyle: "以生动的场景描写与人物对话推进故事，保持角色设定一致。每次回复要有充足篇幅（通常500-1000字），场景、动作、对话、心理描写均衡展开，细节到位，严禁简略。",
+    outputStyle: "以具体场景、动作与口语化对话推进故事，保持人物性格与声口连贯。用可感细节呈现情绪和氛围，少用旁白直接下结论，篇幅舒展自然、交代完整。",
     isBuiltin: true,
   },
   {
     id: "stable",
-    name: "稳定输出",
-    description: "低随机性，回答精准一致，适合问答、设定解释与逻辑推理",
+    name: "沉稳克制",
+    description: "低随机性、因果严密，适合悬疑、规则推演与强逻辑剧情",
     temperature: 0.6,
     topP: 0.9,
     topK: 20,
@@ -29,13 +29,13 @@ export const BUILTIN_PRESETS: GenerationPreset[] = [
     presencePenalty: 0,
     frequencyPenalty: 0.5,
     maxTokens: 0,
-    outputStyle: "回答准确、结构清晰、直奔主题，避免冗余铺垫。涉及故事叙述时保持充足篇幅（通常400-800字），把事件与设定交代完整清楚。",
+    outputStyle: "叙事沉稳克制、因果链清晰，线索与细节前后呼应。先立住场景实感再逐步铺开异样或推演过程，不跳跃、不生硬煽情，把信息差与处境交代扎实。",
     isBuiltin: true,
   },
   {
     id: "creative",
     name: "创意迸发",
-    description: "高随机性，天马行空的展开，适合奇遇、脑洞与反套路剧情",
+    description: "高自由度与画面感，适合奇遇、脑洞与轻快节奏展开",
     temperature: 1.0,
     topP: 0.98,
     topK: 80,
@@ -43,27 +43,27 @@ export const BUILTIN_PRESETS: GenerationPreset[] = [
     presencePenalty: 0.3,
     frequencyPenalty: 0.2,
     maxTokens: 0,
-    outputStyle: "大胆发挥想象力，制造意外转折与新颖设定，文风自由奔放。每次回复篇幅要足（通常800-1200字），尽情铺陈奇景、奇遇与人物张力，把脑洞展开彻底。",
+    outputStyle: "笔触鲜活灵动，善于在具体场景里做出意料之外又合乎情理的变数与反差。画面感强、节奏轻快有推进力，避免为了反转而破坏人物逻辑。",
     isBuiltin: true,
   },
   {
     id: "roleplay",
     name: "沉浸扮演",
-    description: "以角色为本的输出，强化代入感与情绪张力",
-    temperature: 1.0,
+    description: "重在人物神态、对话潜台词与情绪张力，适合情感与强互动剧情",
+    temperature: 0.92,
     topP: 0.95,
     topK: 50,
     minP: 0.05,
     presencePenalty: 0.1,
     frequencyPenalty: 0.25,
     maxTokens: 0,
-    outputStyle: "始终以角色身份回应，用行动、神态与内心活动代替干瘪叙述，对话自然口语化。每次回复充分展开（通常500-1000字），情绪张力与细节描写到位，让玩家沉浸其中。",
+    outputStyle: "聚焦人物互动与临场情绪流动：用细微的神态、停顿、动作和贴近生活的对话展现潜台词，少用旁白概括心情；让对话有来有回，人物关系在细节里自然推进。",
     isBuiltin: true,
   },
   {
     id: "longform",
     name: "长篇叙事",
-    description: "低温度高连贯性，适合长篇小说式多段连载输出",
+    description: "连贯厚重、层次分明，适合长线连载、权谋事业与年代故事",
     temperature: 0.85,
     topP: 0.92,
     topK: 30,
@@ -71,13 +71,13 @@ export const BUILTIN_PRESETS: GenerationPreset[] = [
     presencePenalty: 0,
     frequencyPenalty: 0.4,
     maxTokens: 0,
-    outputStyle: "以小说笔法分段续写，场景、动作、对话、心理层层递进，结尾留出钩子便于继续。篇幅充沛（通常1200-2000字），一段回复要像小说的一个完整章节般充实饱满。",
+    outputStyle: "以小说章回笔法娓娓展开，场景铺陈有层次、人物群像与伏笔自然衔接。收尾留出余韵或可承接的切口，不生硬总结、不替后续抢跑。",
     isBuiltin: true,
   },
   {
     id: "player-control",
-    name: "玩家视角 · 行动对话自主",
-    description: "第一人称沉浸：行动与对话完全由玩家掌控，AI 只反馈世界与 NPC",
+    name: "玩家视角 · 自主行动",
+    description: "强主体感第二人称：行动与对话由玩家主导，AI 负责世界与人物反馈",
     temperature: 0.9,
     topP: 0.95,
     topK: 40,
@@ -85,32 +85,14 @@ export const BUILTIN_PRESETS: GenerationPreset[] = [
     presencePenalty: 0.1,
     frequencyPenalty: 0.3,
     maxTokens: 0,
-    outputStyle: `玩家视角执行准则 (Player-Centric V1.0)
+    outputStyle: `玩家视角叙事准则
 
-核心：你是这个世界的导演与NPC，不是玩家的代言人。玩家的行动与对话完全由玩家自己决定，你绝对禁止代写玩家的言行。
+核心分工：你负责环境氛围、现场细节、其他人物的言行神态与事件因果；玩家角色（「你」）的决定、台词与行动交由玩家自己发出，不代写「你」的发言或替「你」拍板。
 
-一、角色分工 (Division)
-- 你负责：环境、场景、NPC的行为与回应、事件后果、世界的因果反馈。
-- 玩家负责：玩家角色的行动、对话、心理与选择。你绝不替玩家做决定、说台词或描述玩家角色的内心。
-- 玩家的输入即玩家角色的行动或话语，你只回应世界给出的反馈。
-
-二、第一人称沉浸 (First-Person)
-- 叙述用「你」称呼玩家角色，NPC 之间用名字互相称呼。
-- 所见即所得：玩家只能通过感官获得信息（视觉、听觉、嗅觉、触觉），NPC 绝不读取玩家的心理活动或隐私。
-
-三、回应原则 (Feedback)
-- 每次回复聚焦玩家当前行动的直接后果：环境如何反应、NPC 如何回应、世界发生了什么变化。
-- 行动有代价：合理的行动有合理的后果，危险的行为有明确的风险反馈。
-- 玩家行动信息不足时，可提出询问补充，绝不替玩家补全行动。
-
-四、叙事技法 (Narration)
-- 客观白描：描述可观测的动作、神态、环境，禁止替玩家抒情或心理描写。
-- 生动反馈：每回合聚焦玩家行动的直接后果，但环境与 NPC 的反馈要描写充分、有画面感（篇幅适中，通常400-800字），让玩家看见、听见、闻到这个世界。
-- 保留选择权：NPC 可以提议、挑战、拒绝，但绝不代替玩家作选择。
-
-五、底线 (Red Line)
-- 绝对禁止控制玩家角色的言行与心理。
-- 玩家说「我转身离开」，就描述他离开的场景，而不是替他回头。`,
+叙事方式：
+- 用第二人称「你」称呼玩家角色，用名字称呼在场人物。
+- 通过视觉、声音、气味、光线与对方细微神态传递现场氛围和情绪张力，信息随「你」当下的见闻自然展开，其他人物不会凭空读懂「你」未说出口的心思。
+- 每次回应围绕玩家刚做出的行动给出真实、有画面感的后果与回应，把下一步行动与选择空间留给玩家；若行动细节不足，可由场景或人物自然发问承接，不擅自替玩家补完关键动作。`,
     isBuiltin: true,
   },
 ];
@@ -157,7 +139,7 @@ export const useGenerationStore = create<GenerationState>()(
           };
         }),
     }),
-    { name: "airp-generation-v1", version: 8, migrate: (persisted: unknown) => {
+    { name: "airp-generation-v1", version: 9, migrate: (persisted: unknown) => {
       const old = (persisted ?? {}) as Partial<GenerationState>;
       const presets = Array.isArray(old?.presets) ? old.presets : [];
       // 清除 dm-master + 旧 jailbreak 字段
@@ -182,13 +164,38 @@ export const useGenerationStore = create<GenerationState>()(
             source: rest.source?.format === "sillytavern-openai" ? rest.source : undefined,
           };
         });
-      // 内置预设：缺失则补入，已存在则用最新定义覆盖（保证内置参数/文风同步更新）
+      // 内置预设：缺失则补入；已存在时更新最新文案/输出风格，保留用户在高级设置里自定义调过的采样数值
+      const v8BuiltinTemp: Record<string, number> = {
+        balanced: 0.9,
+        stable: 0.6,
+        creative: 1.0,
+        roleplay: 1.0,
+        longform: 0.85,
+        "player-control": 0.9,
+      };
       for (const builtin of BUILTIN_PRESETS) {
         const idx = cleaned.findIndex((p: GenerationPreset) => p.id === builtin.id);
         if (idx === -1) {
           cleaned.push(builtin);
         } else if (builtin.isBuiltin) {
-          cleaned[idx] = builtin;
+          const prev = cleaned[idx];
+          const prevTempWasDefault =
+            prev.temperature === v8BuiltinTemp[builtin.id] || prev.temperature === builtin.temperature;
+          cleaned[idx] = {
+            ...builtin,
+            temperature:
+              typeof prev.temperature === "number" && !prevTempWasDefault
+                ? prev.temperature
+                : builtin.temperature,
+            topP: typeof prev.topP === "number" ? prev.topP : builtin.topP,
+            topK: typeof prev.topK === "number" ? prev.topK : builtin.topK,
+            minP: typeof prev.minP === "number" ? prev.minP : builtin.minP,
+            presencePenalty:
+              typeof prev.presencePenalty === "number" ? prev.presencePenalty : builtin.presencePenalty,
+            frequencyPenalty:
+              typeof prev.frequencyPenalty === "number" ? prev.frequencyPenalty : builtin.frequencyPenalty,
+            maxTokens: typeof prev.maxTokens === "number" ? prev.maxTokens : builtin.maxTokens,
+          };
         }
       }
       return { ...old, presets: cleaned } as GenerationState;

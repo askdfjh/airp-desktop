@@ -4,6 +4,8 @@ import {
   styleStateOf, creativityCustomized, fontStateOf, fontSizeOf,
   CREATIVITY_PARAMS, generationParamsOf, maxTokensOfReplyLength, storyAssistStateOf,
   presetForStory, shouldMigrateStyleScope, readerFontStack, THEME_OPTIONS,
+  DEFAULT_THINKING_LEVEL, THINKING_LEVEL_OPTIONS, SIMPLE_THINKING_OPTIONS,
+  thinkingLevelLabel, thinkingLevelHint, isSimpleThinkingLevel,
 } from "../src/lib/simpleSettingsMap.ts";
 
 function preset(id, over = {}) {
@@ -154,4 +156,36 @@ test("发送参数：简洁模式传入 presets 时使用高级设置调过的�
   assert.equal(params.temperature, 0.42);
   assert.equal(params.top_p, 0.77);
   assert.equal(params.top_k, 50);
+});
+
+test("默认思考档位：默认值为 low，简洁档位 5 档、全档位 7 档", () => {
+  assert.equal(DEFAULT_THINKING_LEVEL, "low");
+  assert.equal(THINKING_LEVEL_OPTIONS.length, 7);
+  assert.deepEqual(
+    SIMPLE_THINKING_OPTIONS.map((o) => o.id),
+    ["off", "low", "medium", "high", "auto"],
+  );
+  assert.equal(thinkingLevelLabel("low"), "低");
+  assert.equal(thinkingLevelLabel("xhigh"), "很高");
+  assert.match(thinkingLevelHint("low"), /轻度思考/);
+  assert.equal(isSimpleThinkingLevel("low"), true);
+  assert.equal(isSimpleThinkingLevel("xhigh"), false);
+  assert.equal(isSimpleThinkingLevel("max"), false);
+});
+
+test("创作风格自动档：沿用故事自身绑定的文风预设温度与 Top P，且不判为自定义", () => {
+  const suspense = preset("stable", { temperature: 0.6, topP: 0.9, topK: 20 });
+  const params = generationParamsOf({
+    uiMode: "simple",
+    creativity: "auto",
+    replyLength: "medium",
+    preset: suspense,
+    styleBlank: false,
+    presets: BUILTINS,
+  });
+  assert.equal(params.temperature, 0.6);
+  assert.equal(params.top_p, 0.9);
+  assert.equal(params.top_k, 20);
+  assert.equal(creativityCustomized("auto", BUILTINS, BUILTINS), false);
+  assert.equal(styleStateOf("auto", BUILTINS, BUILTINS), "auto");
 });

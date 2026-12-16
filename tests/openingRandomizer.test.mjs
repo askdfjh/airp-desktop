@@ -21,8 +21,16 @@ import {
   getCompatibleTropes,
   pickRandomCompatibleTrope,
 } from "../src/lib/popularTropes.ts";
-import { resolveAutoStyleForSession, resolveAutoStylePresetId, TOPIC_STYLE_MAP } from "../src/lib/styleMatcher.ts";
+import {
+  resolveAutoStyleForSession,
+  resolveAutoStylePresetId,
+  resolveAutoProseCraft,
+  AUTO_PROSE_PROFILES,
+  TOPIC_STYLE_MAP,
+} from "../src/lib/styleMatcher.ts";
 import { TOPIC_SCHEMES } from "../src/lib/topicSchemes.ts";
+import { resolveGenerationPreset, resolveSessionAutoProse } from "../src/lib/generationPreset.ts";
+import { BUILTIN_PRESETS } from "../src/stores/generationStore.ts";
 import {
   buildProtagonistPrompt,
   resolveEffectiveAudience,
@@ -61,24 +69,77 @@ test("AI 即兴从完整兼容池选题材，不再固定前三", () => {
   assert.notEqual(picked.id, pool[0].id);
 });
 
-test("自动文风按题材精确匹配，玩家视角固定 player-control", () => {
+test("自动文风按题材精确匹配，玩家视角与文风解耦不再强行切 player-control", () => {
   const cases = [
     ["all-rules", "stable"],
     ["male-upgrade", "creative"],
     ["female-palace", "roleplay"],
     ["female-era", "longform"],
+    ["female-daily", "balanced"],
     ["unknown-topic", "balanced"],
   ];
   for (const [topicSchemeId, expected] of cases) {
     assert.equal(resolveAutoStylePresetId({ topicSchemeId }), expected, topicSchemeId);
   }
-  assert.equal(resolveAutoStylePresetId({ topicSchemeId: "all-rules", mode: "player" }), "player-control");
+  assert.equal(resolveAutoStylePresetId({ topicSchemeId: "all-rules", mode: "player" }), "stable");
+  assert.equal(resolveAutoStylePresetId({ topicSchemeId: "female-romance", mode: "player" }), "roleplay");
   assert.equal(
-    resolveAutoStylePresetId({ systemPrompt: "【叙事规则】你用第二人称「你」来描述用户的角色" }),
-    "player-control",
+    resolveAutoStylePresetId({ genre: "情感 / 婚恋", systemPrompt: "【叙事视角】你用第二人称「你」来描述用户的角色" }),
+    "roleplay",
   );
   assert.equal(resolveAutoStyleForSession({ genre: "规则怪谈" }), "stable");
   assert.equal(resolveAutoStyleForSession({ genre: "先婚后爱" }), "roleplay");
+});
+
+test("题材自动笔触匹配：按题材 × 底座 × 舞台细分，且不含高压绝对词", () => {
+  assert.equal(resolveAutoProseCraft({ topicSchemeId: "female-romance", worldBaseId: "modern" }).id, "romance-modern");
+  assert.equal(resolveAutoProseCraft({ topicSchemeId: "female-romance", worldBaseId: "ancient" }).id, "ancient-refined");
+  assert.equal(resolveAutoProseCraft({ topicSchemeId: "female-romance", worldBaseId: "cultivation" }).id, "ancient-refined");
+  // 未传 worldBaseId 但有 stageId 时也能反推出底座（修仙情感不误落现代细腻拉扯）
+  assert.equal(resolveAutoProseCraft({ genre: "情感 / 婚恋", stageId: "cultivation", castPack: "romance" }).id, "ancient-refined");
+  assert.equal(resolveAutoProseCraft({ genre: "情感 / 婚恋", stageId: "zhaidou", castPack: "romance" }).id, "ancient-refined");
+  assert.equal(resolveAutoProseCraft({ topicSchemeId: "female-daily", worldBaseId: "ancient" }).id, "life-warm");
+  assert.equal(resolveAutoProseCraft({ topicSchemeId: "all-business", worldBaseId: "modern" }).id, "life-warm");
+  assert.equal(resolveAutoProseCraft({ topicSchemeId: "all-business", worldBaseId: "era" }).id, "era-grounded");
+  assert.equal(resolveAutoProseCraft({ topicSchemeId: "all-rules", worldBaseId: "modern" }).id, "suspense-restraint");
+  assert.equal(resolveAutoProseCraft({ topicSchemeId: "female-era", worldBaseId: "era" }).id, "era-grounded");
+  assert.equal(resolveAutoProseCraft({ topicSchemeId: "all-apocalypse", worldBaseId: "modern" }).id, "scifi-grit");
+  assert.equal(resolveAutoProseCraft({ stageId: "silver", castPack: "life" }).id, "life-warm");
+  assert.equal(resolveAutoProseCraft({ topicSchemeId: "male-upgrade", worldBaseId: "cultivation" }).id, "fantasy-brisk");
+  assert.equal(resolveAutoProseCraft({ topicSchemeId: "male-power", worldBaseId: "ancient" }).id, "drama-sharp");
+
+  const banned = /必须|一定|绝对|永远|绝不|从不|彻底|完全|不允许|不得|不许|被迫|不得不|无条件|严禁/;
+  for (const p of AUTO_PROSE_PROFILES) {
+    assert.doesNotMatch(p.craft, banned, `自动笔触 ${p.id} 含有绝对词`);
+  }
+});
+
+test("动态自动文风：stylePresetId 为 null 时按题材×舞台生效，改手动预设或空白后立即清空不残留", () => {
+  const autoSession = { kind: "adventure", stylePresetId: null, genre: "情感 / 婚恋", systemPrompt: "" };
+  const autoCraft = resolveSessionAutoProse(autoSession, { stageId: "romance", castPack: "romance", worldBaseId: "modern" });
+  assert.equal(autoCraft?.id, "romance-modern");
+  const autoPreset = resolveGenerationPreset({
+    session: autoSession,
+    presets: BUILTIN_PRESETS,
+    activePreset: BUILTIN_PRESETS[0],
+    stageState: { stageId: "romance", castPack: "romance" },
+    worldBaseId: "modern",
+  });
+  assert.equal(autoPreset?.id, "roleplay");
+
+  const manualSession = { ...autoSession, stylePresetId: "longform" };
+  assert.equal(resolveSessionAutoProse(manualSession, { stageId: "romance", castPack: "romance" }), null);
+  assert.equal(
+    resolveGenerationPreset({ session: manualSession, presets: BUILTIN_PRESETS, activePreset: BUILTIN_PRESETS[0] })?.id,
+    "longform",
+  );
+
+  const blankSession = { ...autoSession, stylePresetId: "blank" };
+  assert.equal(resolveSessionAutoProse(blankSession, { stageId: "romance", castPack: "romance" }), null);
+  assert.equal(
+    resolveGenerationPreset({ session: blankSession, presets: BUILTIN_PRESETS, activePreset: BUILTIN_PRESETS[0] }),
+    undefined,
+  );
 });
 
 test("所有内置题材都有明确自动文风映射", () => {

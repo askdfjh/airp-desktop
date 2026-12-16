@@ -46,6 +46,20 @@ test("A1 持久化 v3 的 auto / ask 迁移成「提示」，off 保持关闭", 
   assert.equal(useUIStore.getState().autoCompress, "hint");
 });
 
+test("v4→v5 迁移：默认思考档位落为 low，默认创作风格升级为 auto（保留显式 stable/creative）", () => {
+  const m1 = migrateOf(4, { creativity: "balanced" });
+  assert.equal(m1.defaultThinkingLevel, "low");
+  assert.equal(m1.creativity, "auto");
+  const m2 = migrateOf(4, { creativity: "creative" });
+  assert.equal(m2.defaultThinkingLevel, "low");
+  assert.equal(m2.creativity, "creative");
+  const m3 = migrateOf(5, { defaultThinkingLevel: "high", creativity: "balanced" });
+  assert.equal(m3.defaultThinkingLevel, "high");
+  assert.equal(m3.creativity, "balanced");
+  assert.equal(useUIStore.getState().defaultThinkingLevel, "low");
+  assert.equal(useUIStore.getState().creativity, "auto");
+});
+
 /* ---------- A2：三条提示的条件与优先级 ---------- */
 
 const round = (n, chars = 300) => {

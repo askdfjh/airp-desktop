@@ -4,7 +4,9 @@ import assert from "node:assert/strict";
 import { normalizePeople, removeEdge, upsertEdge } from "../src/lib/people.ts";
 import {
   advanceAgendas,
+  agendaStepsForPack,
   buildOffstageLines,
+  buildRumorLines,
   defaultAgenda,
   parseAgendaMoves,
   pickAgendaNames,
@@ -171,4 +173,50 @@ test("人物关系手动编辑：同一对覆盖、双向去重、锁住双方",
 
   const removed = removeEdge(updated, "柳三", "沈嬷嬷");
   assert.equal(removed.edges.length, 0);
+});
+
+test("模块4：议程步骤与风声按套系分级，情感与日常不出现收网/打听特务腔且多轮有变化", () => {
+  assert.deepEqual(agendaStepsForPack("romance"), ["留心试探", "主动靠近", "挑明态度"]);
+  assert.deepEqual(agendaStepsForPack("life"), ["私下筹备", "着手推进", "见个分晓"]);
+  assert.ok(!agendaStepsForPack("romance").some((s) => /施压|收网/.test(s)));
+  assert.equal(defaultAgenda(people([{ name: "林嘉" }])[0], "romance").goal, "理清眼下的关系");
+
+  const actor = {
+    ...people([{ name: "沈知行" }])[0],
+    agenda: { goal: "邀主角一起去看展", steps: agendaStepsForPack("romance"), filled: 2, lastMove: "买好了两张票", lastMoveTurn: 6, quiet: false },
+  };
+  const seen = new Set();
+  for (let turn = 6; turn <= 8; turn++) {
+    const lines = buildRumorLines([actor], turn, 1, "romance");
+    assert.equal(lines.length, 1);
+    assert.ok(!lines[0].includes("打听"), `情感风声含「打听」：${lines[0]}`);
+    assert.ok(!lines[0].includes("他"), `风声不应硬写性别代词：${lines[0]}`);
+    seen.add(lines[0]);
+  }
+  assert.ok(seen.size >= 2, "不同轮次风声模板应有变化");
+
+  // 中途动态出场、无初始议程的人物经 advanceAgendas 首次起议程时，应继承会话 castPack 而非退回权谋三步
+  const newcomer = { ...people([{ name: "江临" }])[0], want: "", lastSeenTurn: 5 };
+  const advRom = advanceAgendas({
+    people: [newcomer],
+    phase: "rise",
+    turn: 7,
+    castNames: [],
+    moves: [{ name: "江临", move: "顺路买来一杯热饮留在桌角" }],
+    castPack: "romance",
+  });
+  assert.equal(advRom.moved.length, 1);
+  assert.deepEqual(advRom.people[0].agenda?.steps, ["留心试探", "主动靠近", "挑明态度"]);
+  assert.equal(advRom.people[0].agenda?.goal, "理清眼下的关系");
+
+  const advLife = advanceAgendas({
+    people: [newcomer],
+    phase: "rise",
+    turn: 7,
+    castNames: [],
+    moves: [{ name: "江临", move: "把下周排班表提前整理出来" }],
+    castPack: "life",
+  });
+  assert.deepEqual(advLife.people[0].agenda?.steps, ["私下筹备", "着手推进", "见个分晓"]);
+  assert.equal(advLife.people[0].agenda?.goal, "把眼前的事办妥");
 });

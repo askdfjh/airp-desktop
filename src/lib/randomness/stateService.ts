@@ -6,6 +6,7 @@ import { applyStateDiff, parseStateDiff, type CharacterState } from "./character
 import { applyMindFill, parseMindFill, resetCompliance, tierOf, type MindFill } from "@/lib/people";
 import { applyBondProposals, parseBondProposals } from "@/lib/bond";
 import { advanceAgendas, parseAgendaMoves, pickAgendaNames } from "@/lib/offstage";
+import type { CastPackId } from "./castPacks.ts";
 import type { Phase } from "@/lib/pacing";
 import type { PeopleState, Person } from "@/types";
 
@@ -57,8 +58,8 @@ export function buildStatePrompt(
     rules.push(
       `${ruleNo++}. people 只写给定人物名单里缺字段的人，只补缺的，已有的不要重写：` +
         '{"people":[{"name":"…","identity":"…","want":"…","redLine":"…","refusal":"…","temper":"easy/normal/hard"}]}；' +
-        "身份一句话（职业 / 位置 / 靠什么活，30 字内）；want 是他自己想要的（保住位置、还清债、找到人），不是「想和主角好」；" +
-        "redLine 是他不会越过的底线；refusal 是意见不同时怎么拒绝（拒答 / 反问 / 提条件 / 冷处理）；temper 是好亲近程度。" +
+        "身份一句话（职业 / 位置 / 靠什么活，30 字内）；want 是这个人自己想要的（稳住位置、完成心愿、守住分寸、还清欠账等），不是「想和主角好」；" +
+        "redLine 是这个人不会轻易越过的底线；refusal 是意见不同时的回应方式（婉拒 / 岔开话题 / 提条件 / 冷处理 / 反问）；temper 是好亲近程度。" +
         "必须从这个人自己的言行和身份推，不准从他和主角的关系推，不准写他对主角的感情；拿不准就留空。",
     );
   }
@@ -68,9 +69,9 @@ export function buildStatePrompt(
         '{"bonds":[{"name":"…","delta":整数,"reason":"不超过 12 字","quote":"正文原句","kind":"act/words","key":false}]}；' +
         "delta 是「这个人对主角的态度」因为「主角做了什么」而怎么变。别人对他做的事、他遇到的麻烦本身，不算主角的分：" +
         "「他被别人冤枉」不给他扣分；「主角替他扛罪」是给他加分。" +
-        "幅度：普通帮忙 / 让一步 / 交底 +2～+3；替他扛事、救他、为他冒险 +4～+6；只是说好话、恭维 +1 并标 kind=\"words\"；" +
+        "幅度：普通帮忙 / 让一步 / 交底 +2～+3；替他扛事、救他、为他冒险 +4～+6（情感/日常里关键时刻坚定维护、真诚坦白或解开重要心结同理）；只是说好话、恭维 +1 并标 kind=\"words\"；" +
         "被主角冒犯 / 被拒绝 / 被欺骗 −5～−25。" +
-        "只有替对方扛下罪名、救命、挡刀、交底秘密这类分量足够的事才标 key=true，指路、递水、说句好话都不算；" +
+        "只有替对方扛事、救命、挡刀、交底秘密、关键时刻坚定维护或解开重要心结这类分量足够的事才标 key=true，指路、递水、说句好话都不算；" +
         "quote 必须从下面的正文里原样摘一句（能对得上，且不短于 10 个字），不许改写或编造；" +
         "只记这一段发生的变化，不重复上一段已经记过的事。",
     );
@@ -184,12 +185,13 @@ export interface BondRequest {
   focus?: { names: readonly string[]; deed: string };
 }
 
-/** 议程推进需要的上下文：阶段 / 轮次 / 台前的人 / 卷纲对手 */
+/** 议程推进需要的上下文：阶段 / 轮次 / 台前的人 / 卷纲对手 / 会话套系 */
 export interface AgendaRequest {
   phase: Phase;
   turn: number;
   castNames?: readonly string[];
   rivals?: readonly string[];
+  castPack?: CastPackId;
 }
 
 /** R17：解析失败 / 缺键要看得见——写进 PeopleState.rejected（调试导出里能查到） */
@@ -330,6 +332,7 @@ export async function refreshCharacterStates(params: {
       turn: params.agenda.turn,
       rivals: params.agenda.rivals ?? [],
       moves: parsedAgenda.moves,
+      castPack: params.agenda.castPack,
     });
     if (advanced.moved.length > 0) {
       nextPeople = { ...nextPeople, people: advanced.people };

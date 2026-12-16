@@ -34,11 +34,11 @@ type OpenMenu = "provider" | "model" | "style" | null;
 type FunctionBarMode = "adventure" | "blank";
 
 export function FunctionBar({ mode = "adventure", historyTokens = 0, messageCount = 0 }: { mode?: FunctionBarMode; historyTokens?: number; messageCount?: number }) {
-  const { settingsOpen, setSettingsOpen, webSearchOn, setWebSearchOn, effectiveTheme, toast, toastAction, notify } = useUIStore();
+  const { settingsOpen, setSettingsOpen, webSearchOn: globalWebSearchOn, setWebSearchOn, defaultThinkingLevel, effectiveTheme, toast, toastAction, notify } = useUIStore();
   const { providers, activeProviderId, activeModel, setActiveProvider, setActiveModel, enabledProviders } = useProviderStore();
   const { presets, activePresetId, setActivePreset } = useGenerationStore();
   const activePreset = presets.find((p) => p.id === activePresetId) || null;
-  const { activeId, updateSessionModel, toggleThinking, setThinkingLevel, setFormatEnabled } = useSessionStore();
+  const { activeId, updateSessionModel, toggleThinking, setThinkingLevel, setFormatEnabled, setSessionWebSearch } = useSessionStore();
   const [showLevels, setShowLevels] = useState(false);
   const [levelRect, setLevelRect] = useState<DOMRect | null>(null);
   const activeSession = useSessionStore((s) =>
@@ -89,12 +89,18 @@ export function FunctionBar({ mode = "adventure", historyTokens = 0, messageCoun
     (p) => enabledProviders[p.id] !== false || p.id === activeProviderId,
   );
   const models = activeProvider?.models || [];
-  // 思考档位：旧数据按 thinkingEnabled 换算（true → auto，false → off）
+  // 思考档位：旧数据按 thinkingEnabled 换算；缺省走设置里的默认档位
   const thinkingLevel = normalizeThinkingLevel(
-    activeSession?.thinkingLevel ?? activeSession?.thinkingEnabled ?? true,
+    activeSession?.thinkingLevel ?? activeSession?.thinkingEnabled ?? defaultThinkingLevel,
   );
   const brainWrapRef = useRef<HTMLDivElement>(null);
   const profile = sessionProfile(activeSession, activeWorldBookId);
+  // 联网状态与发送链路（toolsOnForSession）同源：未设置时跟随全局默认（默认关闭）
+  const webSearchOn = activeSession
+    ? activeSession.webSearchOn === undefined || activeSession.webSearchOn === null
+      ? globalWebSearchOn || profile.webSearchDefault
+      : !!activeSession.webSearchOn
+    : globalWebSearchOn;
   // 会话身份只看 kind（mode 由父组件按 kind 传入），文风空白不再代表「是聊天」
   const isChat = mode === "blank";
   // 文本格式开启：由会话的「排版」决定（旧数据里冒险会话恒开，空白会话看 formatEnabled）
@@ -122,6 +128,7 @@ export function FunctionBar({ mode = "adventure", historyTokens = 0, messageCoun
   // Toggle web search
   const toggleWebSearch = () => {
     const next = !webSearchOn;
+    if (activeId) setSessionWebSearch(activeId, next);
     setWebSearchOn(next);
     setAppSetting("web_search_enabled", next ? "1" : "0");
     showToast(next ? "联网搜索已开启" : "联网搜索已关闭");

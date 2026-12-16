@@ -24,13 +24,18 @@ test("SimpleSettings 与 ReadingSheet 共用主题/字号/阅读字体数据源�
   assert.match(reading, /更多设置/);
 });
 
-test("GenerationPanel 不再重复正文字体，并接入回复长度与创作风格", () => {
+test("GenerationPanel 不再重复正文字体，并接入回复长度、创作风格与默认思考档位", () => {
   const gen = read("src/components/Settings/GenerationPanel.tsx");
+  const simple = read("src/components/Settings/SimpleSettings.tsx");
   assert.doesNotMatch(gen, /READER_FONT_OPTIONS|setReaderFont|正文字体/);
   assert.match(gen, /\bREPLY_OPTIONS\b/);
   assert.match(gen, /\bSTYLE_OPTIONS\b/);
+  assert.match(gen, /\bTHINKING_LEVEL_OPTIONS\b/);
   assert.match(gen, /replyLength/);
   assert.match(gen, /creativity/);
+  assert.match(gen, /defaultThinkingLevel/);
+  assert.match(simple, /defaultThinkingLevel/);
+  assert.match(simple, /默认思考档位/);
 });
 
 test("PluginsPanel 包含全部 4 个剧情增强开关与整理提示说明", () => {

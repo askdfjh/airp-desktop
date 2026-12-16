@@ -13,7 +13,7 @@
  */
 
 import { normalizePacing, type PacingState, type Phase } from "@/lib/pacing";
-import type { StageState } from "@/lib/randomness/stageState";
+import { resolveStatePack, type StageState } from "@/lib/randomness/stageState";
 import { secureFloat } from "@/lib/randomness/openingCooldown";
 import type { WorldBookEntry } from "@/types";
 
@@ -219,6 +219,226 @@ export const STAGE_TEMPLATES: StageEventTemplate[] = [
   },
 ];
 
+/** 情感关系向（romance）12 条氛围模板（日常 6 + 波动 6），去掉商战/谍战口吻 */
+export const ROMANCE_STAGE_TEMPLATES: StageEventTemplate[] = [
+  {
+    id: "rr1",
+    kind: "daily",
+    label: "氛围·相处",
+    build: ({ currency, actor }) =>
+      currency
+        ? `围绕「${currency}」的气氛松了半分，${actor ? `${actor}那边` : "彼此之间"}多了个自然搭话的由头。`
+        : "",
+  },
+  {
+    id: "rr2",
+    kind: "trouble",
+    label: "氛围·相处",
+    build: ({ currency, actor }) =>
+      currency
+        ? `一件小事碰到了「${currency}」的微妙边界，${actor ? `${actor}一时没接话` : "气氛一时静了下来"}，态度变得有些耐人寻味。`
+        : "",
+  },
+  {
+    id: "rr3",
+    kind: "daily",
+    label: "氛围·相处",
+    build: ({ currency, actor }) =>
+      currency
+        ? `${actor ? `${actor}顺手留了个话头` : "身边熟人顺口提了一句"}，聊起近来关于「${currency}」的看法，语气比先前柔和了些。`
+        : "",
+  },
+  {
+    id: "rr4",
+    kind: "trouble",
+    label: "氛围·相处",
+    build: ({ currency, actor }) =>
+      currency
+        ? `旁人一句无心的玩笑撞上了「${currency}」，${actor ? `${actor}神色微顿` : "空气微妙地凝了一瞬"}，原本轻松的节奏被打乱。`
+        : "",
+  },
+  {
+    id: "rp1",
+    kind: "daily",
+    label: "氛围·顾虑",
+    build: ({ tightest, actor }) =>
+      tightest
+        ? `关于「${tightest}」的顾虑暂时缓了下来，${actor ? `${actor}难得显出几分松弛` : "眼下的相处比之前自在不少"}。`
+        : "",
+  },
+  {
+    id: "rp2",
+    kind: "trouble",
+    label: "氛围·顾虑",
+    build: ({ tightest, actor }) =>
+      tightest
+        ? `「${tightest}」重新冒了出来，${actor ? `${actor}明显顾忌着什么` : "几个人之间多了几分说不清的犹豫"}，话到嘴边又收回去半句。`
+        : "",
+  },
+  {
+    id: "rp3",
+    kind: "daily",
+    label: "氛围·顾虑",
+    build: ({ tightest, actor }) =>
+      tightest
+        ? `闲聊间轻描淡写带过「${tightest}」，${actor ? `${actor}只是淡淡听着` : "没人急着表态"}，气氛却悄悄起了波澜。`
+        : "",
+  },
+  {
+    id: "rp4",
+    kind: "trouble",
+    label: "氛围·顾虑",
+    build: ({ tightest, actor }) =>
+      tightest
+        ? `原本各自回避的「${tightest}」被熟人无意点破，${actor ? `${actor}只好顺势给出一点回应` : "眼看不好再装作没听见"}。`
+        : "",
+  },
+  {
+    id: "rc1",
+    kind: "daily",
+    label: "氛围·牵动",
+    build: ({ chip, actor }) =>
+      chip ? `「${chip}」在闲谈里被顺口提起，${actor ? `${actor}多看了一眼` : "有人跟着停顿了半拍"}，勾起一点没说完的余味。` : "",
+  },
+  {
+    id: "rc2",
+    kind: "trouble",
+    label: "氛围·牵动",
+    build: ({ chip, actor }) =>
+      chip
+        ? `围绕「${chip}」生出一点小误会，${actor ? `${actor}嘴上没明说` : "两边都没先挑破"}，却明显在等对方的态度。`
+        : "",
+  },
+  {
+    id: "rc3",
+    kind: "daily",
+    label: "氛围·牵动",
+    build: ({ chip, actor }) =>
+      chip
+        ? `「${chip}」正好成了眼下一起露面的契机，${actor ? `${actor}自然地接过了话头` : "几个人顺势又有了交集"}。`
+        : "",
+  },
+  {
+    id: "rc4",
+    kind: "trouble",
+    label: "氛围·牵动",
+    build: ({ chip, actor }) =>
+      chip
+        ? `「${chip}」临近原本定好的节点，${actor ? `${actor}的态度忽然有些摇摆` : "先前模糊带过的事眼看绕不过去了"}。`
+        : "",
+  },
+];
+
+/** 日常成长向（life）12 条处境模板（日常 6 + 波动 6） */
+export const LIFE_STAGE_TEMPLATES: StageEventTemplate[] = [
+  {
+    id: "lr1",
+    kind: "daily",
+    label: "处境·机会",
+    build: ({ currency, actor }) =>
+      currency
+        ? `「${currency}」这边传出一点松动的消息，${actor ? `${actor}那边` : "圈里"}隐约有了可以谈一谈的空间。`
+        : "",
+  },
+  {
+    id: "lr2",
+    kind: "trouble",
+    label: "处境·机会",
+    build: ({ currency, actor }) =>
+      currency
+        ? `「${currency}」的标准忽然收紧，${actor ? `${actor}临时改了口径` : "原本顺当的安排被往后搁了一下"}。`
+        : "",
+  },
+  {
+    id: "lr3",
+    kind: "daily",
+    label: "处境·机会",
+    build: ({ currency, actor }) =>
+      currency
+        ? `${actor ? `${actor}顺口带了个话` : "熟人顺口带了个话"}，问起「${currency}」近来的进展，像是有意搭个线。`
+        : "",
+  },
+  {
+    id: "lr4",
+    kind: "trouble",
+    label: "处境·机会",
+    build: ({ currency, actor }) =>
+      currency
+        ? `「${currency}」的分配方式传出要调整的风声，${actor ? `${actor}已经先一步去打听细则` : "圈里几拨人都在重新盘算"}。`
+        : "",
+  },
+  {
+    id: "lp1",
+    kind: "daily",
+    label: "处境·压力",
+    build: ({ tightest, actor }) =>
+      tightest
+        ? `「${tightest}」这条压力暂时缓了口气，${actor ? `${actor}趁着空档多做了点准备` : "手头总算有了点回旋余地"}。`
+        : "",
+  },
+  {
+    id: "lp2",
+    kind: "trouble",
+    label: "处境·压力",
+    build: ({ tightest, actor }) =>
+      tightest
+        ? `「${tightest}」又紧了一截，最先受牵连的不是主角，而是${actor ? `${actor}` : "同圈的几个人"}。`
+        : "",
+  },
+  {
+    id: "lp3",
+    kind: "daily",
+    label: "处境·压力",
+    build: ({ tightest, actor }) =>
+      tightest
+        ? `茶余饭后的闲话把「${tightest}」推上了台面，${actor ? `${actor}只是淡淡应了一句` : "大家各自留着三分话"}。`
+        : "",
+  },
+  {
+    id: "lp4",
+    kind: "trouble",
+    label: "处境·压力",
+    build: ({ tightest, actor }) =>
+      tightest
+        ? `关于「${tightest}」的新通知或传闻提前传开了，${actor ? `${actor}脸色明显沉了一点` : "原本按部就班的计划被打乱"}。`
+        : "",
+  },
+  {
+    id: "lc1",
+    kind: "daily",
+    label: "处境·抓手",
+    build: ({ chip, actor }) =>
+      chip ? `「${chip}」成了眼下圈里谈得最多的话题，${actor ? `${actor}顺口问了句进度` : "不少人都在留意它的归属"}。` : "",
+  },
+  {
+    id: "lc2",
+    kind: "trouble",
+    label: "处境·抓手",
+    build: ({ chip, actor }) =>
+      chip
+        ? `「${chip}」临时多出一位竞争者，${actor ? `${actor}态度微妙` : "原本稳妥的安排突然有了变数"}。`
+        : "",
+  },
+  {
+    id: "lc3",
+    kind: "daily",
+    label: "处境·抓手",
+    build: ({ chip, actor }) =>
+      chip
+        ? `关于「${chip}」传出了不同版本的小道消息，${actor ? `${actor}和旁人说法不太一致` : "一时分不清哪头更准"}。`
+        : "",
+  },
+  {
+    id: "lc4",
+    kind: "trouble",
+    label: "处境·抓手",
+    build: ({ chip, actor }) =>
+      chip
+        ? `「${chip}」眼看快到期限，${actor ? `${actor}催着要个准信` : "这边的回旋时间比预想短了不少"}。`
+        : "",
+  },
+];
+
 /** 一条浮出台面的议程（来自人物表） */
 export interface WorldAgenda {
   name: string;
@@ -276,13 +496,23 @@ export interface WorldEventResult {
 
 const avoid = (name: string | undefined, avoidNames: readonly string[]) => !!name && avoidNames.includes(name);
 
-function stageContext(stage: StageState | null | undefined, actor?: string) {
+function stageContext(stage: StageState | null | undefined, rng: () => number, actor?: string) {
+  const pressures = (stage?.pressureNotes ?? []).map((s) => s.trim()).filter(Boolean);
+  const chips = (stage?.chips ?? []).map((s) => s.trim()).filter(Boolean);
+  const pickOne = (list: string[]) => (list.length === 0 ? "" : list[Math.min(list.length - 1, Math.floor(rng() * list.length))]);
   return {
     currency: (stage?.currency ?? "").trim(),
-    tightest: (stage?.pressureNotes?.[0] ?? "").trim(),
-    chip: (stage?.chips?.[0] ?? "").trim(),
+    tightest: pickOne(pressures),
+    chip: pickOne(chips),
     actor: (actor ?? "").trim() || undefined,
   };
+}
+
+function stageTemplatesFor(stage: StageState): StageEventTemplate[] {
+  const pack = resolveStatePack(stage);
+  if (pack === "romance") return ROMANCE_STAGE_TEMPLATES;
+  if (pack === "life") return LIFE_STAGE_TEMPLATES;
+  return STAGE_TEMPLATES;
 }
 
 function pickStageTemplate(
@@ -292,14 +522,15 @@ function pickStageTemplate(
   rng: () => number,
   actor?: string,
 ): { template: StageEventTemplate; text: string } | null {
-  const allowed = STAGE_TEMPLATES.filter((t) => (phase === "familiar" ? t.kind === "daily" : true));
+  const bank = stageTemplatesFor(stage);
+  const allowed = bank.filter((t) => (phase === "familiar" ? t.kind === "daily" : true));
   let unused = allowed.filter((t) => !state.stageUsed.includes(t.id));
   if (unused.length === 0) {
     // 抽完重洗
     state.stageUsed = [];
     unused = allowed;
   }
-  const ctx = stageContext(stage, actor);
+  const ctx = stageContext(stage, rng, actor);
   for (const template of shuffle(unused, rng)) {
     const text = template.build(ctx);
     if (text) return { template, text };

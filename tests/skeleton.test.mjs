@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { SKELETONS, ANOMALIES, renderSkeleton, renderSketch } from "../src/lib/randomness/skeleton.ts";
-import { drawSession } from "../src/lib/randomness/draw.ts";
+import { SKELETONS, ANOMALIES, PACK_ANOMALIES, renderSkeleton, renderSketch } from "../src/lib/randomness/skeleton.ts";
+import { drawSession, selectStageFocus } from "../src/lib/randomness/draw.ts";
 
 test("骨架数据完整：id 唯一、类型合法、占位符可识别", () => {
   const ids = new Set();
@@ -77,11 +77,73 @@ test("整份手稿字段齐全，事件两条且不重复", () => {
 });
 
 test("机制模板只会在有机制的局里出现", () => {
+  const mechTemplateIds = new Set(SKELETONS.filter((s) => s.needsMechanic).map((s) => s.id));
   const withMechanic = new Set();
-  for (let i = 0; i < 120; i++) {
+  for (let i = 0; i < 160; i++) {
     const draw = drawSession({ seed: `mech-sk-${i}` });
     const rendered = renderSkeleton(draw, "opening", `mech-sk-${i}`);
-    if (rendered.id === "open-07") withMechanic.add(draw.mechanics.length);
+    if (mechTemplateIds.has(rendered.id)) withMechanic.add(draw.mechanics.length);
   }
   for (const count of withMechanic) assert.ok(count > 0, "无机制的局出现了机制模板");
+});
+
+test("模块3分层：情感与日常套系不命中谍战/黑帮/违禁骨架与异常词（含跨底座覆写）", () => {
+  const spyWords = ["消息渠道", "谁先暴露", "一条命", "救命人情", "被人做局", "划成违禁", "翻不了身", "暗道"];
+  const cases = [
+    { stageId: "romance" },
+    { stageId: "zhaidou", castPack: "romance" },
+    { stageId: "school" },
+    { stageId: "modern" },
+    { stageId: "zhaidou", castPack: "life" },
+  ];
+  for (const cfg of cases) {
+    for (let i = 0; i < 20; i++) {
+      const draw = drawSession({ seed: `m3-sk-${cfg.stageId}-${cfg.castPack ?? "d"}-${i}`, ...cfg });
+      const sketch = renderSketch(draw);
+      const blob = [sketch.opening, sketch.secret, sketch.worldState, ...sketch.events].join("\n");
+      for (const word of spyWords) {
+        assert.ok(!blob.includes(word), `${draw.castPack}/${draw.stage.id} 骨架误含高危词「${word}」：${blob}`);
+      }
+    }
+  }
+});
+
+test("骨架支持跨局随机冷却：近期高频抽到的暗线权重显著下降", () => {
+  const countHits = (counts) => {
+    let hits = 0;
+    for (let i = 0; i < 300; i++) {
+      const draw = drawSession({ seed: `sk-cool-${i}`, stageId: "romance" });
+      if (renderSkeleton(draw, "secret", `sk-cool-${i}`, counts).id === "sec-r01") hits++;
+    }
+    return hits;
+  };
+  const base = countHits({});
+  const cooled = countHits({ "sec-r01": 5 });
+  assert.ok(base > 25, `基线命中偏低：${base}`);
+  assert.ok(cooled < base * 0.5, `骨架冷却未生效：无冷却 ${base} 次，冷却后 ${cooled} 次`);
+});
+
+test("情感骨架与异常词不含绝对化措辞，且引用焦点与本局 selectStageFocus 一致", () => {
+  const banned = ["彻底", "完全", "绝不", "永远", "不得不"];
+  for (const item of SKELETONS.filter((s) => s.packs?.includes("romance"))) {
+    for (const w of banned) {
+      assert.ok(!item.text.includes(w), `情感骨架 ${item.id} 含绝对词「${w}」：${item.text}`);
+    }
+  }
+  for (const anomaly of PACK_ANOMALIES.romance) {
+    for (const w of banned) {
+      assert.ok(!anomaly.includes(w), `情感异常词含绝对词「${w}」：${anomaly}`);
+    }
+  }
+
+  for (let i = 0; i < 30; i++) {
+    const draw = drawSession({ seed: `focus-chip-${i}`, stageId: "romance", channel: "female" });
+    const focus = selectStageFocus(draw);
+    const outOfFocus = draw.stage.chips.filter((c) => !focus.chips.includes(c));
+    const sketch = renderSketch(draw);
+    const blob = [sketch.opening, sketch.secret, sketch.worldState, ...sketch.events].join("\n");
+    for (const chip of outOfFocus) {
+      assert.ok(!blob.includes(chip), `骨架引用了不在本局焦点里的条目「${chip}」`);
+    }
+  }
 });

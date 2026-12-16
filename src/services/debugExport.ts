@@ -62,29 +62,31 @@ export async function buildRequestPreview(): Promise<{
   const historySource = resend ? hist.slice(0, -1) : hist;
   const lastUserContent = resend ? String(hist[hist.length - 1].content ?? "") : "(用户最新消息)";
   const profile = sessionProfile(session, useWorldStore.getState().activeBook?.id ?? null);
+  const sessionBook = bookForSession(profile, useWorldStore.getState().books, useWorldStore.getState().activeBook);
 
   const labeled: { source: string; content: string }[] = [];
   let messages: ApiMessage[] = [];
+  let stageState: Awaited<ReturnType<typeof loadStageState>> = null;
   if (session) {
     const injections = usePromptInjectionStore
       .getState()
       .items.filter((i) => i.applied && (!i.modelIds?.length || i.modelIds.includes(ps.activeModel || "")))
       .map((i) => i.text.trim())
       .filter(Boolean);
-    const [cardRows, characterStates, parentMessages, stageState] = await Promise.all([
+    const [cardRows, characterStates, parentMessages, loadedStageState] = await Promise.all([
       loadSessionCharacterCards(session.id),
       loadCharacterStates(session.id),
       session.parentId ? loadMessages(session.parentId) : Promise.resolve([] as Message[]),
       loadStageState(session.id),
     ]);
+    stageState = loadedStageState;
     messages = buildApiMessageList({
       sessionId: session.id,
       history: historySource,
       lastUserContent,
       toolHint: toolsOnForSession(session.id),
       fallbackSession: session,
-      activeWorldBook: bookForSession(profile,
-        useWorldStore.getState().books, useWorldStore.getState().activeBook),
+      activeWorldBook: sessionBook,
       activeGenPreset: gen.activePresetId === "none" ? undefined : gen.presets.find((p) => p.id === gen.activePresetId) || gen.presets[0],
       activeInjections: injections,
       sessionCards: cardRows.map((r) => ({
@@ -137,6 +139,8 @@ export async function buildRequestPreview(): Promise<{
         session,
         presets: gen.presets,
         activePreset: gen.activePresetId === "none" ? undefined : gen.presets.find((p) => p.id === gen.activePresetId) || gen.presets[0],
+        stageState,
+        worldBaseId: sessionBook?.worldBaseId ?? null,
       }),
       styleBlank: profile.styleBlank,
       presets: gen.presets,

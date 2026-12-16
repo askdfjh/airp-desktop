@@ -1,4 +1,4 @@
-// 抽取器：舞台 → 机制（剂量） → 角色（功能位 × 性格基因 × 怪癖） → 签名
+// 抽取器：舞台 → 机制（剂量） → 角色（岗位 × 性格基因） → 签名
 // 所有随机都来自代码；大模型只负责把抽到的硬参数写成角色卡与开场。
 
 import { STAGES, type Stage } from "./stagePool.ts";
@@ -16,48 +16,36 @@ import {
   type ProtagonistGender,
 } from "./audience.ts";
 import { PERSONA_POOL, type PersonaGene } from "./personaPool.ts";
-import { QUIRK_POOL, type Quirk } from "./wildcardPool.ts";
 import { deriveRng, hashSeed, type Rng } from "./rng.ts";
 import { weightedSampleWithoutReplacement, decayWeight, overlapRatio } from "./sampler.ts";
 import { getStageProfile, type Era, type StageProfile, type Tone } from "./stageProfile.ts";
 import { getPersonaTag } from "./personaTags.ts";
 import { ROLE_RULES, affinityAllows, categoryOf } from "./affinity.ts";
+import {
+  CAST_PACKS,
+  SLOT_LABELS,
+  SLOT_PROMPT_HINTS,
+  defaultCastPackForStage,
+  type CastPackId,
+  type SlotId,
+} from "./castPacks.ts";
 
-export type SlotId = "order" | "resource" | "intel" | "crisis" | "anchor" | "daily";
-
-export const SLOT_LABELS: Readonly<Record<SlotId, string>> = {
-  order: "秩序掌权者",
-  resource: "资源交易枢纽",
-  intel: "情报操盘手",
-  crisis: "危机冲突制造者",
-  anchor: "隐世上限锚点",
-  daily: "日常烟火连接者",
-};
-
-/** 仅用于给大模型解释人物在故事里的职责，避免把内部代号词直接喂给模型抄写 */
-export const SLOT_PROMPT_HINTS: Readonly<Record<SlotId, string>> = {
-  order: "本地握有管辖、规矩或审批权的人（按当前世界观落成真实职业/身份，如警官、堂主、街道办主管、部门总监等）",
-  resource: "掌握稀缺物资、钱粮、渠道或交易门路的人（落成真实职业/身份，如掌柜、货站老板、采购经理、黑市中间人等）",
-  intel: "消息灵通、善于打听或掌握隐秘线索的人（落成真实职业/身份，如茶楼伙计、记者、中介、线人等）",
-  crisis: "会制造麻烦、施压或与主角利益迎面相撞的对手/变数（落成真实职业/身份）",
-  anchor: "深藏不露、见识或实力远高于表象的隐世人物（落成真实职业/身份）",
-  daily: "扎根日常烟火、与主角有寻常交集的身边人（落成真实职业/身份，如店员、邻居、同门、司机等）",
-};
-
-const BASE_SLOTS: readonly SlotId[] = ["order", "resource", "intel", "crisis"];
-const EXTRA_SLOTS: readonly SlotId[] = ["anchor", "daily"];
+export { CAST_PACKS, SLOT_LABELS, SLOT_PROMPT_HINTS, type CastPackId, type SlotId };
 
 export interface CastMember {
   slot: SlotId;
   slotLabel: string;
+  /** 喂给大模型的自然职责说明（贴合当前套系，不含抽象内部标签） */
+  slotHint: string;
   persona: PersonaGene;
-  quirk: Quirk;
 }
 
 export interface SessionDraw {
   seed: string;
   stage: Stage;
   profile: StageProfile;
+  /** 本次抽取实际使用的配角岗位套系（情感 / 日常 / 权谋超凡 / 悬疑生存） */
+  castPack: CastPackId;
   /** 本次抽取实际生效的受众：由频道决定，未指定频道时回落到舞台自身受众 */
   channel: Audience;
   audience: Audience;
@@ -81,8 +69,9 @@ export interface SessionDraw {
 export interface DrawHistory {
   stageCounts?: Record<string, number>;
   mechanicCounts?: Record<string, number>;
+  slotCounts?: Record<string, number>;
   personaCounts?: Record<string, number>;
-  quirkCounts?: Record<string, number>;
+  skeletonCounts?: Record<string, number>;
   /** 近期抽取的分层 id，用 Jaccard 做组合去重 */
   recentLayers?: string[][];
 }
@@ -91,6 +80,8 @@ export interface DrawOptions {
   seed?: string;
   /** 指定舞台时不再抽舞台（用户手动选择的情况） */
   stageId?: string;
+  /** 显式指定配角岗位套系（如古言/仙侠的情感婚恋覆写为 romance）；省略时按舞台默认套系 */
+  castPack?: CastPackId;
   /**
    * 频道池：全部 / 男频 / 女频。
    * 三个池子不是同一个池子：男频=男频+通吃，女频=女频+通吃，全部=全收。
@@ -99,6 +90,8 @@ export interface DrawOptions {
   channel?: Audience;
   /** 用户自定义主角性别，优先级最高 */
   customGender?: ProtagonistGender;
+  /** 禁用随机机制抽取（用户已手动选题材/叠加设定时，避免后台 NPC 卡与主线割裂） */
+  disableMechanics?: boolean;
   history?: DrawHistory;
 }
 
@@ -133,6 +126,7 @@ function pickMechanics(
   seed: string,
   stage: Stage,
   audience: Audience,
+  castPack: CastPackId,
   history: DrawHistory | undefined,
   log: SessionDraw["log"],
 ): MechanicPack[] {
@@ -140,7 +134,7 @@ function pickMechanics(
   log.dose = dose;
   if (dose === 0) return [];
 
-  const candidates = compatibleMechanics(stage.id, audience);
+  const candidates = compatibleMechanics(stage.id, audience, castPack);
   if (candidates.length === 0) return [];
   const weightOf = (pack: MechanicPack) => mechanicWeight(pack, history);
 
@@ -163,8 +157,8 @@ function pickMechanics(
     }
   }
   if (pairs.length === 0) {
-    const single = weightedSampleWithoutReplacement(deriveRng(seed, "mech"), candidates, 1, weightOf);
-    return single;
+    const valid = candidates.filter((pack) => validateCombo([pack.id]).ok);
+    return weightedSampleWithoutReplacement(deriveRng(seed, "mech"), valid, 1, weightOf);
   }
   const picked = weightedSampleWithoutReplacement(
     deriveRng(seed, "mech"),
@@ -188,17 +182,25 @@ function toneMatches(geneTone: Tone, stageTone: Tone): boolean {
 function pickCast(
   seed: string,
   profile: StageProfile,
+  castPack: CastPackId,
   channel: Audience,
   history: DrawHistory | undefined,
   log: SessionDraw["log"],
 ): CastMember[] {
   const rng = deriveRng(seed, "cast");
-  const extraCount = rng.int(3); // 0~2，总共 4~6 人
-  const slots = [...BASE_SLOTS, ...rng.shuffle(EXTRA_SLOTS).slice(0, extraCount)];
+  const pack = CAST_PACKS[castPack];
+  // 2 必出 + 2~3 可选 = 4~5 人；可选岗位与舞台/机制/基因共用同一套 0.55^n 随机冷却
+  const extraCount = 2 + rng.int(2);
+  const optionalPicked = weightedSampleWithoutReplacement(
+    rng,
+    pack.optional,
+    extraCount,
+    (slot) => decayWeight(1, history?.slotCounts?.[slot] ?? 0),
+  );
+  const slots = [...pack.required, ...optionalPicked];
 
   const usedPersona = new Set<string>();
   const categoryCount = new Map<number, number>();
-  const usedQuirk = new Set<string>();
   const cast: CastMember[] = [];
 
   for (const slot of slots) {
@@ -236,22 +238,7 @@ function pickCast(
     const category = categoryOf(persona.id);
     categoryCount.set(category, (categoryCount.get(category) ?? 0) + 1);
 
-    const tryQuirk = (strict: boolean): Quirk | undefined => {
-      const pool = QUIRK_POOL.filter((quirk) => {
-        if (usedQuirk.has(quirk.id)) return false;
-        if (!strict) return true;
-        return toneMatches(quirk.tone, profile.tone) && eraMatches(quirk.era, profile.era);
-      });
-      if (pool.length === 0) return undefined;
-      return weightedSampleWithoutReplacement(rng, pool, 1, (quirk) =>
-        decayWeight(1, history?.quirkCounts?.[quirk.id] ?? 0),
-      )[0];
-    };
-    const quirk = tryQuirk(true) ?? tryQuirk(false);
-    if (!quirk) break;
-    usedQuirk.add(quirk.id);
-
-    cast.push({ slot, slotLabel: SLOT_LABELS[slot], persona, quirk });
+    cast.push({ slot, slotLabel: SLOT_LABELS[slot], slotHint: SLOT_PROMPT_HINTS[slot], persona });
   }
   return cast;
 }
@@ -298,18 +285,27 @@ function buildDraw(seed: string, options: DrawOptions, attempt: number): Session
     castFallbacks: [],
   };
   const profile = getStageProfile(stage.id);
-  const mechanics = pickMechanics(seed, stage, audience, history, log);
-  const cast = pickCast(seed, profile, channel, history, log);
+  const castPack: CastPackId = options.castPack ?? defaultCastPackForStage(stage.id);
+  // 情感 / 日常套系跨到高危舞台（如古言婚恋、古代轻松日常）时，按日常烈度过滤基因
+  const castProfile: StageProfile =
+    castPack === "romance" || castPack === "life"
+      ? { era: profile.era, tone: "slice_of_life" }
+      : profile;
+  const mechanics = options.disableMechanics
+    ? []
+    : pickMechanics(seed, stage, audience, castPack, history, log);
+  const cast = pickCast(seed, castProfile, castPack, channel, history, log);
 
+  const requiredSlots = new Set<SlotId>(CAST_PACKS[castPack].required);
   const layers = [
     `stage:${stage.id}`,
     ...mechanics.map((m) => `mech:${m.id}`),
+    ...cast.filter((c) => !requiredSlots.has(c.slot)).map((c) => `slot:${c.slot}`),
     ...cast.map((c) => `persona:${c.persona.id}`),
-    ...cast.map((c) => `quirk:${c.quirk.id}`),
   ];
   const signature = hashSeed(layers.join("|")).toString(36);
 
-  return { seed, stage, profile, channel, audience, protagonistGender, mechanics, cast, signature, layers, log };
+  return { seed, stage, profile, castPack, channel, audience, protagonistGender, mechanics, cast, signature, layers, log };
 }
 
 /** 同质化阈值：与最近一局有 40% 的层重合（舞台 + 机制 + 若干基因）就换 seed 重抽 */
@@ -337,14 +333,40 @@ export function drawSession(options: DrawOptions = {}): SessionDraw {
   return best as SessionDraw;
 }
 
-/** 把一次抽取变成可直接进 Meta-Prompt 的硬参数块（不含任何占位符） */
+export interface StageFocus {
+  /** 按本局 seed 洗牌后的压力列表（最多 3 条；首条为本局主压力/主顾虑） */
+  pressures: string[];
+  /** 按本局 seed 洗牌后的焦点/筹码（最多 2 条） */
+  chips: string[];
+}
+
+/** 按本局 seed 选出本局聚焦的压力与焦点，保证发卡、骨架、开局背景与每轮锚点一致 */
+export function selectStageFocus(draw: Pick<SessionDraw, "seed" | "stage">): StageFocus {
+  const rng = deriveRng(draw.seed, "stage-state");
+  return {
+    pressures: rng.shuffle(draw.stage.pressures).slice(0, 3),
+    chips: rng.shuffle(draw.stage.chips).slice(0, 2),
+  };
+}
+
+const BRIEF_LABELS: Readonly<Record<CastPackId, { currency: string; pressure: string; chips: string }>> = {
+  romance: { currency: "核心牵绊", pressure: "现实顾虑", chips: "关系焦点" },
+  life: { currency: "核心关注", pressure: "现实压力", chips: "常见抓手" },
+  power: { currency: "核心资源", pressure: "生存压力", chips: "交易筹码" },
+  thriller: { currency: "核心资源", pressure: "生存压力", chips: "交易筹码" },
+};
+
+/** 把一次抽取变成可直接进 Meta-Prompt 的硬参数块（不含任何占位符，舞台压力与焦点聚焦本局洗牌子集） */
 export function formatDrawBrief(draw: SessionDraw): string {
   const lines: string[] = [];
   const genderLabel = draw.protagonistGender === "female" ? "女性" : draw.protagonistGender === "male" ? "男性" : "未指定";
+  const labels = BRIEF_LABELS[draw.castPack] ?? BRIEF_LABELS.power;
+  const focus = selectStageFocus(draw);
+  const briefPressures = focus.pressures.slice(0, 2);
 
-  lines.push(`【舞台】${draw.stage.label}（核心资源：${draw.stage.currency}）`);
-  lines.push(`生存压力：${draw.stage.pressures.join("；")}`);
-  lines.push(`交易筹码：${draw.stage.chips.join("；")}`);
+  lines.push(`【舞台】${draw.stage.label}（${labels.currency}：${draw.stage.currency}）`);
+  lines.push(`${labels.pressure}：${briefPressures.join("；")}`);
+  lines.push(`${labels.chips}：${focus.chips.join("；")}`);
   lines.push(`主角性别：${genderLabel}`);
 
   if (draw.mechanics.length > 0) {
@@ -355,9 +377,8 @@ export function formatDrawBrief(draw: SessionDraw): string {
   lines.push("【角色】");
   draw.cast.forEach((member, index) => {
     lines.push(
-      `${index + 1}号角色（${SLOT_PROMPT_HINTS[member.slot]}）｜${member.persona.flavor}\n` +
-        `   核心逻辑：${member.persona.logic}\n` +
-        `   怪癖：${member.quirk.item}（${member.quirk.action}）`,
+      `${index + 1}号角色（${member.slotHint}）｜${member.persona.flavor}\n` +
+        `   核心逻辑：${member.persona.logic}`,
     );
   });
 

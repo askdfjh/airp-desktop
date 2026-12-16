@@ -14,6 +14,8 @@ import {
   secureFloat,
   type StoredOpeningCooldown,
 } from "./randomness/openingCooldown.ts";
+import type { CastPackId } from "./randomness/castPacks.ts";
+import type { SceneBriefPool } from "./openingPlans.ts";
 
 export { INFINITE_WORLD_ARCHETYPES, formatInfiniteWorldDirective, secureFloat, type InfiniteWorldArchetype };
 export type OpeningAudience = "male" | "female";
@@ -106,6 +108,61 @@ const COMMON_INCIDENTS = [
   "有人把一枚信物按进你手里，转身就混进了散场的人群。",
   "两条互相矛盾的消息同一时间传到眼前，无论信哪边都得立刻做出反应。",
 ] as const;
+
+/** 情感向专属生活化触发事件池：彻底替代通用池里的暗号 / 第二份名单 / 塞信物等谍战句 */
+export const ROMANCE_INCIDENTS = [
+  "对方不动声色地把你偏爱的那杯温饮推到手边，语气随口得像只是顺路。",
+  "一阵急雨或晚风突至，对方自然地替你挡住风口，站得比平时近了半步。",
+  "原本有些尴尬的冷场，被对方一句恰到好处的解围轻巧接了过去。",
+  "一件你遗落的小物件被对方妥帖收好交回，上面还留着淡淡的熟悉气息。",
+  "两人几乎同时伸手去拿同一件东西，指尖一碰又各自停顿了半拍。",
+  "席间有人顺口提起一个让你略微为难的话题，对方先一步笑着把话头拦了下来。",
+  "你以为早已被忘掉的一件小习惯，对方却在细节里轻描淡写地记了下来。",
+  "分别前对方忽然叫住你的名字，像有句更进一步的话停在嘴边又收了回去。",
+  "灯光暗下或人群拥挤的一瞬，对方顺手护住你的肩侧，待站稳后才慢慢松手。",
+  "手机或门铃恰好在此刻响起，打破了两人之间微妙的沉默。",
+  "一场小小的阴差阳错把你们安排在同一张桌或同一组，谁都没急着提出调换。",
+  "对方看似漫不经心地问了你一个问题，眼神却比平时认真了几分。",
+] as const;
+
+/** 日常生活向触发事件池：温暖烟火气，不带悬疑压迫感 */
+export const LIFE_INCIDENTS = [
+  "门外或邻桌传来一阵熟络的招呼声，有人顺手拎来一袋刚出炉的吃食。",
+  "一件原本以为要耽搁半天的小麻烦，恰好遇上顺路的行家主动搭了把手。",
+  "一场阵雨把路过的人留在了屋檐下，闲聊几句竟扯出意外的共同熟人。",
+  "刚收拾好手头活计，一位意想不到的老街坊或新客人推门走了进来。",
+  "窗外忽然热闹起来，街坊们正为一件不大不小的新鲜事各执一词。",
+  "你翻出一件搁了许久的旧物件或老手艺，引来旁人兴致勃勃的打听。",
+  "原定的一桩小安排临时生了变，反倒空出一个可以另作打算的下午。",
+  "对方带来一则关于附近街区或行当的新消息，正好牵动你近来的盘算。",
+] as const;
+
+function resolveIncidentPool(params: {
+  scenePool?: SceneBriefPool | null;
+  castPack?: CastPackId | null;
+  topicId?: string | null;
+  stageId?: string | null;
+}): readonly string[] {
+  if (params.scenePool?.incident?.length) return params.scenePool.incident;
+  if (
+    params.castPack === "romance" ||
+    params.topicId === "female-romance" ||
+    params.stageId === "romance" ||
+    params.stageId === "school"
+  ) {
+    return ROMANCE_INCIDENTS;
+  }
+  if (
+    params.castPack === "life" ||
+    params.topicId === "female-daily" ||
+    params.topicId === "all-business" ||
+    params.stageId === "silver" ||
+    params.stageId === "rural"
+  ) {
+    return LIFE_INCIDENTS;
+  }
+  return COMMON_INCIDENTS;
+}
 
 export const WORLD_BRIEF_POOLS: Record<string, BriefPool> = {
   modern: {
@@ -1326,12 +1383,24 @@ export function buildOpeningBrief(params: {
   topicId?: string | null;
   /** 舞台 id（"随便来一个"预览抽签传入，用于匹配电竞/赛博等细分舞台池） */
   stageId?: string | null;
+  /** 开局规划场景专属四维池（命中时优先于通用池，且使用生活化/专属异动） */
+  scenePool?: SceneBriefPool | null;
+  /** 配角/题材套系：用于把情感/生活类开局从通用谍战异动池拆出 */
+  castPack?: CastPackId | null;
 }): OpeningBrief {
   const useCooldown = !!params.cooldown && !params.rng;
   const rng = params.rng ?? secureRng;
-  const pool = resolveOpeningBriefPool({
-    worldBaseId: params.worldBaseId,
-    subId: params.sub?.id,
+  const pool: BriefPool = params.scenePool
+    ? params.scenePool
+    : resolveOpeningBriefPool({
+        worldBaseId: params.worldBaseId,
+        subId: params.sub?.id,
+        topicId: params.topicId,
+        stageId: params.stageId,
+      });
+  const incidentPool = resolveIncidentPool({
+    scenePool: params.scenePool,
+    castPack: params.castPack,
     topicId: params.topicId,
     stageId: params.stageId,
   });
@@ -1346,8 +1415,8 @@ export function buildOpeningBrief(params: {
       : pickAvoiding(pool.situation, recentSituations, rng)) ?? "刚抵达这里";
   const pickIncident = () =>
     (useCooldown
-      ? pickWeightedWithCooldown(COMMON_INCIDENTS, (s) => s, "incident", params.cooldown as StoredOpeningCooldown)
-      : pickAvoiding(COMMON_INCIDENTS, recentIncidents, rng)) ?? COMMON_INCIDENTS[0];
+      ? pickWeightedWithCooldown(incidentPool, (s) => s, "incident", params.cooldown as StoredOpeningCooldown)
+      : pickAvoiding(incidentPool, recentIncidents, rng)) ?? incidentPool[0];
   const pickRelation = () =>
     (useCooldown
       ? pickWeightedWithCooldown(pool.relation, (s) => s, "relation", params.cooldown as StoredOpeningCooldown)

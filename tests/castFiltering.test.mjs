@@ -16,7 +16,6 @@ function strictOk(stageId, slot, personaId) {
 }
 
 import { PERSONA_TAGS } from "../src/lib/randomness/personaTags.ts";
-import { QUIRK_POOL } from "../src/lib/randomness/wildcardPool.ts";
 
 test("标签覆盖全部基因，且没有写错的幽灵 id", () => {
   const ids = new Set(PERSONA_POOL.map((g) => g.id));
@@ -27,25 +26,6 @@ test("标签覆盖全部基因，且没有写错的幽灵 id", () => {
     const tag = PERSONA_TAGS[gene.id];
     assert.ok(tag.era.length > 0, `${gene.id} 缺 era`);
     assert.ok(tag.tone, `${gene.id} 缺 tone`);
-  }
-});
-
-test("怪癖池每条都有标签，且科幻舞台有足够可选物", () => {
-  for (const quirk of QUIRK_POOL) {
-    assert.ok(quirk.era.length > 0, `${quirk.id} 缺 era`);
-    assert.ok(quirk.tone, `${quirk.id} 缺 tone`);
-  }
-  const scifi = QUIRK_POOL.filter((q) => q.era.includes("scifi") || q.era.includes("universal"));
-  assert.ok(scifi.length >= 8, `科幻可用怪癖只有 ${scifi.length} 条`);
-});
-
-test("给赛博舞台抽 60 次，怪癖不会出现纯古代物品", () => {
-  const ancientOnly = new Set(QUIRK_POOL.filter((q) => !q.era.includes("universal") && !q.era.includes("modern") && !q.era.includes("scifi")).map((q) => q.id));
-  for (let i = 0; i < 60; i++) {
-    const draw = drawSession({ seed: `quirk-cyber-${i}`, stageId: "cyber" });
-    for (const member of draw.cast) {
-      assert.ok(!ancientOnly.has(member.quirk.id), `赛博抽到古代物件 ${member.quirk.id}`);
-    }
   }
 });
 
@@ -133,4 +113,42 @@ test("降级只发生在兜底层级，且被记录", () => {
     assert.equal(draw.cast.length >= 4, true, "降级后人数不足");
   }
   assert.ok(fallbackSeen < 200 * 6 * 0.2, `降级过于频繁：${fallbackSeen}`);
+});
+
+test("模块2回归：恋爱与日常不抽权谋/多疑/超凡战力基因，跨底座覆写同样生效", () => {
+  const spyOrCombatGenes = new Set([
+    "p03-02", "p03-10", "p03-11", "p05-01", "p05-03", "p05-04", "p05-05", "p05-09",
+    "p01-02", "p01-10", "p01-15", "p02-02", "p02-12", "p07-02", "p07-07",
+  ]);
+
+  for (let i = 0; i < 80; i++) {
+    const rom = drawSession({ seed: `m2-rom-${i}`, stageId: "romance", channel: "female" });
+    for (const m of rom.cast) {
+      assert.ok(!spyOrCombatGenes.has(m.persona.id), `现代恋爱抽到高危/权谋基因 ${m.persona.id}`);
+    }
+    // 古言恋爱（底层舞台 zhaidou 是高危，但 castPack 覆写为 romance 时也必须按日常烈度过滤）
+    const ancRom = drawSession({ seed: `m2-anc-${i}`, stageId: "zhaidou", castPack: "romance", channel: "female" });
+    for (const m of ancRom.cast) {
+      assert.ok(!spyOrCombatGenes.has(m.persona.id), `古言恋爱抽到高危/权谋基因 ${m.persona.id}`);
+    }
+  }
+
+  // 高危舞台不被 slice_of_life 专属基因稀释
+  for (let i = 0; i < 60; i++) {
+    const cult = drawSession({ seed: `m2-cult-${i}`, stageId: "cultivation" });
+    for (const m of cult.cast) {
+      assert.notEqual(getPersonaTag(m.persona.id).tone, "slice_of_life", `修仙抽到日常专属基因 ${m.persona.id}`);
+    }
+  }
+});
+
+test("基因池清洗回归：不含绝对化铁律词与写死的职业身份壳", () => {
+  const absRe = /永远|绝不|从不|彻底|完全|极度|毫无|任何|一概|翻脸不认人|不留情面|九头牛|门儿都没有|打死不肯|不容置疑|冷酷无情|血流成河|视众生如草芥|逆心则杀|直接动手/;
+  const roleRe = /谋士|护卫|大师|浪客|执法者|管家|老板|滑头|推销员|学霸|书生|大小姐|女王|侠客|杀手|霸主|执剑人|知识分子|冒险家|战士|斗士|贵胄|王者|领袖|同伴|伙伴|前辈|少女|少年|少爷|子弟|高手|精英|赌徒|狂徒|疯子|枭雄|权谋家|打手|痞子|鬼才|闲人|观察者|破局者|叛逆者|实用主义者|理想主义者|现实主义者|学者|见证者|守护者|操控者|布局者|逆袭者|团队核心|行者|追寻者|偏执狂|破坏狂/;
+  for (const gene of PERSONA_POOL) {
+    const text = `${gene.flavor} ${gene.logic}`;
+    assert.ok(!absRe.test(text), `${gene.id} 含绝对化词：${text.match(absRe)?.[0]}`);
+    assert.ok(!roleRe.test(gene.flavor), `${gene.id} 的 flavor 写死了职业身份：${gene.flavor.match(roleRe)?.[0]}`);
+    assert.ok(!/[他她]/.test(text), `${gene.id} 含性别代词，应保持中性`);
+  }
 });

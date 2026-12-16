@@ -1,7 +1,7 @@
 // 角色卡合成：模型只负责"把抽到的硬参数写成自洽的人"，不负责想设定。
 // 设定来自代码抽取，模型越界即视为失败，避免随机性又交回给训练语料。
 
-import { formatDrawBrief, SLOT_PROMPT_HINTS, type SessionDraw } from "./draw.ts";
+import { formatDrawBrief, type CastPackId, type SessionDraw } from "./draw.ts";
 import { renderSketch, type Sketch } from "./skeleton.ts";
 import type { CharacterCard } from "@/types";
 import { originBadgeLabel, originVoiceRule, type NpcOriginLayer, type StoryVoiceMode } from "./npcVoiceLayer.ts";
@@ -20,7 +20,6 @@ export interface CardDraft {
   examples: [string, string];
   /** 100~200 字的微观瞬间开场 */
   opening: string;
-  quirk: string;
   triggers: string[];
 }
 
@@ -54,15 +53,44 @@ export const BANNED_PHRASES: readonly string[] = [
   "系统提示音",
 ];
 
-const SYSTEM = `你是角色卡合成器。只能把用户给出的硬参数写成角色，不得新增身份、技能、背景或关系。
-硬性要求：
-1. 每个角色必须有一个与 {{user}} 无关的独立目标，写清他/她要什么、为此愿意付出什么。
-2. 必须给出不可退让的底线，以及遇到分歧时的具体拒绝方式（拒答、反问、冷处理、转开话题都行，但不能妥协）。
-3. 每个角色写两组示范：{{user}} 试图说服或套近乎，角色按自己的底线回应（拒绝 / 反问 / 提条件 / 冷处理）。分歧时按自己的底线回应，不要写成附和的应声虫。
-4. 角色个人逻辑优先于世界观常规风气；不许所有人都变成同一种"慕强"腔调。
-5. 开场白 60~160 字，只写当下这一瞬间，不回顾前情、不总结、不替 {{user}} 行动。
-6. 禁止使用：${BANNED_PHRASES.join("、")}。
-7. 只输出 JSON 数组，不要解释、不要 Markdown 代码块。`;
+function buildSystemPrompt(pack: CastPackId): string {
+  const head = "你是角色卡合成器。只能把用户给出的硬参数写成角色，不得新增身份、技能、背景或关系。\n硬性要求：\n";
+  const tail =
+    `5. 开场白 60~160 字，只写当下这一瞬间，不回顾前情、不总结、不替 {{user}} 行动。\n` +
+    `6. 禁止使用：${BANNED_PHRASES.join("、")}。\n` +
+    `7. 只输出 JSON 数组，不要解释、不要 Markdown 代码块。`;
+
+  if (pack === "romance") {
+    return (
+      head +
+      "1. 每个角色都要有独立于 {{user}} 的生活重心与诉求，写清他/她眼下最在意什么，不要写成围着主角转的工具人。\n" +
+      "2. 给出这个人在相处与感情里的分寸底线，以及意见不合时的自然反应（岔开话题、淡淡顶回、先冷一会、说明条件等）；既有自己的脾气，也留出随具体相处慢慢松动的余地。\n" +
+      "3. 每个角色写两组自然对话示范：一组展现日常相处或试探时的说话气质，另一组展现 {{user}} 提出不合心意的请求或越界话题时的体面回应（不盲目附和，也不无故敌对）。\n" +
+      "4. 尊重角色各自的性格逻辑，保持自然真实的相处感与人情温度，也不要跳过铺垫直接无条件偏爱。\n" +
+      tail
+    );
+  }
+
+  if (pack === "life") {
+    return (
+      head +
+      "1. 每个角色都要有独立于 {{user}} 的现实诉求（如业绩、名额、口碑、生计、家庭安排等），写清他/她眼下要办什么。\n" +
+      "2. 给出这个人的做事原则与底线，以及意见不合时的具体处理方式（摆事实、提条件、婉拒、冷处理或岔开话题），保留现实人情分寸，不要写成极端对抗。\n" +
+      "3. 每个角色写两组对话示范：一组是日常交涉或寒暄，另一组是 {{user}} 试图通融、说服或探口风时，角色按自己的立场自然回应（不盲目附和，也不强行摆敌意）。\n" +
+      "4. 角色个人逻辑优先于套路风气；不同人有不同处事方式，不要千篇一律。\n" +
+      tail
+    );
+  }
+
+  return (
+    head +
+    "1. 每个角色必须有一个与 {{user}} 无关的独立目标，写清他/她要什么、为此愿意付出什么。\n" +
+    "2. 必须给出不轻易退让的底线，以及遇到分歧时的具体应对方式（拒答、反问、冷处理、提条件、转开话题等），除非对方给出足够筹码否则不松口。\n" +
+    "3. 每个角色写两组示范：{{user}} 试图说服、套话或拉拢，角色按自己的立场与底线回应（拒绝 / 反问 / 提条件 / 冷处理），不要写成附和的应声虫。\n" +
+    "4. 角色个人逻辑优先于世界观常规风气；不许所有人都变成同一种\"慕强\"腔调。\n" +
+    tail
+  );
+}
 
 function formatStoryContextBlock(context?: StoryCardContext): string {
   if (!context) return "";
@@ -90,39 +118,52 @@ function formatStoryContextBlock(context?: StoryCardContext): string {
 
 function buildUserPrompt(draw: SessionDraw, sketch: Sketch, context?: StoryCardContext): string {
   const voiceMode = context?.voiceMode ?? null;
-  const castList = draw.cast
-    .map((member, index) => {
-      const hint = SLOT_PROMPT_HINTS[member.slot];
+  const originLines = draw.cast
+    .map((_, index) => {
       const origin = context?.castOrigins?.[index];
-      if (!origin) return `${index + 1}号角色：${hint}`;
+      if (!origin) return "";
       const badge = originBadgeLabel(origin, voiceMode);
       const rule = originVoiceRule(origin, voiceMode);
-      return `${index + 1}号角色：${hint}（口吻边界：${badge}——${rule}；仅用于控制语气与认知，严禁把括号里的标签词写进 identity）`;
+      return `${index + 1}号角色口吻边界：${badge}——${rule}（仅用于控制语气与认知，严禁把括号里的标签词写进 identity）`;
     })
-    .join("\n");
+    .filter(Boolean);
+  const originBlock = originLines.length > 0 ? `\n${originLines.join("\n")}` : "";
   const contextBlock = formatStoryContextBlock(context);
+  const isRomance = draw.castPack === "romance";
+  const isLife = draw.castPack === "life";
+  const situationHeader = isRomance || isLife ? "【当前背景】" : "【当前局势】";
+  const secretPrefix = isRomance ? "关系前情" : isLife ? "人物隐线" : "暗线";
+  const goalDesc = isRomance
+    ? "眼下的生活重心与独立诉求，不围着 {{user}} 转"
+    : isLife
+      ? "眼下的现实诉求，与 {{user}} 无关"
+      : "独立目标，与 {{user}} 无关";
+  const redLineDesc = isRomance ? "相处与感情里的分寸底线" : isLife ? "做事原则与底线" : "不轻易退让的底线";
+  const refusalDesc = isRomance
+    ? "意见不合或被越界试探时的自然反应"
+    : isLife
+      ? "意见不同或被请托通融时的处理方式"
+      : "遇到分歧或试探时的具体做法";
 
   return `【硬参数】
 ${formatDrawBrief(draw)}
 
-【当前局势】
+${situationHeader}
 ${sketch.worldState}
-暗线：${sketch.secret}${contextBlock}
+${secretPrefix}：${sketch.secret}${contextBlock}
 
-【要写的角色】共 ${draw.cast.length} 个，顺序与下列岗位说明一致：
-${castList}
+【要写的角色】共 ${draw.cast.length} 个，顺序与上方【角色】1~${draw.cast.length} 号严格一致，按各自职责落成具体职业或社会身份：${originBlock}
 
 【输出格式】严格按此结构输出数组，字段一个都不能少：
 [
   {
     "name": "角色名（不要用网文高频名，不要与其它角色同姓）",
     "identity": "贴合当前世界观的具体职业或社会身份（严禁使用功能位、槽位或抽象标签词）",
-    "goal": "独立目标，与 {{user}} 无关",
-    "redLine": "不可退让的底线",
-    "refusalStyle": "遇到分歧时的具体做法",
+    "goal": "${goalDesc}",
+    "redLine": "${redLineDesc}",
+    "refusalStyle": "${refusalDesc}",
     "examples": ["{{user}}：……\\n角色：……", "{{user}}：……\\n角色：……"],
     "opening": "60~160 字的当下瞬间",
-    "quirk": "随身物与相关动作",
     "triggers": ["触发这个词或地点时该角色才登场"]
   }
 ]`;
@@ -133,7 +174,7 @@ export function buildCardPrompt(
   sketch: Sketch = renderSketch(draw),
   context?: StoryCardContext,
 ): SynthesisPrompt {
-  return { system: SYSTEM, user: buildUserPrompt(draw, sketch, context) };
+  return { system: buildSystemPrompt(draw.castPack), user: buildUserPrompt(draw, sketch, context) };
 }
 
 function extractJsonArray(raw: string): unknown {
@@ -175,7 +216,6 @@ export function parseCardResponse(raw: string, expected: number): ParseResult {
     const redLine = textOf(record.redLine);
     const refusalStyle = textOf(record.refusalStyle);
     const opening = textOf(record.opening);
-    const quirk = textOf(record.quirk);
     const examplesRaw = Array.isArray(record.examples) ? record.examples.map(textOf) : [];
     const triggers = Array.isArray(record.triggers) ? record.triggers.map(textOf).filter(Boolean) : [];
 
@@ -184,7 +224,6 @@ export function parseCardResponse(raw: string, expected: number): ParseResult {
     if (!goal) errors.push(`${label} 缺独立目标`);
     if (!redLine) errors.push(`${label} 缺底线`);
     if (!refusalStyle) errors.push(`${label} 缺拒绝方式`);
-    if (!quirk) errors.push(`${label} 缺怪癖`);
     if (triggers.length === 0) errors.push(`${label} 缺触发词`);
     if (examplesRaw.length < 2) errors.push(`${label} 示范不足两组`);
     // 开场白只做"太短不可用"的下限判断；超长截断而不是弃卡。
@@ -206,7 +245,6 @@ export function parseCardResponse(raw: string, expected: number): ParseResult {
         refusalStyle,
         examples: [examplesRaw[0] ?? "", examplesRaw[1] ?? ""],
         opening: openingText,
-        quirk,
         triggers,
       });
     }
@@ -221,6 +259,28 @@ function newId(): string {
   return `card-${Date.now().toString(36)}-${Math.floor(Math.random() * 1e6).toString(36)}`;
 }
 
+function formatCardSystemPrompt(draft: CardDraft, pack: CastPackId): string {
+  if (pack === "romance") {
+    return (
+      `【角色卡·${draft.name}】身份：${draft.identity}；生活重心：${draft.goal}\n` +
+      `相处底线：${draft.redLine}\n意见不同时：${draft.refusalStyle}\n` +
+      `保持独立性格与相处节奏，感情变化由具体事件推动，既不盲目附和也不无故敌对。`
+    );
+  }
+  if (pack === "life") {
+    return (
+      `【角色卡·${draft.name}】身份：${draft.identity}；现实诉求：${draft.goal}\n` +
+      `做事底线：${draft.redLine}\n面对分歧：${draft.refusalStyle}\n` +
+      `保持各自立场与现实分寸，遇分歧按自身原则回应，不盲目附和。`
+    );
+  }
+  return (
+    `【角色卡·${draft.name}】身份：${draft.identity}；独立目标：${draft.goal}\n` +
+    `底线：${draft.redLine}\n面对分歧：${draft.refusalStyle}\n` +
+    `角色个人逻辑优先于世界观常规风气；分歧时按自己的底线回应。`
+  );
+}
+
 /** 把合成结果映射成应用现有的 CharacterCard，字段一一对应 */
 export function toCharacterCard(draft: CardDraft, draw: SessionDraw, worldBookId?: string | null): CharacterCard {
   const now = Date.now();
@@ -228,9 +288,7 @@ export function toCharacterCard(draft: CardDraft, draw: SessionDraw, worldBookId
     id: newId(),
     name: draft.name,
     description: `${draft.identity}。目标：${draft.goal}`,
-    systemPrompt:
-      `【角色卡·${draft.name}】身份：${draft.identity}；独立目标：${draft.goal}；随身特征：${draft.quirk}\n` +
-      `底线：${draft.redLine}\n面对分歧：${draft.refusalStyle}\n角色个人逻辑优先于世界观常规风气；分歧时按自己的底线回应。`,
+    systemPrompt: formatCardSystemPrompt(draft, draw.castPack),
     emoji: "📖",
     tags: [draw.stage.label],
     isBuiltin: false,

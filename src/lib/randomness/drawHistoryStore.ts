@@ -36,9 +36,9 @@ export function loadDrawHistory(): DrawHistory {
   return toDrawHistory(loadStoredHistory());
 }
 
-/** 记录一次真正生效的抽取（预览本身不记，点开始复用时才记） */
-export function recordDraw(draw: SessionDraw): StoredHistory {
-  const next = appendRecord(loadStoredHistory(), recordFromDraw(draw));
+/** 记录一次真正生效的抽取（预览本身不记，点开始复用时才记；可附带本局命中的骨架冷却标签） */
+export function recordDraw(draw: SessionDraw, extraLayers?: readonly string[]): StoredHistory {
+  const next = appendRecord(loadStoredHistory(), recordFromDraw(draw, Date.now(), extraLayers));
   const s = storage();
   if (s) {
     try {

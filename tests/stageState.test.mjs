@@ -9,6 +9,7 @@ import {
   applyStageDiff,
   refreshStageState,
   formatStageOpeningBrief,
+  formatStageBackgroundBrief,
   CHIP_LIMIT,
 } from "../src/lib/randomness/stageState.ts";
 
@@ -145,4 +146,43 @@ test("开局硬约束把舞台、压力与筹码写进系统提示", () => {
   assert.ok(brief.includes(draw.stage.currency));
   assert.ok(brief.includes(draw.stage.pressures[0]));
   assert.ok(brief.includes("第一幕必须落在这个舞台的具体资源与压力上"));
+});
+
+test("模块4：seedStageState 按 seed 洗牌压力与焦点，不再永远固定取第 0 条", () => {
+  const firstPressures = new Set();
+  const chipPairs = new Set();
+  for (let i = 0; i < 40; i++) {
+    const draw = drawSession({ seed: `shuffle-rom-${i}`, stageId: "romance", channel: "female" });
+    const state = seedStageState(draw);
+    assert.equal(state.castPack, "romance");
+    firstPressures.add(state.pressureNotes[0]);
+    chipPairs.add(state.chips.join("|"));
+  }
+  assert.ok(firstPressures.size >= 4, `压力洗牌不足：${firstPressures.size}`);
+  assert.ok(chipPairs.size >= 6, `焦点洗牌不足：${chipPairs.size}`);
+});
+
+test("模块4：情感与日常锚点、刷新提示与开局背景不出现生存压力/筹码/可交易东西（含跨底座覆写）", () => {
+  for (const cfg of [{ stageId: "romance" }, { stageId: "zhaidou", castPack: "romance" }]) {
+    const draw = drawSession({ seed: `m4-rom-${cfg.stageId}`, ...cfg });
+    const state = seedStageState(draw);
+    const anchor = buildStageAnchor(state);
+    const prompt = buildStageStatePrompt(state, "两人沿着江边慢慢走了两圈。");
+    const openBrief = formatStageOpeningBrief(draw);
+    const bgBrief = formatStageBackgroundBrief(draw, state);
+    const all = [anchor, prompt.system, prompt.user, openBrief, bgBrief].join("\n");
+    assert.ok(anchor.includes("【氛围】"));
+    assert.ok(openBrief.includes(state.pressureNotes[0]), "开局设定应包含本局主顾虑");
+    for (const chip of state.chips) assert.ok(openBrief.includes(chip), `开局设定应包含本局牵动：${chip}`);
+    for (const bad of ["生存压力", "场上筹码", "可交易东西", "经济或权力设定", "可动筹码"]) {
+      assert.ok(!all.includes(bad), `情感向仍含高危商战词「${bad}」`);
+    }
+  }
+
+  const lifeDraw = drawSession({ seed: "m4-life", stageId: "school" });
+  const lifeState = seedStageState(lifeDraw);
+  const lifeAnchor = buildStageAnchor(lifeState);
+  assert.ok(lifeAnchor.includes("【处境】"));
+  assert.ok(!lifeAnchor.includes("生存压力"));
+  assert.ok(!lifeAnchor.includes("场上筹码"));
 });

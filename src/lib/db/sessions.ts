@@ -1,4 +1,5 @@
 import type { Session, Message, SessionEntry } from "@/types";
+import type { CastPackId } from "../randomness/castPacks";
 import { parseThinkingLevel } from "../thinkingParams";
 import {
   getDb,
@@ -185,7 +186,7 @@ export async function insertSession(s: Session): Promise<void> {
   console.log("[db] insertSession", s.id, s.title);
   await getDb().execute(
     "INSERT INTO sessions (id, title, systemPrompt, providerId, model, thinkingEnabled, thinkingLevel, createdAt, updatedAt, kind, contextSummary, summaryUpdatedAt, summaryCount, lastSummarizedMessageId, chainId, chainIndex, parentId, locked, archive, contextIndex, formatEnabled, sessionEntries, webSearchOn, stylePresetId, worldBookId, genre, pacing, storyArc, people) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29);",
-    [s.id, s.title, s.systemPrompt, s.providerId, s.model, s.thinkingEnabled ? 1 : 0, s.thinkingLevel ?? (s.thinkingEnabled ? "auto" : "off"), s.createdAt, s.updatedAt, s.kind === "blank" ? "blank" : "adventure", s.contextSummary ?? "", s.summaryUpdatedAt ?? null, s.summaryCount ?? 0, s.lastSummarizedMessageId ?? null, s.chainId ?? null, s.chainIndex ?? null, s.parentId ?? null, s.locked ? 1 : 0, s.archive ?? null, s.contextIndex ?? null, s.formatEnabled ? 1 : 0, s.sessionEntries ? JSON.stringify(s.sessionEntries) : "[]", s.webSearchOn === undefined ? null : s.webSearchOn ? 1 : 0, s.stylePresetId ?? null, s.worldBookId ?? null, s.genre ?? null, s.pacing ? JSON.stringify(s.pacing) : null, s.storyArc ? JSON.stringify(s.storyArc) : null, s.people ? JSON.stringify(s.people) : null]
+    [s.id, s.title, s.systemPrompt, s.providerId, s.model, s.thinkingEnabled ? 1 : 0, s.thinkingLevel ?? (s.thinkingEnabled ? "low" : "off"), s.createdAt, s.updatedAt, s.kind === "blank" ? "blank" : "adventure", s.contextSummary ?? "", s.summaryUpdatedAt ?? null, s.summaryCount ?? 0, s.lastSummarizedMessageId ?? null, s.chainId ?? null, s.chainIndex ?? null, s.parentId ?? null, s.locked ? 1 : 0, s.archive ?? null, s.contextIndex ?? null, s.formatEnabled ? 1 : 0, s.sessionEntries ? JSON.stringify(s.sessionEntries) : "[]", s.webSearchOn === undefined ? null : s.webSearchOn ? 1 : 0, s.stylePresetId ?? null, s.worldBookId ?? null, s.genre ?? null, s.pacing ? JSON.stringify(s.pacing) : null, s.storyArc ? JSON.stringify(s.storyArc) : null, s.people ? JSON.stringify(s.people) : null]
   );
 }
 
@@ -453,6 +454,7 @@ export async function isFavorite(sessionId: string): Promise<boolean> {
 export interface StageStateRecord {
   stageId: string;
   stageLabel: string;
+  castPack?: CastPackId;
   currency: string;
   resource: number;
   pressure: number;
@@ -461,11 +463,14 @@ export interface StageStateRecord {
   updatedAt: number;
 }
 
+const VALID_CAST_PACKS = new Set<CastPackId>(["romance", "life", "power", "thriller"]);
+
 export async function loadStageState(sessionId: string): Promise<StageStateRecord | null> {
   const rows = await getDb().select<
     {
       stageId: string;
       stageLabel: string;
+      castPack?: string | null;
       currency: string;
       resource: number;
       pressure: number;
@@ -474,14 +479,18 @@ export async function loadStageState(sessionId: string): Promise<StageStateRecor
       updatedAt: number;
     }[]
   >(
-    "SELECT stageId, stageLabel, currency, resource, pressure, pressureNotes, chips, updatedAt FROM session_stage_state WHERE sessionId = $1;",
+    "SELECT stageId, stageLabel, castPack, currency, resource, pressure, pressureNotes, chips, updatedAt FROM session_stage_state WHERE sessionId = $1;",
     [sessionId],
   );
   const row = rows[0];
   if (!row) return null;
+  const castPack = row.castPack && VALID_CAST_PACKS.has(row.castPack as CastPackId)
+    ? (row.castPack as CastPackId)
+    : undefined;
   return {
     stageId: row.stageId,
     stageLabel: row.stageLabel,
+    castPack,
     currency: row.currency,
     resource: Number(row.resource) || 0,
     pressure: Number(row.pressure) || 0,
@@ -493,11 +502,12 @@ export async function loadStageState(sessionId: string): Promise<StageStateRecor
 
 export async function saveStageState(sessionId: string, state: StageStateRecord): Promise<void> {
   await getDb().execute(
-    "INSERT INTO session_stage_state (sessionId, stageId, stageLabel, currency, resource, pressure, pressureNotes, chips, updatedAt) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT(sessionId) DO UPDATE SET stageId = $2, stageLabel = $3, currency = $4, resource = $5, pressure = $6, pressureNotes = $7, chips = $8, updatedAt = $9;",
+    "INSERT INTO session_stage_state (sessionId, stageId, stageLabel, castPack, currency, resource, pressure, pressureNotes, chips, updatedAt) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT(sessionId) DO UPDATE SET stageId = $2, stageLabel = $3, castPack = $4, currency = $5, resource = $6, pressure = $7, pressureNotes = $8, chips = $9, updatedAt = $10;",
     [
       sessionId,
       state.stageId,
       state.stageLabel,
+      state.castPack ?? null,
       state.currency,
       state.resource,
       state.pressure,
@@ -572,6 +582,8 @@ export async function createBranchSession(
     cardBinds.map((b) => [crypto.randomUUID(), newSession.id, b.characterCardId, b.worldBookId, b.createdAt]),
     true
   );
+  // 分支会话同步复制舞台局势（含 castPack），避免分支后丢失氛围/套系锚点
+  await copyStageState(sourceId, newSession.id);
   return newSession.id;
 }
 

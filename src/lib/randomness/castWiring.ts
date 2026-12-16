@@ -6,6 +6,7 @@ import { emptyState, type CharacterState } from "./characterState.ts";
 import { generateCastWithProvider, type ProviderLike } from "./castService.ts";
 import type { GenerateCastResult } from "./castGenerate.ts";
 import type { CardDraft, StoryCardContext } from "./cardPrompt.ts";
+import type { Sketch } from "./skeleton.ts";
 import type { SessionDraw } from "./draw.ts";
 import type { ApiMessage } from "@/providers/openai";
 
@@ -54,12 +55,14 @@ export async function generateAndPersistCast(params: {
   sessionId: string;
   worldBookId?: string | null;
   context?: StoryCardContext;
+  sketch?: Sketch;
   stream: StreamFn;
   signal?: AbortSignal;
 }): Promise<{ cards: CharacterCard[]; drafts: CardDraft[]; errors: string[] }> {
   const result = await generateCastWithProvider(params.draw, params.provider, params.stream, params.signal, {
     worldBookId: params.worldBookId,
     context: params.context,
+    sketch: params.sketch,
   });
   if (result.cards.length > 0) {
     // 幂等：该会话已有合成角色时不再写入，避免重试 / 事件重放把角色堆成两份

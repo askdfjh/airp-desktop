@@ -87,11 +87,35 @@ export function resolveStoryVoiceMode(opts: {
   return null;
 }
 
+const INFINITE_TEAMMATE_SLOTS = new Set([
+  "partner",
+  "veteran",
+  "witness",
+  "ally_peer",
+  "companion",
+  "confidant",
+  // 兼容旧测试槽位名
+  "info",
+  "guide",
+]);
+
+const TRANSMIGRATION_TRAVELER_SLOTS = new Set([
+  "intel",
+  "connector",
+  "wild_peer",
+  "old_tie",
+  "witness",
+  "info",
+]);
+
+const RULEHORROR_ANOMALY_SLOTS = new Set(["threat", "crisis", "rival"]);
+const RULEHORROR_INSIDER_SLOTS = new Set(["site_order", "order", "witness", "veteran", "intel", "info"]);
+
 /**
  * 开局抽签时由软件按题材和槽位职责分配出身层：
- * - 无限流：通常安排 1～2 名轮回队友（guide/partner/crisis/rival 按槽位区分）+ 其余本土原住民；
- * - 穿越/穿书：以本土原住民为主，仅保留 1 名潜在同乡/同行变量（如 info/rival）；
- * - 规则怪谈：区分知情调查员、普通市民与潜在异常体。
+ * - 无限流：优先把同行者 / 资深者 / 知情者分配为 1～2 名轮回队友，其余为副本原住民；
+ * - 穿越/穿书：以本土原住民为主，仅保留 1 名潜在同乡/同行变量；
+ * - 规则怪谈：区分局内知情者、普通市民与潜在异常体。
  */
 export function assignCastOriginLayers(
   mode: StoryVoiceMode | null | undefined,
@@ -101,33 +125,33 @@ export function assignCastOriginLayers(
 
   if (mode === "infinite") {
     let teammateCount = 0;
-    return castSlots.map((c, idx) => {
+    const out: NpcOriginLayer[] = castSlots.map((c) => {
       const slot = c.slot ?? "";
-      if (teammateCount < 2 && (idx === 0 || slot === "info" || slot === "partner" || slot === "guide")) {
+      if (teammateCount < 2 && INFINITE_TEAMMATE_SLOTS.has(slot)) {
         teammateCount += 1;
         return "reincarnator";
       }
       return "world_native";
     });
+    if (teammateCount === 0 && out.length > 0) out[0] = "reincarnator";
+    return out;
   }
 
   if (mode === "transmigration") {
-    let assignedTraveler = false;
-    return castSlots.map((c, idx) => {
-      if (!assignedTraveler && (c.slot === "info" || idx === castSlots.length - 1)) {
-        assignedTraveler = true;
-        return "fellow_traveler";
-      }
-      return "world_native";
-    });
+    const out: NpcOriginLayer[] = castSlots.map(() => "world_native");
+    const hitIdx = castSlots.findIndex((c) => TRANSMIGRATION_TRAVELER_SLOTS.has(c.slot ?? ""));
+    out[hitIdx >= 0 ? hitIdx : out.length - 1] = "fellow_traveler";
+    return out;
   }
 
-  return castSlots.map((c, idx) => {
+  const out: NpcOriginLayer[] = castSlots.map((c) => {
     const slot = c.slot ?? "";
-    if (slot === "crisis" || slot === "rival" || idx === 0) return "anomaly";
-    if (slot === "info" || slot === "order") return "insider";
+    if (RULEHORROR_ANOMALY_SLOTS.has(slot)) return "anomaly";
+    if (RULEHORROR_INSIDER_SLOTS.has(slot)) return "insider";
     return "civilian";
   });
+  if (!out.includes("anomaly") && out.length > 0) out[0] = "anomaly";
+  return out;
 }
 
 export function originBadgeLabel(origin: NpcOriginLayer | undefined, mode?: StoryVoiceMode | null): string {

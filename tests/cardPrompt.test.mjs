@@ -15,7 +15,6 @@ function cardOf(index) {
     refusalStyle: "不解释，直接把账本收进袖子",
     examples: ["{{user}}：帮帮忙吧。\n角色：不。", "{{user}}：我们不是朋友吗？\n角色：账本不认朋友。"],
     opening: OPENING,
-    quirk: "旧算盘，算账时总把珠子拨得很响",
     triggers: ["账房", "灵石"],
   };
 }
@@ -35,6 +34,7 @@ test("提示词里带着全部硬参数，模型无需自己编设定", () => {
     assert.ok(!all.includes(internalLabel), `提示词里不应泄露内部槽位词：${internalLabel}`);
   }
   for (const phrase of BANNED_PHRASES) assert.ok(prompt.system.includes(phrase));
+  assert.ok(!all.includes("怪癖") && !all.includes('"quirk"'), "提示词不应再强制生成怪癖字段");
   assert.ok(prompt.user.includes(`共 ${draw.cast.length} 个`));
   assert.ok(!prompt.user.includes("{a."), "提示词里不该出现内部占位符");
 });
@@ -107,4 +107,34 @@ test("映射到 CharacterCard 时字段不丢", () => {
   assert.ok(card.mesExample.includes("角色：不。"));
   assert.equal(card.isBuiltin, false);
   assert.ok(card.tags.includes(draw.stage.label));
+});
+
+test("模块3分级：不同套系使用各自匹配的提示词规则与背景措辞", () => {
+  const romDraw = drawSession({ seed: "m3-rom", stageId: "romance", channel: "female" });
+  const romPrompt = buildCardPrompt(romDraw, renderSketch(romDraw));
+  assert.ok(romPrompt.system.includes("保持自然真实的相处感与人情温度"));
+  assert.ok(!romPrompt.system.includes("审讯"));
+  assert.ok(!romPrompt.system.includes("不能妥协"));
+  assert.ok(romPrompt.user.includes("核心牵绊"));
+  assert.ok(romPrompt.user.includes("关系前情："));
+  assert.ok(!romPrompt.user.includes("生存压力："));
+  assert.ok(!romPrompt.user.includes("交易筹码："));
+
+  const lifeDraw = drawSession({ seed: "m3-life", stageId: "school" });
+  const lifePrompt = buildCardPrompt(lifeDraw, renderSketch(lifeDraw));
+  assert.ok(lifePrompt.system.includes("保留现实人情分寸"));
+  assert.ok(!lifePrompt.system.includes("不能妥协"));
+  assert.ok(lifePrompt.user.includes("核心关注"));
+  assert.ok(lifePrompt.user.includes("人物隐线："));
+
+  const powerDraw = drawSession({ seed: "m3-power", stageId: "cultivation" });
+  const powerPrompt = buildCardPrompt(powerDraw, renderSketch(powerDraw));
+  assert.ok(powerPrompt.user.includes("核心资源"));
+  assert.ok(powerPrompt.user.includes("暗线："));
+  assert.ok(!powerPrompt.system.includes("不能妥协"));
+
+  const draft = parseCardResponse(JSON.stringify([cardOf(1)]), 1).cards[0];
+  const romCard = toCharacterCard(draft, romDraw);
+  assert.ok(romCard.systemPrompt.includes("生活重心："));
+  assert.ok(romCard.systemPrompt.includes("既不盲目附和也不无故敌对"));
 });
