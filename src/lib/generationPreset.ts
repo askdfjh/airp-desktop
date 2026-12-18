@@ -1,6 +1,7 @@
 import type { GenerationPreset, Session } from "@/types";
 import type { CastPackId } from "./randomness/castPacks";
 import {
+  NATURAL_PROSE_BASELINE,
   resolveAutoProseCraft,
   resolveAutoStyleForSession,
   resolveFemaleAtmosphereCraft,
@@ -71,6 +72,15 @@ export function resolveSessionChannelCraft(
   const male = resolveMaleCraftGuide(input);
   if (male) return { label: "男频叙事技法", craft: male };
   return null;
+}
+
+/** 非空白文风下，为所有频道提供统一的表达层去 AI 味底线 */
+export function resolveSessionNaturalProseBaseline(
+  session: Pick<Session, "kind" | "stylePresetId" | "genre" | "systemPrompt"> | null | undefined,
+): string | null {
+  if (!session) return null;
+  if (sessionProfile(session, null).styleBlank) return null;
+  return NATURAL_PROSE_BASELINE;
 }
 
 export function resolveGenerationPreset(input: {

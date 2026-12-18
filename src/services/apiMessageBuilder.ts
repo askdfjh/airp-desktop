@@ -18,7 +18,7 @@ import { splitCastPersons } from "@/lib/castWatch";
 import { buildStageAnchor, resolveStatePack, type StageState } from "@/lib/randomness/stageState";
 import { buildWorldContextSplit } from "@/lib/worldBookEngine";
 import { useGenerationStore } from "@/stores/generationStore";
-import { resolveGenerationPreset, resolveSessionAutoProse, resolveSessionChannelCraft } from "@/lib/generationPreset";
+import { resolveGenerationPreset, resolveSessionAutoProse, resolveSessionChannelCraft, resolveSessionNaturalProseBaseline } from "@/lib/generationPreset";
 import { sessionProfile } from "@/lib/sessionProfile";
 import { useWorldStore } from "@/stores/worldStore";
 import { estimateOccupancyTokens, getContextWindowTokens } from "@/services/contextCompress";
@@ -149,6 +149,9 @@ export function buildApiMessageList(input: ApiMessageInput): ApiMessage[] {
   const channelCraft = !profile.styleBlank && !hasPresetPrompt
     ? resolveSessionChannelCraft(session, proseCtx)
     : null;
+  const naturalProseBaseline = !profile.styleBlank && !hasPresetPrompt
+    ? resolveSessionNaturalProseBaseline(session)
+    : null;
   const styleParts: string[] = [];
   if (!profile.styleBlank && !hasPresetPrompt && sessionPreset?.outputStyle?.trim()) {
     styleParts.push(`【输出风格】${sessionPreset.outputStyle.trim()}`);
@@ -158,6 +161,9 @@ export function buildApiMessageList(input: ApiMessageInput): ApiMessage[] {
   }
   if (channelCraft) {
     styleParts.push(`【${channelCraft.label}】${channelCraft.craft}`);
+  }
+  if (naturalProseBaseline) {
+    styleParts.push(`【自然笔触】${naturalProseBaseline}`);
   }
   const styleInstr = styleParts.join("\n\n");
   const promptTail = [basePrompt, styleInstr, sceneTemplate].filter(Boolean).join("\n\n");

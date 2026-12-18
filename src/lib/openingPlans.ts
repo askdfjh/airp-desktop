@@ -57,7 +57,10 @@ export type RomanceWeightId = "main" | "accent" | "none";
 
 export interface RomanceWeightOption {
   id: RomanceWeightId;
+  /** 写入系统提示词与配角摘要的语义标签 */
   label: string;
+  /** 开局面板展示给用户的按钮文案（默认回落 label） */
+  uiLabel?: string;
   hint: string;
 }
 
@@ -65,6 +68,7 @@ export const ROMANCE_WEIGHT_OPTIONS: readonly RomanceWeightOption[] = [
   {
     id: "main",
     label: "主线",
+    uiLabel: "自动",
     hint: "感情推进与关系拉扯和题材主线紧密交织，作为全篇核心看点展开。",
   },
   {

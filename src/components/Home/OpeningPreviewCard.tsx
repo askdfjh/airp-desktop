@@ -261,10 +261,10 @@ export function OpeningPreviewCard({
                                 role="radio"
                                 aria-checked={active}
                                 className={`nx-preview-chip ${active ? "on" : ""}`}
-                                title={rw.hint}
+                                title={rw.id === "main" ? "默认按题材自然展开感情线" : rw.hint}
                                 onClick={() => onSelectOpeningRomanceWeight?.(rw.id)}
                               >
-                                {rw.label}
+                                {rw.uiLabel ?? rw.label}
                               </button>
                             );
                           })}
@@ -340,14 +340,17 @@ export function OpeningPreviewCard({
                       : openingFlavorIds
                           .map((id) => planConfig.flavors.find((f) => f.id === id))
                           .filter((f): f is NonNullable<typeof f> => !!f);
+                    const customWeight = pickedWeight && pickedWeight.id !== "main" ? pickedWeight : null;
                     if (pickedScene || pickedAvoids.length > 0) {
                       return (
                         <>
                           {pickedScene && (
                             <span className="nx-preview-tag nx-preview-tag--accent">{pickedScene.label}</span>
                           )}
-                          {!pickedScene && pickedWeight && (
-                            <span className="nx-preview-tag nx-preview-tag--accent">感情·{pickedWeight.label}</span>
+                          {!pickedScene && customWeight && (
+                            <span className="nx-preview-tag nx-preview-tag--accent">
+                              {customWeight.id === "none" ? customWeight.label : `感情·${customWeight.label}`}
+                            </span>
                           )}
                           {pickedAvoids.map((f) => (
                             <span key={f.id} className="nx-preview-tag">避·{f.label}</span>
@@ -355,10 +358,12 @@ export function OpeningPreviewCard({
                         </>
                       );
                     }
-                    if (pickedWeight) {
+                    if (customWeight) {
                       return (
                         <>
-                          <span className="nx-preview-tag nx-preview-tag--accent">感情·{pickedWeight.label}</span>
+                          <span className="nx-preview-tag nx-preview-tag--accent">
+                            {customWeight.id === "none" ? customWeight.label : `感情·${customWeight.label}`}
+                          </span>
                           {topic.entryHints.slice(0, 3).map((hint) => (
                             <span key={hint} className="nx-preview-tag">{hint}</span>
                           ))}
