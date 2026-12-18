@@ -58,6 +58,7 @@ export function QuickStart() {
 
   const [cat, setCat] = useState<"all" | "male" | "female">("all");
   const [pick, setPick] = useState<Pick>({ type: "random" });
+  const [protagonistGender, setProtagonistGender] = useState<"auto" | "male" | "female">("auto");
   const [name, setName] = useState(() => pickRandomName(undefined, "all"));
   const [nameAuto, setNameAuto] = useState(true);
   const [moreOpen, setMoreOpen] = useState(false);
@@ -133,6 +134,8 @@ export function QuickStart() {
       : pick.type === "book" && book
         ? inferWorldBookAudience(book) ?? cat
         : cat;
+  const nameGenderPool: "all" | WorldAudience =
+    protagonistGender === "auto" ? autoAudience : protagonistGender;
 
   // 题材可用的全部背景；单背景题材不显示背景行
   const baseOptions = topic ? topicBaseOptions(topic) : [];
@@ -161,9 +164,10 @@ export function QuickStart() {
         worldBaseId: pick.type === "random" ? draw?.stage.base ?? null : effectiveBase ?? null,
         stageId: pick.type === "random" ? draw?.stage.id ?? null : activeScenePlan?.stageId ?? null,
         castPack: pick.type === "random" ? draw?.castPack ?? null : null,
+        audience: autoAudience,
         genre: topic?.label ?? book?.name ?? null,
       }),
-    [topic, pick.type, draw, effectiveBase, book, activeScenePlan],
+    [topic, pick.type, draw, effectiveBase, book, activeScenePlan, autoAudience],
   );
 
   // 题材/世界的规则书：与经典模式同一套解析（专项底座书 > 默认背景题材书 > 底座通用书）
@@ -245,9 +249,14 @@ export function QuickStart() {
   // 切回“随便来一个”或换频道时重抽预览；预览结果会原样交给开局，不再二次抽。
   // 带最近抽取历史：连点几次会避开刚出现过的舞台、机制与角色基因。
   const isRandomPick = pick.type === "random";
+  const customGender = protagonistGender === "auto" ? undefined : protagonistGender;
   useEffect(() => {
-    setDraw(isRandomPick ? drawSession({ channel: cat, history: loadDrawHistory() }) : null);
-  }, [isRandomPick, cat]);
+    setDraw(
+      isRandomPick
+        ? drawSession({ channel: cat, customGender, history: loadDrawHistory() })
+        : null,
+    );
+  }, [isRandomPick, cat, customGender]);
 
   const selectedListScenario =
     sceneMode === "list" && sceneId !== RANDOM_SCENE
@@ -257,9 +266,9 @@ export function QuickStart() {
   const rerollRandomDraw = () => {
     triggerRandomSwap(() => {
       const history = loadDrawHistory();
-      let next = drawSession({ channel: cat, history });
+      let next = drawSession({ channel: cat, customGender, history });
       for (let i = 0; i < 3 && draw && next.stage.id === draw.stage.id; i++) {
-        next = drawSession({ channel: cat, history });
+        next = drawSession({ channel: cat, customGender, history });
       }
       setDraw(next);
     });
@@ -282,8 +291,8 @@ export function QuickStart() {
 
   useEffect(() => {
     if (!nameAuto) return;
-    setName((current) => pickRandomName(current, autoAudience));
-  }, [autoAudience, nameAuto]);
+    setName((current) => pickRandomName(current, nameGenderPool));
+  }, [nameGenderPool, nameAuto]);
 
   useEffect(() => {
     const unregister = registerBackHandler(() => {
@@ -348,11 +357,13 @@ export function QuickStart() {
           : listScene;
       ui.setSelectedScenario(scene?.id ?? "ai-random", scene?.name ?? "AI 随机开局");
 
+      const explicitGender = protagonistGender === "auto" ? null : protagonistGender;
       if (pick.type === "random") {
         await startAdventure({
           worldId: "random",
           playerName: name.trim(),
           playerNameIsGenerated: nameAuto,
+          protagonistGender: explicitGender,
           mode: view,
           stylePresetId: style?.id ?? null,
           // 预览过的抽取结果直接落到开局，保证“看到的”和“生成出来的”是同一套
@@ -369,6 +380,7 @@ export function QuickStart() {
           characterId,
           playerName: name.trim(),
           playerNameIsGenerated: nameAuto,
+          protagonistGender: explicitGender,
           // AI 即兴 → "ai"；列表里的“随机一个”或找不到的 id → "random"（从预设池随机）
           scenarioId: sceneMode === "ai" ? "ai" : listScene ? listScene.id : "random",
           hookTropeIds: hookTropeIds(hooksSel),
@@ -457,11 +469,14 @@ export function QuickStart() {
               openingRomanceWeight={openingRomanceWeight}
               openingFlavorIds={openingFlavorIds}
               onSelectOpeningScene={(sid) => setOpeningSceneId(sid)}
-              onSelectOpeningRomanceWeight={(w) => setOpeningRomanceWeight(w)}
+              onSelectOpeningRomanceWeight={(w) => {
+                setOpeningRomanceWeight(w);
+                if (w === "none") setOpeningFlavorIds([]);
+              }}
               onToggleOpeningFlavor={(fid) => {
                 if (!planConfig) return;
                 setOpeningFlavorIds((cur) =>
-                  toggleOpeningFlavor(cur, fid, planConfig.flavors, activeScenePlan, planConfig.maxFlavors),
+                  toggleOpeningFlavor(cur, fid, planConfig.flavors, null, planConfig.maxFlavors),
                 );
               }}
               onClearOpeningFlavors={() => setOpeningFlavorIds([])}
@@ -472,7 +487,25 @@ export function QuickStart() {
           </div>
 
           <div className="nr-field">
-            <label htmlFor="nx-quick-name">你在故事里的名字</label>
+            <div className="nr-field-head">
+              <label htmlFor="nx-quick-name">你在故事里的名字</label>
+              <div className="nx-seg" role="group" aria-label="主角性别">
+                {([
+                  ["auto", "自动"],
+                  ["male", "男主"],
+                  ["female", "女主"],
+                ] as const).map(([val, label]) => (
+                  <button
+                    key={val}
+                    type="button"
+                    className={protagonistGender === val ? "on" : ""}
+                    onClick={() => setProtagonistGender(val)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
             <div className="nr-input-row">
               <input
                 id="nx-quick-name"
@@ -488,7 +521,7 @@ export function QuickStart() {
               <button
                 className="nx-iconbtn"
                 onClick={() => {
-                  setName((n) => pickRandomName(n, autoAudience));
+                  setName((n) => pickRandomName(n, nameGenderPool));
                   setNameAuto(true);
                 }}
                 aria-label="随机一个名字"

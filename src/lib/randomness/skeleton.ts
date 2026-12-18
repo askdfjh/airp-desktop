@@ -82,23 +82,30 @@ export const SKELETONS: readonly SkeletonTemplate[] = [
   { id: "open-05", kind: "opening", packs: ["power", "thriller"], text: "所有人都在等{a.slot}表态。ta说了一句没人料到的话，然后转头看向你。" },
   { id: "open-06", kind: "opening", packs: ["power", "thriller"], text: "{a.slot}约你在这个时辰见面。人到齐了，ta却迟迟不提{chip}，只打量着你的反应。" },
 
-  { id: "sec-01", kind: "secret", packs: ["power", "thriller"], text: "{b.slot}手里握着足以让{a.slot}陷入被动的把柄，而{a.slot}至今以为只有自己知道。" },
-  { id: "sec-02", kind: "secret", packs: ["power", "thriller"], text: "{a.slot}欠{b.slot}一桩救命人情，这笔账从没被提起，两边却都在等对方先开口。" },
-  { id: "sec-03", kind: "secret", packs: ["power", "thriller"], text: "{b.slot}曾替{a.slot}顶下一桩事，代价是{chip}落进了{b.slot}手里。" },
-  { id: "sec-04", kind: "secret", packs: ["power", "thriller"], text: "{a.slot}与{b.slot}明面上各走各路，实际共用同一条暗道或渠道，谁先露馅谁先吃亏。" },
-  { id: "sec-05", kind: "secret", packs: ["power", "thriller"], text: "{b.slot}一直在暗中查{a.slot}的旧账，查到的关键线索指向{chip}。" },
-  { id: "sec-06", kind: "secret", packs: ["power", "thriller"], text: "{b.slot}希望{a.slot}把那件旧事咽进肚里；而{a.slot}留着{chip}，偏偏是不打算翻篇。" },
+  // 权谋/超凡/悬疑向关系张力池（12 维开放张力：覆盖竞合、理念、人情、信息差、临时同盟，不再一味写死「握把柄/查旧账」）
+  { id: "sec-01", kind: "secret", packs: ["power", "thriller"], text: "{a.slot}与{b.slot}同时盯上了与{chip}有关的机缘或位置，表面相安无事，实则各自都在抢先落子。" },
+  { id: "sec-02", kind: "secret", packs: ["power", "thriller"], text: "{a.slot}欠{b.slot}一桩昔日照拂，这笔人情一直没明算，两边都在掂量何时该还。" },
+  { id: "sec-03", kind: "secret", packs: ["power", "thriller"], text: "{a.slot}与{b.slot}大方向相近，但在手段和底线上分歧不小，遇到关键抉择很容易各走各路。" },
+  { id: "sec-04", kind: "secret", packs: ["power", "thriller"], text: "{b.slot}手里握着{a.slot}眼下急需的门路或消息，却不急着松口，想先看清对方的分量。" },
+  { id: "sec-05", kind: "secret", packs: ["power", "thriller"], text: "{b.slot}无意间察觉了{a.slot}一处不愿外传的隐情或软肋，暂未点破，只留作日后筹码。" },
+  { id: "sec-06", kind: "secret", packs: ["power", "thriller"], text: "{a.slot}与{b.slot}因眼前局势暂时需要彼此借力，但双方都不肯把后路交给对方。" },
+  { id: "sec-07", kind: "secret", packs: ["power", "thriller"], text: "{a.slot}与{b.slot}早年曾共过一段患难，如今立场各异，再碰面时既有几分旧情也多出几分戒心。" },
+  { id: "sec-08", kind: "secret", packs: ["power", "thriller"], text: "{b.slot}一直觉得原本该属于自己的话语权被{a.slot}占了先，平日礼数周全，遇事却不肯退让。" },
+  { id: "sec-09", kind: "secret", packs: ["power", "thriller"], text: "{a.slot}对{chip}另有长远打算，而{b.slot}正站在最容易打乱这盘棋的位置上。" },
+  { id: "sec-10", kind: "secret", packs: ["power", "thriller"], text: "{b.slot}曾替{a.slot}挡过一次明面上的风波，此后两人在{chip}的归属上便多了一层说不清的牵扯。" },
+  { id: "sec-11", kind: "secret", packs: ["power", "thriller"], text: "{a.slot}私下在为另一条出路做准备，{b.slot}隐约看出端倪，却还没决定是拦还是顺水推舟。" },
+  { id: "sec-12", kind: "secret", packs: ["power", "thriller"], text: "{a.slot}与{b.slot}对眼下这桩变故各有判断，彼此都在等对方先亮出底牌。" },
 
   { id: "world-01", kind: "world", packs: ["power", "thriller"], text: "眼下{currency}{anomaly}，首当其冲的是{target.slot}——{target.short}。" },
   { id: "world-02", kind: "world", packs: ["power", "thriller"], text: "{currency}{anomaly}。{target.slot}被推到风口上，所有人都在看ta怎么接。" },
   { id: "world-03", kind: "world", packs: ["power", "thriller"], text: "因为{currency}{anomaly}，{target.slot}原本的打算落了空，只能临时改道。" },
 
-  { id: "evt-01", kind: "event", packs: ["power", "thriller"], text: "{b.slot}突然找上门，要{a.slot}立刻放下手里的事去处理一桩急事——那件事正好踩着{a.slot}的底线。" },
-  { id: "evt-02", kind: "event", packs: ["power", "thriller"], text: "{b.slot}当众提起一件{a.slot}极力想压下去的旧事，场面一下子僵住。" },
-  { id: "evt-03", kind: "event", packs: ["power", "thriller"], text: "一场意外搅乱了{a.slot}原本的安排，向来{a.short}的ta第一次在人前失态。" },
-  { id: "evt-04", kind: "event", packs: ["power", "thriller"], text: "{chip}不见了。{a.slot}停下所有事，只问了一句：最后一个碰过它的人是谁。" },
-  { id: "evt-05", kind: "event", packs: ["power", "thriller"], text: "有人把{chip}放到了不该出现的地方。{a.slot}一眼认出那不是自己放的。" },
-  { id: "evt-06", kind: "event", packs: ["power", "thriller"], text: "{b.slot}送来一句话：让你别管。{a.slot}听完只笑了一下，反而决定要管。" },
+  { id: "evt-01", kind: "event", packs: ["power", "thriller"], text: "{b.slot}突然找上门，要{a.slot}放下手里的事去应对一桩急事——那件事正好碰着{a.slot}的底线。" },
+  { id: "evt-02", kind: "event", packs: ["power", "thriller"], text: "{b.slot}在众人面前随口提起一件{a.slot}不愿多谈的旧事，场面一时静了下来。" },
+  { id: "evt-03", kind: "event", packs: ["power", "thriller"], text: "一场意外搅乱了{a.slot}原本的安排，向来{a.short}的ta难得露出一丝急色。" },
+  { id: "evt-04", kind: "event", packs: ["power", "thriller"], text: "围绕{chip}的归属或去向突然生变，{a.slot}放下手头的事，第一时间去打听缘由。" },
+  { id: "evt-05", kind: "event", packs: ["power", "thriller"], text: "原本说好的安排临时改了口风，{a.slot}察觉背后另有推手，决定先按兵不动。" },
+  { id: "evt-06", kind: "event", packs: ["power", "thriller"], text: "{b.slot}捎来一句劝告，让{a.slot}别插手眼前的风波；{a.slot}听完只笑了一下，反倒动了心思。" },
 ];
 
 /** 默认（高危/权谋）资源的异常状态 */
@@ -239,14 +246,18 @@ export interface Sketch {
   };
 }
 
-/** 一次抽齐开场 / 隐线 / 世界状态 / 两条事件，供角色卡与提示词直接使用 */
+/** 暗线抽中概率：约 60% 提供一条关系张力参考，40% 留白让大模型按世界观自然生长人物关系 */
+export const SECRET_INCLUDE_PROB = 0.6;
+
+/** 一次抽齐开场 / 可选关系张力 / 世界状态 / 两条事件，供角色卡与提示词直接使用 */
 export function renderSketch(
   draw: SessionDraw,
   seed = draw.seed,
   skeletonCounts?: Record<string, number>,
 ): Sketch {
   const opening = renderSkeleton(draw, "opening", seed, skeletonCounts);
-  const secret = renderSkeleton(draw, "secret", `${seed}:s`, skeletonCounts);
+  const includeSecret = deriveRng(seed, "secret:roll").next() < SECRET_INCLUDE_PROB;
+  const secret = includeSecret ? renderSkeleton(draw, "secret", `${seed}:s`, skeletonCounts) : null;
   const worldState = renderSkeleton(draw, "world", `${seed}:w`, skeletonCounts);
 
   const rng = deriveRng(seed, "skeleton:events");
@@ -274,9 +285,9 @@ export function renderSketch(
 
   return {
     opening: opening.text,
-    secret: secret.text,
+    secret: secret?.text ?? "",
     worldState: worldState.text,
     events: [renderById(first), renderById(second)],
-    ids: { opening: opening.id, secret: secret.id, world: worldState.id, events: [first, second] },
+    ids: { opening: opening.id, secret: secret?.id ?? "", world: worldState.id, events: [first, second] },
   };
 }

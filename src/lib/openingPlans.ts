@@ -53,7 +53,7 @@ export interface OpeningFlavorTag {
   excludes?: readonly string[];
 }
 
-export type RomanceWeightId = "main" | "parallel" | "accent";
+export type RomanceWeightId = "main" | "accent" | "none";
 
 export interface RomanceWeightOption {
   id: RomanceWeightId;
@@ -65,17 +65,17 @@ export const ROMANCE_WEIGHT_OPTIONS: readonly RomanceWeightOption[] = [
   {
     id: "main",
     label: "主线",
-    hint: "感情推进与关系拉扯是全篇核心，原题材场景作为人物相识与互动的舞台。",
-  },
-  {
-    id: "parallel",
-    label: "并行",
-    hint: "题材主线与感情线双线并进，彼此牵动，关系变化和处境推进相互照应。",
+    hint: "感情推进与关系拉扯和题材主线紧密交织，作为全篇核心看点展开。",
   },
   {
     id: "accent",
     label: "点缀",
     hint: "以原题材自身节奏为主，感情线作为克制的牵挂与亮点，不抢主线戏份。",
+  },
+  {
+    id: "none",
+    label: "无感情线",
+    hint: "专注原题材主线与主角自身成长，不安排恋爱线或固定感情绑定。",
   },
 ];
 
@@ -86,59 +86,52 @@ export function getRomanceWeightOption(id: RomanceWeightId | null | undefined): 
 
 export interface TopicOpeningPlanConfig {
   scenes: readonly OpeningScenePlan[];
+  /** 雷点排除项（默认全不选 = 全部留在随机池；选中的项严格避开） */
   flavors: readonly OpeningFlavorTag[];
   maxFlavors: number;
-  /** 非纯情感女频题材的感情线比重（单选：主线 / 并行 / 点缀） */
+  /** 非纯情感女频题材的感情线比重（默认主线，可选点缀 / 无感情线） */
   romanceWeights?: readonly RomanceWeightOption[];
   /** 该题材默认的感情线比重 */
   defaultRomanceWeight?: RomanceWeightId;
 }
 
-export const DEFAULT_MAX_FLAVORS = 3;
+export const DEFAULT_MAX_FLAVORS = 5;
 
-/* ===================== 情感 / 婚恋：共用口味标签（多选） =====================
- * 口味只描述「两人之间的关系走向」，不规定对方的性格与对主角的态度，留给 AI 按人物自然生长。
+/* ===================== 女频共用感情避雷项（多选排除） =====================
+ * 尽量保持开局随机性：差异不大的相处动态（如暗恋、冤家等）全部留在随机池自然生长，
+ * 只把差异化大、容易踩雷的维度单独做成避雷项；选了就排除，不选就默认进池。
  */
 
-export const ROMANCE_FLAVORS: readonly OpeningFlavorTag[] = [
+export const ROMANCE_AVOIDS: readonly OpeningFlavorTag[] = [
   {
-    id: "mutual-crush",
-    label: "双向暗恋",
-    hint: "两人各自在意，又都没有说破，靠细节试探，进退之间留着余地。",
+    id: "no-older",
+    label: "年上",
+    hint: "避开明显年长、辈分更高或上位者压制定位的感情对象，关系偏向平辈或同龄互动。",
   },
   {
-    id: "bickering",
-    label: "欢喜冤家",
-    hint: "一见面就容易较劲拌嘴，在摩擦里慢慢看清彼此的长处与软处。",
+    id: "no-younger",
+    label: "年下",
+    hint: "避开年纪明显更小或年下弟系定位的感情对象。",
   },
   {
-    id: "marriage-first",
+    id: "no-marriage-first",
     label: "先婚后爱",
-    hint: "名分先由婚约、协议或现实安排定下，感情在共同生活里后来才慢慢长出来。",
+    hint: "避开婚约、协议婚姻、联姻或先定名分再培养感情的开局与走向。",
   },
   {
-    id: "reunion",
+    id: "no-reunion",
     label: "破镜重圆",
-    hint: "两人有过一段没收好尾的过去，再见时旧事与眼下的处境交织在一起。",
+    hint: "避开前任重逢、旧情复燃或回头草桥段，感情从当下的新关系展开。",
   },
   {
-    id: "older-care",
-    label: "年上恋人",
-    hint: "对方年长或阅历更深，关系里多一层照应与分寸，也多一层年龄与身份上的顾虑。",
-    excludes: ["younger-bold"],
-  },
-  {
-    id: "younger-bold",
-    label: "年下恋人",
-    hint: "对方年纪更小，带来更直接的热情或更少的顾虑，也让主角面对年龄差带来的犹豫。",
-    excludes: ["older-care"],
-  },
-  {
-    id: "multi-spark",
+    id: "no-multi-spark",
     label: "多人修罗场",
-    hint: "不止一位人物对主角有好感，关系在几条线之间牵动，选择权在主角手里。",
+    hint: "避开多名角色同时倾慕主角或争风吃醋的修罗场拉扯，保持干净的单一感情焦点。",
   },
 ];
+
+/** 兼容旧引用别名 */
+export const ROMANCE_FLAVORS: readonly OpeningFlavorTag[] = ROMANCE_AVOIDS;
 
 /* ===================== 情感 / 婚恋 · 现代（6 个生活圈 / 人生阶段） ===================== */
 
@@ -990,23 +983,23 @@ const TOPIC_OPENING_PLANS: Readonly<Record<string, Readonly<Partial<Record<strin
   "female-romance": {
     modern: {
       scenes: ROMANCE_MODERN_SCENES,
-      flavors: ROMANCE_FLAVORS,
-      maxFlavors: DEFAULT_MAX_FLAVORS,
+      flavors: ROMANCE_AVOIDS,
+      maxFlavors: ROMANCE_AVOIDS.length,
     },
     ancient: {
       scenes: ROMANCE_ANCIENT_SCENES,
-      flavors: ROMANCE_FLAVORS,
-      maxFlavors: DEFAULT_MAX_FLAVORS,
+      flavors: ROMANCE_AVOIDS,
+      maxFlavors: ROMANCE_AVOIDS.length,
     },
     cultivation: {
       scenes: ROMANCE_CULTIVATION_SCENES,
-      flavors: ROMANCE_FLAVORS,
-      maxFlavors: DEFAULT_MAX_FLAVORS,
+      flavors: ROMANCE_AVOIDS,
+      maxFlavors: ROMANCE_AVOIDS.length,
     },
   },
 };
 
-/* ===================== 女频共用感情线层（复用 ROMANCE_FLAVORS，不另建词库） ===================== */
+/* ===================== 女频共用感情线层（默认主线 + 复用 ROMANCE_AVOIDS 避雷池） ===================== */
 
 interface FemaleRomanceLayerRule {
   defaultWeight: RomanceWeightId;
@@ -1015,54 +1008,36 @@ interface FemaleRomanceLayerRule {
 }
 
 const FEMALE_TOPIC_ROMANCE_RULES: Readonly<Record<string, FemaleRomanceLayerRule>> = {
-  "female-palace": {
-    defaultWeight: "parallel",
-    flavorIds: ["marriage-first", "bickering", "reunion", "older-care", "multi-spark"],
-  },
-  "female-era": {
-    defaultWeight: "parallel",
-    flavorIds: ["marriage-first", "bickering", "mutual-crush", "reunion", "older-care"],
-  },
-  "female-entertainment": {
-    defaultWeight: "parallel",
-    flavorIds: ["mutual-crush", "bickering", "reunion", "older-care", "younger-bold", "multi-spark"],
-  },
-  "female-career": {
-    defaultWeight: "parallel",
-    flavorIds: ["bickering", "mutual-crush", "reunion", "older-care", "younger-bold"],
-  },
-  "female-daily": {
-    defaultWeight: "accent",
-    flavorIds: ["mutual-crush", "bickering", "reunion", "older-care", "younger-bold"],
-  },
-  "female-change": {
-    defaultWeight: "accent",
-    flavorIds: ["mutual-crush", "reunion", "older-care", "younger-bold", "marriage-first"],
-  },
-  // 通用题材（从女频入口进入时生效）
-  "all-rebirth": { defaultWeight: "parallel" },
-  "all-transmigration": { defaultWeight: "parallel" },
-  "all-system": { defaultWeight: "parallel" },
-  "all-business": { defaultWeight: "parallel" },
-  "all-folklore": { defaultWeight: "accent" },
-  "all-apocalypse": { defaultWeight: "accent", excludeFlavorIds: ["marriage-first"] },
-  "all-infinite": { defaultWeight: "accent", excludeFlavorIds: ["marriage-first"] },
-  "all-rules": { defaultWeight: "accent", excludeFlavorIds: ["marriage-first"] },
+  "female-palace": { defaultWeight: "main" },
+  "female-era": { defaultWeight: "main" },
+  "female-entertainment": { defaultWeight: "main" },
+  "female-career": { defaultWeight: "main" },
+  "female-daily": { defaultWeight: "main" },
+  "female-change": { defaultWeight: "main" },
+  // 通用题材（从女频入口进入时生效，默认感情为主线，可切点缀或无感情线）
+  "all-rebirth": { defaultWeight: "main" },
+  "all-transmigration": { defaultWeight: "main" },
+  "all-system": { defaultWeight: "main" },
+  "all-business": { defaultWeight: "main" },
+  "all-folklore": { defaultWeight: "main" },
+  "all-apocalypse": { defaultWeight: "main", excludeFlavorIds: ["no-marriage-first"] },
+  "all-infinite": { defaultWeight: "main", excludeFlavorIds: ["no-marriage-first"] },
+  "all-rules": { defaultWeight: "main", excludeFlavorIds: ["no-marriage-first"] },
 };
 
 function buildFemaleRomanceLayerConfig(rule: FemaleRomanceLayerRule): TopicOpeningPlanConfig {
-  let flavors: readonly OpeningFlavorTag[] = ROMANCE_FLAVORS;
+  let flavors: readonly OpeningFlavorTag[] = ROMANCE_AVOIDS;
   if (rule.flavorIds?.length) {
     const allowed = new Set(rule.flavorIds);
-    flavors = ROMANCE_FLAVORS.filter((f) => allowed.has(f.id));
+    flavors = ROMANCE_AVOIDS.filter((f) => allowed.has(f.id));
   } else if (rule.excludeFlavorIds?.length) {
     const blocked = new Set(rule.excludeFlavorIds);
-    flavors = ROMANCE_FLAVORS.filter((f) => !blocked.has(f.id));
+    flavors = ROMANCE_AVOIDS.filter((f) => !blocked.has(f.id));
   }
   return {
     scenes: [],
     flavors,
-    maxFlavors: DEFAULT_MAX_FLAVORS,
+    maxFlavors: flavors.length,
     romanceWeights: ROMANCE_WEIGHT_OPTIONS,
     defaultRomanceWeight: rule.defaultWeight,
   };
@@ -1080,7 +1055,7 @@ export function getOpeningPlanConfig(
   const isFemaleOwned = topicId.startsWith("female-") && topicId !== "female-romance";
   const isGeneralInFemale = topicId.startsWith("all-") && audience === "female";
   if (isFemaleOwned || isGeneralInFemale) {
-    const rule = FEMALE_TOPIC_ROMANCE_RULES[topicId] ?? { defaultWeight: "parallel" as const };
+    const rule = FEMALE_TOPIC_ROMANCE_RULES[topicId] ?? { defaultWeight: "main" as const };
     return buildFemaleRomanceLayerConfig(rule);
   }
   return null;
@@ -1172,7 +1147,7 @@ export function pickScenePlanWithCooldown(
 /** 拼出写入系统提示的【开局规划】/【感情线规划】块 */
 export function formatOpeningPlanPrompt(
   scenePlan: OpeningScenePlan | null | undefined,
-  flavorTags: readonly OpeningFlavorTag[],
+  avoidTags: readonly OpeningFlavorTag[],
   romanceWeight?: RomanceWeightOption | null,
 ): string {
   const lines: string[] = [];
@@ -1182,19 +1157,34 @@ export function formatOpeningPlanPrompt(
       lines.push(`- 质感侧重：${scenePlan.proseTint}`);
     }
   }
+  if (romanceWeight?.id === "none") {
+    lines.push(`- 感情线比重：${romanceWeight.label}（${romanceWeight.hint}）`);
+    return `【感情线规划】\n${lines.join("\n")}`;
+  }
   if (romanceWeight) {
     lines.push(`- 感情线比重：${romanceWeight.label}（${romanceWeight.hint}）`);
   }
-  if (flavorTags.length > 0) {
-    lines.push(`- 关系口味：${flavorTags.map((f) => f.label).join(" + ")}`);
-    for (const f of flavorTags) {
-      lines.push(`  · ${f.label}：${f.hint}`);
+  const hasRomanceContext = Boolean(scenePlan || romanceWeight || avoidTags.length > 0);
+  if (hasRomanceContext) {
+    const avoidsMultiSpark = avoidTags.some((f) => f.id === "no-multi-spark");
+    if (!avoidsMultiSpark) {
+      lines.push(
+        "- 情感归宿：主角的最终感情归宿偏向一对一专一发展；剧情中仍可自然出现他人倾慕或轻微修罗场张力，但情感落点清晰。",
+      );
+    }
+    if (avoidTags.length > 0) {
+      lines.push(`- 避雷排除（以下设定请全程避开，不要在剧情或人物关系中安排）：${avoidTags.map((f) => f.label).join("、")}`);
+      for (const f of avoidTags) {
+        lines.push(`  · 避开「${f.label}」：${f.hint}`);
+      }
+    } else {
+      lines.push("- 关系走向：未设特别避雷，年龄差、初遇或旧识等互动张力随人物性格与处境自然生长，保持随机新鲜感。");
     }
   }
   if (lines.length === 0) return "";
   const header = scenePlan
-    ? "【开局规划】本次故事的场景圈层与情感口味如下，第一幕与人物塑造请自然贴合这些方向展开："
-    : "【感情线规划】本故事包含自然生长的感情线，比重与关系走向如下，请在推进题材主线的同时自然融入人物互动：";
+    ? "【开局规划】本次故事的场景圈层与情感避雷边界如下，第一幕与人物塑造请自然贴合："
+    : "【感情线规划】本故事包含自然生长的感情线，比重与避雷边界如下，请在推进题材主线的同时自然融入人物互动：";
   return `${header}\n${lines.join("\n")}`;
 }
 
@@ -1219,17 +1209,47 @@ export function applySceneStageFocus<
   };
 }
 
-/** 给配角合成器（StoryCardContext）用的简洁摘要，确保配角年龄感与关系张力贴合所选规划 */
+const ANCIENT_EVERYDAY_STAGE_FOCUS: SceneStageFocus = {
+  label: "古代市井小城",
+  currency: "生计与邻里人情",
+  pressures: [
+    "时令收成与货源行情随节气起伏",
+    "街坊邻里口碑传得快，做事讲究实在",
+    "手头银钱与人手总要精打细算",
+    "小本营生经不起大意，凡事得稳着来",
+  ],
+  chips: ["一处临街铺面或清静小院", "一套拿手的手艺或方子", "几位信得过的老主顾与乡邻"],
+};
+
+/** 古代轻松日常 / 古代经营落到 zhaidou 舞台时，覆盖为中性市井烟火气质，避免带出宅斗压力词 */
+export function applyNeutralStageFocusForTopic<
+  T extends { stage: { id: string; label: string; currency: string; pressures: string[]; chips: string[] } },
+>(draw: T, topicId: string | null | undefined): T {
+  if (draw.stage.id !== "zhaidou") return draw;
+  if (topicId !== "female-daily" && topicId !== "all-business") return draw;
+  return {
+    ...draw,
+    stage: {
+      ...draw.stage,
+      label: ANCIENT_EVERYDAY_STAGE_FOCUS.label ?? draw.stage.label,
+      currency: ANCIENT_EVERYDAY_STAGE_FOCUS.currency,
+      pressures: [...ANCIENT_EVERYDAY_STAGE_FOCUS.pressures],
+      chips: [...ANCIENT_EVERYDAY_STAGE_FOCUS.chips],
+    },
+  };
+}
+
+/** 给配角合成器（StoryCardContext）用的简洁摘要，确保配角年龄感与避雷边界贴合所选规划 */
 export function summarizeOpeningPlanForCast(
   scenePlan: OpeningScenePlan | null | undefined,
-  flavorTags: readonly OpeningFlavorTag[],
+  avoidTags: readonly OpeningFlavorTag[],
   romanceWeight?: RomanceWeightOption | null,
 ): string {
   const parts: string[] = [];
   if (scenePlan) parts.push(`场景方向「${scenePlan.label}」：${scenePlan.hint}`);
   if (romanceWeight) parts.push(`感情线比重「${romanceWeight.label}」：${romanceWeight.hint}`);
-  if (flavorTags.length > 0) {
-    parts.push(`关系口味「${flavorTags.map((f) => f.label).join("、")}」：${flavorTags.map((f) => f.hint).join(" ")}`);
+  if (romanceWeight?.id !== "none" && avoidTags.length > 0) {
+    parts.push(`避雷排除「${avoidTags.map((f) => f.label).join("、")}」：${avoidTags.map((f) => f.hint).join(" ")}`);
   }
   return parts.join("；");
 }

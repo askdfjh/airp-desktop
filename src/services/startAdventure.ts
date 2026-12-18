@@ -49,6 +49,7 @@ import {
   getOpeningScenePlan,
   getRomanceWeightOption,
   pickScenePlanWithCooldown,
+  applyNeutralStageFocusForTopic,
   applySceneStageFocus,
   sanitizeFlavorsForScene,
   summarizeOpeningPlanForCast,
@@ -79,6 +80,8 @@ export interface StartAdventureOptions {
   playerName?: string;
   /** 名字是系统骰子生成的：只做称呼，不能反过来决定主角性别 */
   playerNameIsGenerated?: boolean;
+  /** 用户显式指定的主角性别；null/undefined 表示跟随频道或随机 */
+  protagonistGender?: "male" | "female" | null;
   /** 开局场景；"random" = 从当前题材的开局池随机，"ai" = AI 即兴 */
   scenarioId?: string | "random" | "ai";
   /** 新故事页预览过的抽取结果（"随便来一个"时使用），避免预览与真正生成不一致 */
@@ -168,21 +171,22 @@ export async function startAdventure(opts: StartAdventureOptions): Promise<strin
 
   const selectedTropeId = useUIStore.getState().selectedTropeId;
 
-  // 开局规划（情感版：场景单选 + 口味多选；其余女频题材：感情线比重 + 口味多选）
+  // 开局规划（情感版：场景单选 + 避雷排除；其余女频题材：感情线比重 + 避雷排除）
   const effectiveAudience = selectedAudience ?? audienceFilter;
   const planConfig = topic ? getOpeningPlanConfig(topic.id, foundation.id, effectiveAudience) : null;
   const requestedScenePlan = planConfig && opts.openingSceneId
     ? getOpeningScenePlan(topic?.id, foundation.id, opts.openingSceneId, effectiveAudience)
     : null;
-  const cleanFlavorIds = planConfig
-    ? sanitizeFlavorsForScene(opts.openingFlavorIds ?? [], requestedScenePlan, planConfig.flavors)
-    : [];
-  const activeFlavorTags = planConfig
-    ? getOpeningFlavorTags(topic?.id, foundation.id, cleanFlavorIds, effectiveAudience)
-    : [];
   const activeRomanceWeight = planConfig?.romanceWeights?.length
     ? getRomanceWeightOption(opts.openingRomanceWeight ?? planConfig.defaultRomanceWeight)
     : null;
+  const isNoRomance = activeRomanceWeight?.id === "none";
+  const cleanFlavorIds = planConfig && !isNoRomance
+    ? sanitizeFlavorsForScene(opts.openingFlavorIds ?? [], requestedScenePlan, planConfig.flavors)
+    : [];
+  const activeFlavorTags = planConfig && !isNoRomance
+    ? getOpeningFlavorTags(topic?.id, foundation.id, cleanFlavorIds, effectiveAudience)
+    : [];
   const activeScenePlan =
     requestedScenePlan ??
     (planConfig && planConfig.scenes.length > 0 && (scenarioId === "ai" || scenarioId === "ai-random" || !scenarioId)
@@ -254,10 +258,16 @@ export async function startAdventure(opts: StartAdventureOptions): Promise<strin
   // 热梗/题材提示：经典模式用 uiStore 里记下的题材名与热梗 id；
   // 快速开始页在调用前写入同样的字段，两条入口共用同一份提示词
 
+  // 主角性别：用户显式选择（男主/女主）优先于频道推断
+  const explicitProtagonistGender: WorldAudience | null =
+    opts.protagonistGender === "male" || opts.protagonistGender === "female"
+      ? opts.protagonistGender
+      : null;
+  const protagonistAudience: WorldAudience | null = explicitProtagonistGender ?? selectedAudience;
   // 主角名：输入框 > 所选角色名 > 兜底。
   // 名字只做称呼；频道与性别已写在提示词里，不能因为名字气质反向改性别。
   const typedPlayerName = (opts.playerName || "").trim();
-  const playerName = typedPlayerName || characterName || defaultPlayerNameForAudience(selectedAudience);
+  const playerName = typedPlayerName || characterName || defaultPlayerNameForAudience(protagonistAudience);
   // 允许无角色/无场景/无模式直接开始：未选时用空 systemPrompt
   const isAIOpening = scenarioId === "ai-random";
   const hasFullSetup = characterId && scenarioId && mode;
@@ -266,7 +276,7 @@ export async function startAdventure(opts: StartAdventureOptions): Promise<strin
   const protagonistPrompt = buildProtagonistPrompt({
     playerName,
     typedName: !!typedPlayerName && !opts.playerNameIsGenerated,
-    audience: selectedAudience,
+    audience: protagonistAudience,
     characterBound: !!characterId && !!characterName,
     characterProfile,
     generatedName: !!opts.playerNameIsGenerated && !characterName,
@@ -316,17 +326,21 @@ export async function startAdventure(opts: StartAdventureOptions): Promise<strin
   const effectiveBriefCastPack =
     activeRomanceWeight?.id === "main"
       ? "romance"
-      : (castPackOverride ?? opts.draw?.castPack ?? null);
+      : activeRomanceWeight?.id === "none"
+        ? (castPackOverride === "romance" ? null : (castPackOverride ?? opts.draw?.castPack ?? null))
+        : (castPackOverride ?? opts.draw?.castPack ?? null);
   const openingBrief = isAIOpening
     ? buildOpeningBrief({
         worldBaseId: foundation.id,
-        audience: selectedAudience ?? randomAudience(),
+        audience: selectedAudience ?? null,
         cooldown: openingCooldown,
         sub: activeScenePlan ? undefined : openingSub,
         topicId: topic?.id ?? null,
         stageId: activeScenePlan?.stageId ?? opts.draw?.stage.id ?? null,
         scenePool: activeScenePlan?.briefPool ?? null,
         castPack: effectiveBriefCastPack,
+        romanceWeight: activeRomanceWeight?.id ?? null,
+        avoidIds: cleanFlavorIds,
       })
     : null;
   const openingPlanPrompt = formatOpeningPlanPrompt(activeScenePlan, activeFlavorTags, activeRomanceWeight);
@@ -411,23 +425,30 @@ export async function startAdventure(opts: StartAdventureOptions): Promise<strin
       base: foundation.id,
       bookId: resolvedScopeBookId,
       subStages: openingSub?.stages,
+      audience: effectiveAudience,
     });
   const rawSessionDraw =
     isRandomPreviewStart && opts.draw
-      ? opts.draw
+      ? explicitProtagonistGender && opts.draw.protagonistGender !== explicitProtagonistGender
+        ? { ...opts.draw, protagonistGender: explicitProtagonistGender }
+        : opts.draw
       : resolveSessionDraw({
           worldBaseId: castWorldBaseId,
           audience: effectiveAudience,
+          customGender: explicitProtagonistGender ?? undefined,
           genericOnly: castGenericOnly,
           draw: opts.draw,
           preferredStages,
           castPack: castPackOverride,
           romanceWeight: activeRomanceWeight?.id,
+          avoidIds: cleanFlavorIds,
           // 非随机预览路径（用户定向选题材/规则书开局）不额外抽随机机制，避免后台 NPC 卡与主线割裂
           disableMechanics: !opts.draw,
         });
-  // 场景专属舞台气质：如古代市井 / 书院不再沿用宅斗舞台的嫡庶、名声压力
-  const sessionDraw = applySceneStageFocus(rawSessionDraw, activeScenePlan);
+  // 场景专属舞台气质：如古代市井 / 书院不再沿用宅斗舞台的嫡庶、名声压力；古代日常/经营同理隔离宅斗压力
+  const sessionDraw = activeScenePlan
+    ? applySceneStageFocus(rawSessionDraw, activeScenePlan)
+    : applyNeutralStageFocusForTopic(rawSessionDraw, topic?.id);
   const initialStageState = seedStageState(sessionDraw);
   // 自动匹配时 stylePresetId 保持为 null，发送链路会结合 stageState + genre + worldBase 动态解析预设与【题材文风】；
   // 这样后续切换预设或设成「文风空白」不会在 systemPrompt 里留下删不掉的旧文风。
@@ -504,6 +525,7 @@ export async function startAdventure(opts: StartAdventureOptions): Promise<strin
   if (openingBrief?.situation) picksToRecord.push({ kind: "situation", value: openingBrief.situation });
   if (openingBrief?.incident) picksToRecord.push({ kind: "incident", value: openingBrief.incident });
   if (openingBrief?.relation) picksToRecord.push({ kind: "relation", value: openingBrief.relation });
+  if (openingBrief?.plotGene?.id) picksToRecord.push({ kind: "plotGene", value: openingBrief.plotGene.id });
   if (picksToRecord.length > 0) recordOpeningPicks(picksToRecord);
   // 抽到的舞台落成会话级局势/氛围：后续每轮由锚点注入
   try {
@@ -551,7 +573,7 @@ export async function startAdventure(opts: StartAdventureOptions): Promise<strin
   ui.setPendingHeroIntro({
     sessionId: session.id,
     name: playerName,
-    genderLabel: selectedAudience === "female" ? "女主" : selectedAudience === "male" ? "男主" : "主角",
+    genderLabel: protagonistAudience === "female" ? "女主" : protagonistAudience === "male" ? "男主" : "主角",
     worldLabel: foundation.label,
     genreLabel: topic?.label ?? sessionDraw.stage.label ?? selectedPresetWorld?.name ?? selectedBook?.name ?? "新故事",
     perspectiveLabel: mode === "player" ? "亲历视角" : "小说视角",
@@ -619,10 +641,12 @@ export async function startAdventure(opts: StartAdventureOptions): Promise<strin
     genericOnly: castGenericOnly,
     // 频道决定抽取池：女频题材即使页面上选的是「全部」，也按题材自身频道抽
     audience: effectiveAudience,
+    customGender: explicitProtagonistGender ?? undefined,
     draw: sessionDraw,
     preferredStages: isRandomPreviewStart ? [sessionDraw.stage.id] : preferredStages,
     castPack: isRandomPreviewStart ? sessionDraw.castPack : castPackOverride,
     romanceWeight: isRandomPreviewStart ? sessionDraw.romanceWeight : activeRomanceWeight?.id,
+    avoidIds: isRandomPreviewStart ? undefined : cleanFlavorIds,
     disableMechanics: !opts.draw,
     onPersisted: ({ drafts, draw }) => {
       const ss = useSessionStore.getState();

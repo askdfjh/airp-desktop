@@ -61,12 +61,20 @@ test("同 seed 渲染结果一致", () => {
   assert.deepEqual(renderSketch(draw, "det-1"), renderSketch(draw, "det-1"));
 });
 
-test("整份手稿字段齐全，事件两条且不重复", () => {
-  for (let i = 0; i < 30; i++) {
+test("整份手稿字段齐全，暗线按概率留白，事件两条且不重复", () => {
+  let withSecret = 0;
+  let blankSecret = 0;
+  for (let i = 0; i < 40; i++) {
     const draw = drawSession({ seed: `sketch-${i}` });
     const sketch = renderSketch(draw);
     assert.ok(sketch.opening.length > 10);
-    assert.ok(sketch.secret.length > 10);
+    if (sketch.secret) {
+      assert.ok(sketch.secret.length > 10);
+      withSecret++;
+    } else {
+      assert.equal(sketch.ids.secret, "");
+      blankSecret++;
+    }
     assert.ok(sketch.worldState.length > 10);
     assert.equal(sketch.events.length, 2);
     assert.notEqual(sketch.events[0], sketch.events[1]);
@@ -74,6 +82,7 @@ test("整份手稿字段齐全，事件两条且不重复", () => {
       assert.ok(!/[{}]/.test(text), `残留占位符：${text}`);
     }
   }
+  assert.ok(withSecret > 10 && blankSecret > 5, `暗线应兼顾参考与留白：有暗线 ${withSecret} / 留白 ${blankSecret}`);
 });
 
 test("机制模板只会在有机制的局里出现", () => {

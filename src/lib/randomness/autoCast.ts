@@ -7,7 +7,7 @@ import type { CardDraft, StoryCardContext } from "./cardPrompt.ts";
 import { drawSession, type CastPackId, type RomanceWeight, type SessionDraw } from "./draw.ts";
 import { generateAndPersistCast } from "./castWiring.ts";
 import { stagesForBase, genericStagesForBase } from "./baseStages.ts";
-import { stageFitsChannel, type Audience } from "./audience.ts";
+import { stageFitsChannel, type Audience, type ProtagonistGender } from "./audience.ts";
 import { loadDrawHistory, recordDraw } from "./drawHistoryStore.ts";
 import { renderSketch } from "./skeleton.ts";
 
@@ -43,11 +43,14 @@ function pickStage(
 export function resolveSessionDraw(params: {
   worldBaseId: string;
   audience?: Audience;
+  /** 用户显式指定的主角性别，优先于频道默认性别 */
+  customGender?: ProtagonistGender;
   genericOnly?: boolean;
   draw?: SessionDraw;
   preferredStages?: readonly string[];
   castPack?: CastPackId;
   romanceWeight?: RomanceWeight;
+  avoidIds?: readonly string[];
   /** 禁用随机机制（用户定向选题材/规则书开局时，避免后台 NPC 卡擅自塞入主线未启用的机制） */
   disableMechanics?: boolean;
 }): SessionDraw {
@@ -61,6 +64,8 @@ export function resolveSessionDraw(params: {
   const packOk = !expectedPack || (params.draw ? params.draw.castPack === expectedPack : false);
   const romanceOk =
     !params.romanceWeight || (params.draw ? params.draw.romanceWeight === params.romanceWeight : false);
+  const genderOk =
+    !params.customGender || (params.draw ? params.draw.protagonistGender === params.customGender : false);
   // 跨底座题材（如规则怪谈/民俗/末世挂在 modern 底座下）时，preferredStages 本身即显式白名单，
   // 命中 preferredStages 即允许复用已抽结果，不再被原底座的默认舞台池误拒。
   const baseOrScopeOk =
@@ -68,7 +73,7 @@ export function resolveSessionDraw(params: {
     (hasPreferred
       ? preferredOk
       : params.draw.stage.base === params.worldBaseId || allowed.includes(params.draw.stage.id));
-  if (params.draw && preferredOk && packOk && romanceOk && baseOrScopeOk) {
+  if (params.draw && preferredOk && packOk && romanceOk && genderOk && baseOrScopeOk) {
     return params.draw;
   }
   const history = loadDrawHistory();
@@ -77,7 +82,9 @@ export function resolveSessionDraw(params: {
     stageId: picked.stageId,
     castPack: params.castPack,
     romanceWeight: params.romanceWeight,
+    avoidIds: params.avoidIds,
     channel: picked.channel,
+    customGender: params.customGender,
     disableMechanics: params.disableMechanics,
     history,
   });
@@ -103,6 +110,8 @@ export async function autoGenerateCast(params: {
   context?: StoryCardContext;
   /** 用户在「全部 / 男频 / 女频」里选的频道：决定舞台、机制、基因与主角性别 */
   audience?: Audience;
+  /** 用户显式指定的主角性别，优先于频道默认性别 */
+  customGender?: ProtagonistGender;
   /**
    * 已抽好的一次结果（新故事页预览后点开始）。
    * 传入时不再重抽，保证用户看到的预览与真正生成的角色一致；
@@ -113,6 +122,8 @@ export async function autoGenerateCast(params: {
   castPack?: CastPackId;
   /** 可选：女频共用感情线比重 */
   romanceWeight?: RomanceWeight;
+  /** 可选：女频避雷项 id */
+  avoidIds?: readonly string[];
   /** 本局收敛后的舞台白名单（跨底座题材透传给 resolveSessionDraw，避免复用已抽签时被误拒重抽） */
   preferredStages?: readonly string[];
   /** 禁用随机机制（定向选题材/规则书开局时透传，避免万一回退重抽又带出随机机制） */
@@ -130,17 +141,23 @@ export async function autoGenerateCast(params: {
   const draw = resolveSessionDraw({
     worldBaseId: params.worldBaseId,
     audience: params.audience,
+    customGender: params.customGender,
     genericOnly: params.genericOnly,
     draw: params.draw,
     preferredStages: params.preferredStages,
     castPack: params.castPack,
     romanceWeight: params.romanceWeight,
+    avoidIds: params.avoidIds,
     disableMechanics: params.disableMechanics,
   });
   const history = loadDrawHistory();
   const sketch = renderSketch(draw, draw.seed, history.skeletonCounts);
   // 抽取与命中的暗线/状态骨架一并记进冷却窗口，避免下局重复同一套
-  recordDraw(draw, [`skel:${sketch.ids.secret}`, `skel:${sketch.ids.world}`]);
+  const skelTags = [
+    ...(sketch.ids.secret ? [`skel:${sketch.ids.secret}`] : []),
+    `skel:${sketch.ids.world}`,
+  ];
+  recordDraw(draw, skelTags);
 
   const result = await generateAndPersistCast({
     draw,

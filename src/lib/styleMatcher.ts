@@ -71,6 +71,8 @@ export interface AutoStyleInput {
   worldBaseId?: string | null;
   stageId?: string | null;
   castPack?: CastPackId | null;
+  /** 频道标识（男频 / 女频 / 全频道），用于启用女频专属氛围感写作层 */
+  audience?: "all" | "male" | "female" | null;
   mode?: "player" | "novel" | "custom" | null;
   /** 保留向后兼容字段，不再因第二人称强制切到 player-control */
   systemPrompt?: string | null;
@@ -329,4 +331,74 @@ export function resolveAutoStyleForSession(session: {
     genre: session.genre,
     systemPrompt: session.systemPrompt,
   });
+}
+
+const FEMALE_GENRE_RE = /情感|婚恋|宫斗|宅斗|宫廷|娱乐圈|年代|反内耗|改命|女频|古言|甜宠|先婚后爱|破镜/;
+const FEMALE_PROMPT_RE = /【感情线规划】|【开局规划】|主角性别：女|女主角/;
+
+/** 判断当前故事是否处于女频语境（显式男频/男频题材始终返回 false；旧存档支持按 systemPrompt 轻兜底） */
+export function isFemaleChannelContext(input: AutoStyleInput): boolean {
+  const topic = input.topicSchemeId ?? "";
+  if (input.audience === "male" || topic.startsWith("male-")) return false;
+  if (input.audience === "female" || topic.startsWith("female-")) return true;
+  if (input.castPack === "romance") return true;
+  const genre = (input.genre ?? "").trim();
+  if (FEMALE_GENRE_RE.test(genre)) return true;
+  if (!input.audience && input.systemPrompt && FEMALE_PROMPT_RE.test(input.systemPrompt)) return true;
+  return false;
+}
+
+/** 判断当前故事是否处于显式男频语境 */
+export function isMaleChannelContext(input: AutoStyleInput): boolean {
+  const topic = input.topicSchemeId ?? "";
+  if (input.audience === "female" || topic.startsWith("female-")) return false;
+  return input.audience === "male" || topic.startsWith("male-");
+}
+
+/**
+ * 女频专属氛围感写作层（独立于主文风之外轻量叠加，有约束力但不写死）：
+ * 引导模型按情节轻重灵活取用感官切面、材质微镜头、空间分寸与以物载情，
+ * 同时避开廉价 AI 套话，不拖慢原题材主线推进。
+ */
+export function resolveFemaleAtmosphereCraft(input: AutoStyleInput): string | null {
+  if (!isFemaleChannelContext(input)) return null;
+  const stage = input.stageId ?? "";
+  const base = input.worldBaseId || getStage(stage)?.base || input.worldId || "";
+  const topic = input.topicSchemeId ?? "";
+  const genre = (input.genre ?? "").trim();
+
+  let baseTint = "现代语境可多借光影明暗、织物香氛、私密边界与日常里的微妙停顿立住场子。";
+  if (base === "ancient" || stage === "palace" || stage === "zhaidou" || topic === "female-palace" || /宫斗|宅斗|古言|古代/.test(genre)) {
+    baseTint = "古代语境可多借器物茶烟、熏香织绣、檐下风物与礼制进退的分寸感立住场子，古意克制而不堆砌辞藻。";
+  } else if (base === "cultivation" || stage === "cultivation" || /修仙|仙侠/.test(genre)) {
+    baseTint = "仙侠语境可多借灵气冷暖、云雾山风、衣袂器纹与道心克制立住场子，清逸疏离中带出温度。";
+  } else if (base === "era" || stage === "retro" || topic === "female-era" || /年代/.test(genre)) {
+    baseTint = "年代语境可多借旧衣粗布、院落烟火、票证茶缸等质朴物料里的温热反差立住场子。";
+  } else if (base === "apocalypse" || base === "future" || topic === "all-apocalypse" || /末世|废土|科幻|赛博/.test(genre)) {
+    baseTint = "末世或近未来语境可多借冷硬环境里的微弱光源、衣料风尘与紧绷间隙的片刻松弛立住反差感。";
+  }
+
+  return [
+    "以下氛围技法随情节轻重灵活取用（每幕自然落一两处即可，不必段段堆砌，也不要拖慢主线推进）：",
+    "1. 感官切面入场：转场或起笔优先抓 1-2 个带温度、湿度、光线明暗或环境低噪的微观锚点，让空间气场先于对话立住，避免干巴巴报地点。",
+    "2. 质感与微镜头立人：写人物避开空泛外貌夸赞，多借衣料垂坠与袖口领口细节、随身器物、目光停顿、指节动作与说话气口映出气质和心境。",
+    "3. 距离与分寸拉扯：人物相处善用站位远近、视线交错后移开的半拍、将触未触的停顿与安静留白，让张力在克制试探里自然流动。",
+    "4. 以物载情与反套话：用具体物件承接情绪余韵，关键情绪处放慢镜头、切短句留白；避开「空气凝固」「心跳漏拍」「眸色暗了暗」「勾起玩味一笑」等高频套话，用动作与停顿替代旁白下结论。",
+    `5. 底座风物侧重：${baseTint}`,
+  ].join("\n");
+}
+
+/**
+ * 男频轻量叙事技法层（不加任何开局选项，只做写作质感校准且不写死）：
+ * 压住数值报幕与空洞口号，把爽感与压迫感落到具体代价、博弈与旁观者反应上。
+ */
+export function resolveMaleCraftGuide(input: AutoStyleInput): string | null {
+  if (!isMaleChannelContext(input)) return null;
+  return [
+    "以下叙事技法随情节自然取用（保持高自由度与随机爽感，不必每段硬套）：",
+    "1. 节奏利落不水字：动作、交锋与局势推进干脆直接，少写空洞战力旁白与重复心理铺垫。",
+    "2. 侧面立住气场与爽感：实力、布局或破局的分量多借对手误判、旁观者反应和具体代价来衬托，避免直接报数值或喊口号。",
+    "3. 筹码与博弈落到实处：人物交锋围绕真实利益、信息差与退路展开，对手保有自己的算盘和底线，不降智送人头。",
+    "4. 情感自然作点缀：若有异性互动，保持克制分寸、顺着主线节奏自然带过，不喧宾夺主拖慢推进。",
+  ].join("\n");
 }

@@ -13,12 +13,13 @@ export type OpeningPickKind =
   | "scene"
   | "situation"
   | "incident"
-  | "relation";
+  | "relation"
+  | "plotGene";
 
 /** 同类抽选近期多少条参与权重衰减 */
 export const PICK_COOLDOWN_WINDOW = 16;
-/** 抽选历史总上限 */
-export const PICK_HISTORY_LIMIT = 80;
+/** 抽选历史总上限（9 类维度 × 16 窗口 = 144，留余量至 180 防止跨维度挤出冷却记录） */
+export const PICK_HISTORY_LIMIT = 180;
 /** 落地地点与书名冷却时长：14 天 */
 export const LANDED_COOLDOWN_MS = 14 * 24 * 60 * 60 * 1000;
 /** 落地记录总上限 */
@@ -55,6 +56,7 @@ const VALID_KINDS = new Set<OpeningPickKind>([
   "situation",
   "incident",
   "relation",
+  "plotGene",
 ]);
 const GENERIC_LANDED_RE = /^(?:未知|暂无|无|新冒险|默认|.+的冒险)$/;
 

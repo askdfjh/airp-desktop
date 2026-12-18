@@ -827,12 +827,14 @@ function ClassicDialogue() {
                     )}
                   </div>
                   {/* AI 生成合规标识 + token 消耗（低调展示；↑上传/输入 ↓下载/输出） */}
-                  {!isStreaming && msg.role === "assistant" && msg.tokenUsage && (
+                  {!isStreaming && msg.role === "assistant" && msg.content && (
                     <div className="seed-ai-meta">
                       <div>本回答由 AI 生成，内容仅供参考，请仔细甄别</div>
-                      <div style={{ fontVariantNumeric: "tabular-nums" }}>
-                        ↑{fmtTokens(msg.tokenUsage.input)}&nbsp;&nbsp;↓{fmtTokens(msg.tokenUsage.output)}
-                      </div>
+                      {msg.tokenUsage && (
+                        <div style={{ fontVariantNumeric: "tabular-nums" }}>
+                          ↑{fmtTokens(msg.tokenUsage.input)}&nbsp;&nbsp;↓{fmtTokens(msg.tokenUsage.output)}
+                        </div>
+                      )}
                     </div>
                   )}
                   {!isStreaming && msg.content && (

@@ -28,7 +28,8 @@ test("提示词里带着全部硬参数，模型无需自己编设定", () => {
   assert.ok(all.includes(draw.stage.label));
   assert.ok(all.includes(draw.stage.currency));
   assert.ok(all.includes(sketch.worldState));
-  assert.ok(all.includes(sketch.secret));
+  if (sketch.secret) assert.ok(all.includes(sketch.secret));
+  else assert.ok(all.includes("本局留白"));
   for (const member of draw.cast) assert.ok(all.includes(SLOT_PROMPT_HINTS[member.slot]));
   for (const internalLabel of Object.values(SLOT_LABELS)) {
     assert.ok(!all.includes(internalLabel), `提示词里不应泄露内部槽位词：${internalLabel}`);
@@ -116,7 +117,7 @@ test("模块3分级：不同套系使用各自匹配的提示词规则与背景�
   assert.ok(!romPrompt.system.includes("审讯"));
   assert.ok(!romPrompt.system.includes("不能妥协"));
   assert.ok(romPrompt.user.includes("核心牵绊"));
-  assert.ok(romPrompt.user.includes("关系前情："));
+  assert.ok(romPrompt.user.includes("关系前情（"));
   assert.ok(!romPrompt.user.includes("生存压力："));
   assert.ok(!romPrompt.user.includes("交易筹码："));
 
@@ -125,12 +126,12 @@ test("模块3分级：不同套系使用各自匹配的提示词规则与背景�
   assert.ok(lifePrompt.system.includes("保留现实人情分寸"));
   assert.ok(!lifePrompt.system.includes("不能妥协"));
   assert.ok(lifePrompt.user.includes("核心关注"));
-  assert.ok(lifePrompt.user.includes("人物隐线："));
+  assert.ok(lifePrompt.user.includes("人物隐线（"));
 
   const powerDraw = drawSession({ seed: "m3-power", stageId: "cultivation" });
   const powerPrompt = buildCardPrompt(powerDraw, renderSketch(powerDraw));
   assert.ok(powerPrompt.user.includes("核心资源"));
-  assert.ok(powerPrompt.user.includes("暗线："));
+  assert.ok(powerPrompt.user.includes("暗线（"));
   assert.ok(!powerPrompt.system.includes("不能妥协"));
 
   const draft = parseCardResponse(JSON.stringify([cardOf(1)]), 1).cards[0];

@@ -18,7 +18,7 @@ import { splitCastPersons } from "@/lib/castWatch";
 import { buildStageAnchor, resolveStatePack, type StageState } from "@/lib/randomness/stageState";
 import { buildWorldContextSplit } from "@/lib/worldBookEngine";
 import { useGenerationStore } from "@/stores/generationStore";
-import { resolveGenerationPreset, resolveSessionAutoProse } from "@/lib/generationPreset";
+import { resolveGenerationPreset, resolveSessionAutoProse, resolveSessionChannelCraft } from "@/lib/generationPreset";
 import { sessionProfile } from "@/lib/sessionProfile";
 import { useWorldStore } from "@/stores/worldStore";
 import { estimateOccupancyTokens, getContextWindowTokens } from "@/services/contextCompress";
@@ -137,12 +137,17 @@ export function buildApiMessageList(input: ApiMessageInput): ApiMessage[] {
   });
   const presetBlocks = presetInjectionBlocks(sessionPreset?.promptBlocks);
   const hasPresetPrompt = presetBlocks.some((block) => block.content.trim());
+  const proseCtx = {
+    stageId: input.stageState?.stageId,
+    castPack: input.stageState?.castPack,
+    worldBaseId: bookBaseId,
+    audience: input.stageState?.audience,
+  };
   const autoProse = !profile.styleBlank && !hasPresetPrompt
-    ? resolveSessionAutoProse(session, {
-        stageId: input.stageState?.stageId,
-        castPack: input.stageState?.castPack,
-        worldBaseId: bookBaseId,
-      })
+    ? resolveSessionAutoProse(session, proseCtx)
+    : null;
+  const channelCraft = !profile.styleBlank && !hasPresetPrompt
+    ? resolveSessionChannelCraft(session, proseCtx)
     : null;
   const styleParts: string[] = [];
   if (!profile.styleBlank && !hasPresetPrompt && sessionPreset?.outputStyle?.trim()) {
@@ -150,6 +155,9 @@ export function buildApiMessageList(input: ApiMessageInput): ApiMessage[] {
   }
   if (autoProse) {
     styleParts.push(`【题材文风·${autoProse.label}】${autoProse.craft}`);
+  }
+  if (channelCraft) {
+    styleParts.push(`【${channelCraft.label}】${channelCraft.craft}`);
   }
   const styleInstr = styleParts.join("\n\n");
   const promptTail = [basePrompt, styleInstr, sceneTemplate].filter(Boolean).join("\n\n");

@@ -10,6 +10,8 @@ export interface StageState {
   stageLabel: string;
   /** 本局实际生效的配角与措辞套系（兼容旧存档：省略时按 stageId 推默认套系） */
   castPack?: CastPackId;
+  /** 本局主角频道（用于自动笔触与女频专属氛围层解析，兼容旧存档可缺省） */
+  audience?: "male" | "female";
   /** 核心维度名，如「默契与分寸」「退休金与体检名额」 */
   currency: string;
   /** 核心余地/融洽度 0-100：越高越充裕/融洽 */
@@ -35,10 +37,12 @@ export function resolveStatePack(state: Pick<StageState, "stageId" | "castPack">
 /** 按本局 seed 洗牌压力与抓手，避免同一舞台连开多局永远只取 pressures[0] 和 chips[0..1] */
 export function seedStageState(draw: SessionDraw, now = Date.now()): StageState {
   const focus = selectStageFocus(draw);
+  const audience = draw.protagonistGender === "female" ? "female" : draw.protagonistGender === "male" ? "male" : undefined;
   return {
     stageId: draw.stage.id,
     stageLabel: draw.stage.label,
     castPack: draw.castPack,
+    ...(audience ? { audience } : {}),
     currency: draw.stage.currency,
     resource: 50,
     pressure: 50,

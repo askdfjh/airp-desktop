@@ -232,6 +232,9 @@ export const MessageRow = memo(function MessageRow({
           )}
 
           <div className="nx-msg-bar">
+            {!streaming && m.content && (
+              <span className="nx-ai-tag" aria-label="本回答由 AI 生成">内容由 AI 生成</span>
+            )}
             {isLast && !streaming && m.content && (
               <button type="button" className={"nx-rewrite" + (tipStep === 2 ? " nx-tip-target" : "")} onClick={() => api.regenerate(m.id)}>
                 <RotateCcw size={13} /> 重写

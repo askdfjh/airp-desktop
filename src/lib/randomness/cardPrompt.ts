@@ -51,6 +51,10 @@ export const BANNED_PHRASES: readonly string[] = [
   "我完全理解你的感受",
   "三年之期",
   "系统提示音",
+  "空气凝固",
+  "心跳漏了一拍",
+  "眸色一暗",
+  "勾起一抹玩味的笑",
 ];
 
 function buildSystemPrompt(pack: CastPackId): string {
@@ -145,12 +149,16 @@ function buildUserPrompt(draw: SessionDraw, sketch: Sketch, context?: StoryCardC
       ? "意见不同或被请托通融时的处理方式"
       : "遇到分歧或试探时的具体做法";
 
+  const secretLine = sketch.secret
+    ? `${secretPrefix}（参考方向，贴合世界观自由化用，不必照字面写死）：${sketch.secret}`
+    : `${secretPrefix}（本局留白）：人物间的关系与隐情按当前世界观与开局自然生长，不必硬凑阴谋或旧账。`;
+
   return `【硬参数】
 ${formatDrawBrief(draw)}
 
 ${situationHeader}
 ${sketch.worldState}
-${secretPrefix}：${sketch.secret}${contextBlock}
+${secretLine}${contextBlock}
 
 【要写的角色】共 ${draw.cast.length} 个，顺序与上方【角色】1~${draw.cast.length} 号严格一致，按各自职责落成具体职业或社会身份：${originBlock}
 

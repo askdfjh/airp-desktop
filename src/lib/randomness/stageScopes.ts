@@ -158,8 +158,14 @@ export function resolveStageScope(params: {
   base?: string | null;
   bookId?: string | null;
   subStages?: StageList;
+  /** 频道过滤：男频入口玩通用题材时不抽入纯言情舞台 romance */
+  audience?: "all" | "male" | "female" | null;
 }): StageList | undefined {
-  const scope = topicStageScope(params.topicId, params.base) ?? bookStageScope(params.bookId);
+  let scope = topicStageScope(params.topicId, params.base) ?? bookStageScope(params.bookId);
+  if (scope && params.audience === "male") {
+    const maleSafe = scope.filter((id) => id !== "romance");
+    if (maleSafe.length > 0) scope = maleSafe;
+  }
   if (!scope) return params.subStages && params.subStages.length > 0 ? params.subStages : undefined;
   if (params.subStages && params.subStages.length > 0) {
     const narrowed = scope.filter((id) => params.subStages!.includes(id));

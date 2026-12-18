@@ -243,69 +243,73 @@ export function OpeningPreviewCard({
                 </div>
               )}
 
-              {planConfig.scenes.length === 0 && planConfig.romanceWeights && planConfig.romanceWeights.length > 0 && (
-                <div className="nx-preview-plan-row">
-                  <span className="nx-preview-plan-k">感情线</span>
-                  <div className="nx-preview-plan-chips" role="radiogroup" aria-label="感情线比重（单选）">
-                    {planConfig.romanceWeights.map((rw) => {
-                      const activeWeight = openingRomanceWeight ?? planConfig.defaultRomanceWeight ?? "parallel";
-                      const active = activeWeight === rw.id;
-                      return (
-                        <button
-                          key={rw.id}
-                          type="button"
-                          role="radio"
-                          aria-checked={active}
-                          className={`nx-preview-chip ${active ? "on" : ""}`}
-                          title={rw.hint}
-                          onClick={() => onSelectOpeningRomanceWeight?.(rw.id)}
-                        >
-                          {rw.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
+              {(() => {
+                const activeWeight = openingRomanceWeight ?? planConfig.defaultRomanceWeight ?? "main";
+                const isNoRomance = planConfig.scenes.length === 0 && activeWeight === "none";
+                return (
+                  <>
+                    {planConfig.scenes.length === 0 && planConfig.romanceWeights && planConfig.romanceWeights.length > 0 && (
+                      <div className="nx-preview-plan-row">
+                        <span className="nx-preview-plan-k">感情线</span>
+                        <div className="nx-preview-plan-chips" role="radiogroup" aria-label="感情线比重（单选）">
+                          {planConfig.romanceWeights.map((rw) => {
+                            const active = activeWeight === rw.id;
+                            return (
+                              <button
+                                key={rw.id}
+                                type="button"
+                                role="radio"
+                                aria-checked={active}
+                                className={`nx-preview-chip ${active ? "on" : ""}`}
+                                title={rw.hint}
+                                onClick={() => onSelectOpeningRomanceWeight?.(rw.id)}
+                              >
+                                {rw.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
 
-              <div className="nx-preview-plan-row">
-                <span className="nx-preview-plan-k">
-                  口味
-                  <em className="nx-preview-plan-sub">
-                    {openingFlavorIds.length > 0 ? `${openingFlavorIds.length}/${planConfig.maxFlavors}` : "多选"}
-                  </em>
-                </span>
-                <div className="nx-preview-plan-chips" role="group" aria-label="口味标签（可多选）">
-                  <button
-                    type="button"
-                    aria-pressed={openingFlavorIds.length === 0}
-                    className={`nx-preview-chip ${openingFlavorIds.length === 0 ? "on" : ""}`}
-                    onClick={() => onClearOpeningFlavors?.()}
-                  >
-                    不限
-                  </button>
-                  {planConfig.flavors.map((fl) => {
-                    const pickedScene = openingSceneId
-                      ? planConfig.scenes.find((s) => s.id === openingSceneId)
-                      : null;
-                    const blocked = !!pickedScene?.incompatibleFlavors?.includes(fl.id);
-                    const active = openingFlavorIds.includes(fl.id);
-                    return (
-                      <button
-                        key={fl.id}
-                        type="button"
-                        aria-pressed={active}
-                        disabled={blocked}
-                        className={`nx-preview-chip ${active ? "on" : ""}`}
-                        title={blocked ? `与「${pickedScene?.label}」不搭配` : fl.hint}
-                        onClick={() => onToggleOpeningFlavor?.(fl.id)}
-                      >
-                        {fl.label}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
+                    {!isNoRomance && (
+                      <div className="nx-preview-plan-row">
+                        <span className="nx-preview-plan-k">
+                          避雷
+                          <em className="nx-preview-plan-sub">
+                            {openingFlavorIds.length > 0 ? `已避 ${openingFlavorIds.length}` : "选了绝不出现"}
+                          </em>
+                        </span>
+                        <div className="nx-preview-plan-chips" role="group" aria-label="雷点排除（可多选，未选默认进随机池）">
+                          <button
+                            type="button"
+                            aria-pressed={openingFlavorIds.length === 0}
+                            className={`nx-preview-chip ${openingFlavorIds.length === 0 ? "on" : ""}`}
+                            onClick={() => onClearOpeningFlavors?.()}
+                          >
+                            无
+                          </button>
+                          {planConfig.flavors.map((fl) => {
+                            const active = openingFlavorIds.includes(fl.id);
+                            return (
+                              <button
+                                key={fl.id}
+                                type="button"
+                                aria-pressed={active}
+                                className={`nx-preview-chip ${active ? "on" : ""}`}
+                                title={fl.hint}
+                                onClick={() => onToggleOpeningFlavor?.(fl.id)}
+                              >
+                                {fl.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </>
+                );
+              })()}
             </div>
           )}
 
@@ -331,10 +335,12 @@ export function OpeningPreviewCard({
                     const pickedWeight = planConfig.romanceWeights?.find(
                       (rw) => rw.id === (openingRomanceWeight ?? planConfig.defaultRomanceWeight),
                     );
-                    const pickedFlavors = openingFlavorIds
-                      .map((id) => planConfig.flavors.find((f) => f.id === id))
-                      .filter((f): f is NonNullable<typeof f> => !!f);
-                    if (pickedScene || pickedFlavors.length > 0) {
+                    const pickedAvoids = pickedWeight?.id === "none"
+                      ? []
+                      : openingFlavorIds
+                          .map((id) => planConfig.flavors.find((f) => f.id === id))
+                          .filter((f): f is NonNullable<typeof f> => !!f);
+                    if (pickedScene || pickedAvoids.length > 0) {
                       return (
                         <>
                           {pickedScene && (
@@ -343,8 +349,8 @@ export function OpeningPreviewCard({
                           {!pickedScene && pickedWeight && (
                             <span className="nx-preview-tag nx-preview-tag--accent">感情·{pickedWeight.label}</span>
                           )}
-                          {pickedFlavors.map((f) => (
-                            <span key={f.id} className="nx-preview-tag">{f.label}</span>
+                          {pickedAvoids.map((f) => (
+                            <span key={f.id} className="nx-preview-tag">避·{f.label}</span>
                           ))}
                         </>
                       );

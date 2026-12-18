@@ -65,7 +65,7 @@ export const SLOT_DEFS: Readonly<Record<SlotId, SlotDef>> = {
     id: "love_lead",
     pack: "romance",
     label: "核心关系人",
-    hint: "与主角产生主要情感交集的人（按当前世界观落成具体身份，如搭档、上司、同窗、青梅竹马或契约对象等；关系走向随相处变化）",
+    hint: "与主角产生主要情感交集的人（按当前世界观落成具体身份，如搭档、同僚、同窗、邻里或同行者等；关系走向随相处变化）",
   },
   confidant: {
     id: "confidant",
@@ -77,7 +77,7 @@ export const SLOT_DEFS: Readonly<Record<SlotId, SlotDef>> = {
     id: "love_rival",
     pack: "romance",
     label: "关系变数",
-    hint: "与主角或核心人物同处一个圈层、容易引发对比或微妙张力的人（落成具体身份，如同辈熟人、旧相识、联姻人选或同路人等）",
+    hint: "与主角或核心人物同处一个圈层、容易引发对比或微妙张力的人（落成具体身份，如同辈熟人、同圈同行、旧识或竞争者等）",
   },
   family_bar: {
     id: "family_bar",

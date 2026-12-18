@@ -772,10 +772,18 @@ body {
 }
 .nr-page-head p { margin: 9px 0 0; font-size: 12.5px; line-height: 1.6; color: var(--nr-ink-3); }
 .nr-field { margin-top: 26px; display: flex; flex-direction: column; gap: 10px; }
-.nr-field > label {
+.nr-field > label,
+.nr-field-head > label {
   font-size: 12px;
   letter-spacing: 0.02em;
   color: var(--nr-ink-2);
+}
+.nr-field-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
 }
 .nr-input-row { display: flex; gap: 8px; align-items: stretch; }
 .nr-input-row .nx-input { flex: 1; min-width: 0; }
@@ -1991,6 +1999,16 @@ span.nx-preview-base { cursor: default; }
 @keyframes nx-dot { 0%, 100% { opacity: 0.25; } 50% { opacity: 1; } }
 
 .nx-msg-bar { display: flex; align-items: center; gap: 6px; margin-top: 8px; min-height: 26px; }
+.nx-ai-tag {
+  margin-right: auto;
+  font-family: var(--nr-ui);
+  font-size: 10.5px;
+  letter-spacing: 0.02em;
+  color: var(--nr-ink-3);
+  opacity: 0.45;
+  user-select: none;
+  pointer-events: none;
+}
 .nx-rewrite {
   display: inline-flex;
   align-items: center;
