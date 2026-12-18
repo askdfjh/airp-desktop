@@ -16,9 +16,10 @@ import {
   ROMANCE_FLAVORS,
 } from "../src/lib/openingPlans.ts";
 import { STAGE_BY_ID } from "../src/lib/randomness/stagePool.ts";
-import { resolveStageScope, TOPIC_STAGE_SCOPES } from "../src/lib/randomness/stageScopes.ts";
+import { BOOK_STAGE_SCOPES, resolveStageScope, TOPIC_STAGE_SCOPES } from "../src/lib/randomness/stageScopes.ts";
+import { stagesForBase } from "../src/lib/randomness/baseStages.ts";
 import { drawSession } from "../src/lib/randomness/draw.ts";
-import { resolveCastPack } from "../src/lib/randomness/castPacks.ts";
+import { resolveCastPack, SLOT_DEFS } from "../src/lib/randomness/castPacks.ts";
 import {
   isFemaleChannelContext,
   resolveFemaleAtmosphereCraft,
@@ -470,4 +471,14 @@ test("剧本基因池：28 条唯一且无绝对/谍战/性别词，按频道与
   const lastGene = malePool[malePool.length - 1];
   const picked = pickPlotGene({ audience: "male", recentIds, rng: () => 0 });
   assert.equal(picked.id, lastGene.id);
+});
+
+test("配角槽位不塞具体职业举例，且异世西幻底座不再混入蒸汽朋克舞台", () => {
+  for (const slot of Object.values(SLOT_DEFS)) {
+    assert.doesNotMatch(slot.hint, /如[^）]*等/, `槽位 ${slot.id} 不应枚举具体角色/职业举例`);
+    assert.doesNotMatch(slot.hint, /记者|技术员|技术掮客|舰长|制片人|村干部|厂长|甲方|投资人|库管/, `槽位 ${slot.id} 含跨时代职业词`);
+  }
+  assert.deepEqual([...stagesForBase("otherworld")], ["western"], "otherworld 底座应只保留西幻大陆");
+  assert.deepEqual([...(BOOK_STAGE_SCOPES["wb-builtin-otherworld"] ?? [])], ["western"], "异世西幻规则书应只保留西幻大陆");
+  assert.ok(!TOPIC_STAGE_SCOPES["female-daily"]?.modern?.includes("silver"), "轻松日常不应混入退休生活舞台");
 });

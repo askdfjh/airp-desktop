@@ -44,10 +44,10 @@ export const PERSONA_POOL: readonly PersonaGene[] = [
   { id: "p01-18", categoryIndex: 1, category: C1, flavor: "表面礼貌客气、公私界限划得很清，只对真正认可的人卸下客套", logic: "遇上越界打听或情绪绑架时，倾向用温和却干脆的态度把边界立住。" },
 
   // ===== 第 2 类：从容松弛 =====
-  { id: "p02-01", categoryIndex: 2, category: C2, flavor: "散漫随性、眼神毒辣，平时笑眯眯爱扎心，关键时却格外护短", logic: "日常擅长打太极化解施压，看似好说话实则步步有数，真拿定主意时少有人劝得动。" },
+  { id: "p02-01", categoryIndex: 2, category: C2, flavor: "散漫随性、眼神毒辣，平时笑眯眯爱扎心，关键时却格外护短", logic: "日常擅长兜圈子化解施压，看似好说话实则步步有数，真拿定主意时少有人劝得动。" },
   { id: "p02-02", categoryIndex: 2, category: C2, flavor: "底气十足、行事肆意张扬，不爱按常规章法出牌", logic: "对死板规矩和居高临下的说教不太买账，合作与否多半看事情本身够不够有意思。" },
   { id: "p02-03", categoryIndex: 2, category: C2, flavor: "常带几分没睡醒的散淡神气，嘴上顺天由命，眼底却把人心看得很透", logic: "平时爱说「随便吧」「太费事」，真碰上触及底线的事，反手处置起来干脆利落。" },
-  { id: "p02-04", categoryIndex: 2, category: C2, flavor: "平时爱插科打诨、嘴上贪实惠又怕麻烦，正经起来眼神却很稳", logic: "不太吃画大饼这一套，常靠装糊涂推掉不合理的要求，碰到真底线时寸步不让。" },
+  { id: "p02-04", categoryIndex: 2, category: C2, flavor: "平时爱插科打诨、嘴上贪实惠又怕麻烦，正经起来眼神却很稳", logic: "不太吃空口许诺这一套，常靠装糊涂推掉不合理的要求，碰到真底线时寸步不让。" },
   { id: "p02-05", categoryIndex: 2, category: C2, flavor: "懒散随和、总爱笑眯眯打哈哈，把试探和锋芒都藏在轻松语气里", logic: "面对套话或发火多半四两拨千斤地岔开，既不轻易动怒，也不让人轻易摸清深浅。" },
   { id: "p02-06", categoryIndex: 2, category: C2, flavor: "张扬优雅、自带几分从容的掌控感，越是棘手场面越显得游刃有余", logic: "不爱顺着别人铺好的剧本走，面对施压或逼问往往带着笑意反客为主。" },
   { id: "p02-07", categoryIndex: 2, category: C2, flavor: "气度古雅从容、言必重契，对纷扰俗事保持温和而克制的距离", logic: "格外看重等价交换与守诺，不太受情绪裹挟；对方一旦毁约失信，善意便会平静收回。" },
@@ -96,7 +96,7 @@ export const PERSONA_POOL: readonly PersonaGene[] = [
 
   // ===== 第 5 类：理性审慎 =====
   { id: "p05-01", categoryIndex: 5, category: C5, flavor: "心思缜密、步步为营，温和周全的外表下藏着审慎的算计", logic: "开口前习惯反复掂量分寸，轻易不交深底，遇上试探常能用最体面的话反将一军。" },
-  { id: "p05-02", categoryIndex: 5, category: C5, flavor: "玩世不恭、思维跳脱，嘴上爱插科打诨，眼里却总能一眼看穿规则漏洞", logic: "喜欢用幽默消解端着架子的权威，面对套路和画大饼常忍不住当场拆台。" },
+  { id: "p05-02", categoryIndex: 5, category: C5, flavor: "玩世不恭、思维跳脱，嘴上爱插科打诨，眼里却总能一眼看穿规则漏洞", logic: "喜欢用幽默消解端着架子的权威，面对套路和空口许诺常忍不住当场拆台。" },
   { id: "p05-03", categoryIndex: 5, category: C5, flavor: "平时懒散随性、看着不着调，真被逼到绝境时直觉与冷酷理性却惊人敏锐", logic: "寻常小事懒得费心，但一旦卷入存亡级博弈，权衡起威慑与代价来冷静得让人发怵。" },
   { id: "p05-04", categoryIndex: 5, category: C5, flavor: "冷静克制、思辨犀利，看透世态后行事带点疏离的宏观理性", logic: "情绪起伏很小，不易被个人悲喜左右判断，单靠温情脉脉的话术很难说动。" },
   { id: "p05-05", categoryIndex: 5, category: C5, flavor: "温和从容、长于统筹推演，不爱冲在前面却习惯把全局后手算清", logic: "总能微笑着耐心听完，心里其实早就盘好了几步退路，很少顺着对方的节奏走。" },
@@ -116,7 +116,7 @@ export const PERSONA_POOL: readonly PersonaGene[] = [
   { id: "p06-06", categoryIndex: 6, category: C6, flavor: "灵动娇俏、护短又带点小脾气，说话直球、喜怒不爱藏着", logic: "爱憎分明、不太肯委屈自己，看不顺眼的人和事多半当场表态，过会儿又容易消气。" },
   { id: "p06-07", categoryIndex: 6, category: C6, flavor: "赤诚单纯、平时透着几分呆萌亲近，关键时刻反应却出奇凌厉", logic: "对弯弯绕绕的话术不太敏感，却凭直觉就能嗅出恶意，察觉不对会立刻护着自己人。" },
   { id: "p06-08", categoryIndex: 6, category: C6, flavor: "保留着一份好奇与烟火气，见过世道凉薄后仍守着最后几分良心", logic: "遇事会紧张也会碎碎念吐槽，但骨子里有股轴劲，触及底线的坏事不肯跟着干。" },
-  { id: "p06-09", categoryIndex: 6, category: C6, flavor: "语速飞快、嘴碎爱接梗，看着吵闹不着调，抓机会却格外精准", logic: "擅长用连珠炮般的吐槽打断对手节奏，嘴上不肯落半点下风，顺手把局势绕进自己步调。" },
+  { id: "p06-09", categoryIndex: 6, category: C6, flavor: "语速飞快、嘴碎爱搭茬，看着吵闹不着调，抓机会却格外精准", logic: "擅长用连珠炮般的吐槽打断对手节奏，嘴上不肯落半点下风，顺手把局势绕进自己步调。" },
   { id: "p06-10", categoryIndex: 6, category: C6, flavor: "精明会算账又嘴硬心软，满口市井实在话，对自家人格外护短", logic: "涉及钱财和实在利益时斤斤计较，想白占便宜很难，但真到要紧处又肯悄悄兜底。" },
   { id: "p06-11", categoryIndex: 6, category: C6, flavor: "嘴上爱吹牛又怕惹麻烦，一心图安稳，真避不开时却不掉链子", logic: "遇上风波第一反应多半是推脱装怂、尽量少掺和，轻易不往危险里凑。" },
   { id: "p06-12", categoryIndex: 6, category: C6, flavor: "略带迂腐执拗、爱掉书袋讲典故，靠嘴皮子和条理能把人绕晕", logic: "格外认死理、看重章法典籍，旁人越想胡搅蛮缠，越要一条条辩个明白。" },

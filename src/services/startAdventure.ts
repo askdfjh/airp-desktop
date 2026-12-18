@@ -323,12 +323,62 @@ export async function startAdventure(opts: StartAdventureOptions): Promise<strin
     topicId: topic?.id,
     bookId: resolvedScopeBookId,
   });
+  // 无限流跨媒介副本方向：只有题材或热梗本身是无限流，或未选题材直接选无限底座时触发；规则怪谈/苟道流切无限底座不误劫持
+  const isInfiniteFlow =
+    effectiveTropeId === "infinite" || topic?.tropeId === "infinite" || (!topic && foundation.id === "infinite");
+  const infiniteDraw = isInfiniteFlow
+    ? drawInfiniteArchetype({ history: loadInfiniteWorldHistory() })
+    : null;
+  if (infiniteDraw) recordInfiniteArchetype(infiniteDraw.archetype.id);
+  const infiniteArchetype = infiniteDraw?.archetype ?? null;
+  const infiniteDirective = infiniteDraw
+    ? formatInfiniteWorldDirective(infiniteDraw.archetype, infiniteDraw.excludedWorks)
+    : "";
+  // 非无限流题材：按同题材 14 天冷却记录排除近期用过的开局地点与主题（只做负向排除）
+  const exclusionScope = topic?.label ?? selectedPresetWorld?.name ?? selectedBook?.name ?? foundation.id;
+  const exclusionDirective = !isInfiniteFlow
+    ? formatOpeningExclusionDirective(getExcludedLandedOpenings(openingCooldown, exclusionScope))
+    : "";
+  // 统一解析本次会话的随机舞台抽签：预览复用，普通开局现场抽一套（且与副本方向/开局规划场景/细分方向语义对齐）
+  const preferredStages =
+    infiniteArchetype?.stages ??
+    (activeScenePlan?.stageId ? [activeScenePlan.stageId] : undefined) ??
+    resolveStageScope({
+      topicId: topic?.id,
+      base: foundation.id,
+      bookId: resolvedScopeBookId,
+      subStages: openingSub?.stages,
+      audience: effectiveAudience,
+    });
+  const rawSessionDraw =
+    isRandomPreviewStart && opts.draw
+      ? explicitProtagonistGender && opts.draw.protagonistGender !== explicitProtagonistGender
+        ? { ...opts.draw, protagonistGender: explicitProtagonistGender }
+        : opts.draw
+      : resolveSessionDraw({
+          worldBaseId: castWorldBaseId,
+          audience: effectiveAudience,
+          customGender: explicitProtagonistGender ?? undefined,
+          genericOnly: castGenericOnly,
+          draw: opts.draw,
+          preferredStages,
+          castPack: castPackOverride,
+          romanceWeight: activeRomanceWeight?.id,
+          avoidIds: cleanFlavorIds,
+          // 非随机预览路径（用户定向选题材/规则书开局）不额外抽随机机制，避免后台 NPC 卡与主线割裂
+          disableMechanics: !opts.draw,
+        });
+  // 场景专属舞台气质：如古代市井 / 书院不再沿用宅斗舞台的嫡庶、名声压力；古代日常/经营同理隔离宅斗压力
+  const sessionDraw = activeScenePlan
+    ? applySceneStageFocus(rawSessionDraw, activeScenePlan)
+    : applyNeutralStageFocusForTopic(rawSessionDraw, topic?.id);
+  const initialStageState = seedStageState(sessionDraw);
   const effectiveBriefCastPack =
     activeRomanceWeight?.id === "main"
       ? "romance"
       : activeRomanceWeight?.id === "none"
-        ? (castPackOverride === "romance" ? null : (castPackOverride ?? opts.draw?.castPack ?? null))
-        : (castPackOverride ?? opts.draw?.castPack ?? null);
+        ? (castPackOverride === "romance" ? null : (castPackOverride ?? (sessionDraw.castPack === "romance" ? null : sessionDraw.castPack)))
+        : (castPackOverride ?? sessionDraw.castPack);
   const openingBrief = isAIOpening
     ? buildOpeningBrief({
         worldBaseId: foundation.id,
@@ -336,7 +386,7 @@ export async function startAdventure(opts: StartAdventureOptions): Promise<strin
         cooldown: openingCooldown,
         sub: activeScenePlan ? undefined : openingSub,
         topicId: topic?.id ?? null,
-        stageId: activeScenePlan?.stageId ?? opts.draw?.stage.id ?? null,
+        stageId: activeScenePlan?.stageId ?? sessionDraw.stage.id,
         scenePool: activeScenePlan?.briefPool ?? null,
         castPack: effectiveBriefCastPack,
         romanceWeight: activeRomanceWeight?.id ?? null,
@@ -400,56 +450,6 @@ export async function startAdventure(opts: StartAdventureOptions): Promise<strin
       : hasFullSetup
         ? useOnboardingStore.getState().buildSystemPrompt(scenarioId as string, playerName, mode as "novel" | "player" | "custom")
         : "";
-  // 无限流跨媒介副本方向：只有题材或热梗本身是无限流，或未选题材直接选无限底座时触发；规则怪谈/苟道流切无限底座不误劫持
-  const isInfiniteFlow =
-    effectiveTropeId === "infinite" || topic?.tropeId === "infinite" || (!topic && foundation.id === "infinite");
-  const infiniteDraw = isInfiniteFlow
-    ? drawInfiniteArchetype({ history: loadInfiniteWorldHistory() })
-    : null;
-  if (infiniteDraw) recordInfiniteArchetype(infiniteDraw.archetype.id);
-  const infiniteArchetype = infiniteDraw?.archetype ?? null;
-  const infiniteDirective = infiniteDraw
-    ? formatInfiniteWorldDirective(infiniteDraw.archetype, infiniteDraw.excludedWorks)
-    : "";
-  // 非无限流题材：按同题材 14 天冷却记录排除近期用过的开局地点与主题（只做负向排除）
-  const exclusionScope = topic?.label ?? selectedPresetWorld?.name ?? selectedBook?.name ?? foundation.id;
-  const exclusionDirective = !isInfiniteFlow
-    ? formatOpeningExclusionDirective(getExcludedLandedOpenings(openingCooldown, exclusionScope))
-    : "";
-  // 统一解析本次会话的随机舞台抽签：预览复用，普通开局现场抽一套（且与副本方向/开局规划场景/细分方向语义对齐）
-  const preferredStages =
-    infiniteArchetype?.stages ??
-    (activeScenePlan?.stageId ? [activeScenePlan.stageId] : undefined) ??
-    resolveStageScope({
-      topicId: topic?.id,
-      base: foundation.id,
-      bookId: resolvedScopeBookId,
-      subStages: openingSub?.stages,
-      audience: effectiveAudience,
-    });
-  const rawSessionDraw =
-    isRandomPreviewStart && opts.draw
-      ? explicitProtagonistGender && opts.draw.protagonistGender !== explicitProtagonistGender
-        ? { ...opts.draw, protagonistGender: explicitProtagonistGender }
-        : opts.draw
-      : resolveSessionDraw({
-          worldBaseId: castWorldBaseId,
-          audience: effectiveAudience,
-          customGender: explicitProtagonistGender ?? undefined,
-          genericOnly: castGenericOnly,
-          draw: opts.draw,
-          preferredStages,
-          castPack: castPackOverride,
-          romanceWeight: activeRomanceWeight?.id,
-          avoidIds: cleanFlavorIds,
-          // 非随机预览路径（用户定向选题材/规则书开局）不额外抽随机机制，避免后台 NPC 卡与主线割裂
-          disableMechanics: !opts.draw,
-        });
-  // 场景专属舞台气质：如古代市井 / 书院不再沿用宅斗舞台的嫡庶、名声压力；古代日常/经营同理隔离宅斗压力
-  const sessionDraw = activeScenePlan
-    ? applySceneStageFocus(rawSessionDraw, activeScenePlan)
-    : applyNeutralStageFocusForTopic(rawSessionDraw, topic?.id);
-  const initialStageState = seedStageState(sessionDraw);
   // 自动匹配时 stylePresetId 保持为 null，发送链路会结合 stageState + genre + worldBase 动态解析预设与【题材文风】；
   // 这样后续切换预设或设成「文风空白」不会在 systemPrompt 里留下删不掉的旧文风。
   const storyStylePresetId: string | null = explicitStylePresetId;

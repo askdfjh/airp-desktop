@@ -22,14 +22,14 @@ export const TOPIC_STAGE_SCOPES: Readonly<Record<string, Readonly<Partial<Record
   "all-transmigration": {
     ancient: ["palace", "zhaidou", "history", "wuxia"],
     cultivation: ["cultivation"],
-    otherworld: ["fantasy", "western", "steampunk"],
+    otherworld: ["western"],
     modern: ["modern", "workplace", "school", "romance", "entertainment"],
   },
   "all-system": {
     cultivation: ["cultivation"],
     modern: ["modern", "workplace", "school", "esports", "entertainment", "rural"],
     ancient: ["history", "zhaidou", "palace", "wuxia"],
-    otherworld: ["fantasy", "western", "steampunk"],
+    otherworld: ["western"],
   },
   "all-apocalypse": {
     modern: ["apocalypse"],
@@ -45,7 +45,7 @@ export const TOPIC_STAGE_SCOPES: Readonly<Record<string, Readonly<Partial<Record
     ancient: ["history", "zhaidou"],
     modern: ["rural", "modern", "workplace"],
     cultivation: ["cultivation"],
-    otherworld: ["western", "steampunk", "fantasy"],
+    otherworld: ["western"],
     era: ["retro"],
     apocalypse: ["apocalypse"],
   },
@@ -62,7 +62,7 @@ export const TOPIC_STAGE_SCOPES: Readonly<Record<string, Readonly<Partial<Record
   },
   "male-invincible": {
     cultivation: ["cultivation", "fantasy"],
-    otherworld: ["fantasy", "western"],
+    otherworld: ["western"],
     modern: ["modern", "school"],
   },
   "male-cautious": {
@@ -79,7 +79,7 @@ export const TOPIC_STAGE_SCOPES: Readonly<Record<string, Readonly<Partial<Record
   "male-power": {
     ancient: ["history", "palace"],
     cultivation: ["cultivation", "fantasy"],
-    otherworld: ["western", "fantasy", "steampunk"],
+    otherworld: ["western"],
   },
   "male-career": {
     modern: ["workplace", "modern", "esports", "entertainment", "rural"],
@@ -107,7 +107,7 @@ export const TOPIC_STAGE_SCOPES: Readonly<Record<string, Readonly<Partial<Record
     ancient: ["zhaidou", "history", "palace"],
   },
   "female-daily": {
-    modern: ["modern", "school", "rural", "silver"],
+    modern: ["modern", "school", "rural"],
     ancient: ["zhaidou"],
   },
   "female-change": {
@@ -126,7 +126,7 @@ export const BOOK_STAGE_SCOPES: Readonly<Record<string, StageList>> = {
   "wb-builtin-fantasy": ["fantasy", "cultivation"],
   "wb-builtin-urban": ["modern", "mystery", "school"],
   "wb-builtin-scifi": ["scifi", "cyber"],
-  "wb-builtin-otherworld": ["western", "fantasy", "steampunk"],
+  "wb-builtin-otherworld": ["western"],
   "wb-builtin-entertainment": ["entertainment"],
   "wb-builtin-palace": ["palace", "history"],
   "wb-builtin-zhaidou": ["zhaidou", "palace"],

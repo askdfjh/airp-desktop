@@ -52,7 +52,7 @@ export const STAGES: readonly Stage[] = [
     id: "rural",
     label: "乡土市井",
     base: "modern",
-    currency: "地契与收成",
+    currency: "田产与收成",
     pressures: ["一场天灾就能抹掉一年", "宗族人情比合同管用", "外面的人随时来收地"],
     chips: ["一块位置最好的地", "全村的信任", "一条通往外地的渠道"],
     basis: "巨量引擎 2026·乡土方言/市井烟火增长线",
@@ -237,7 +237,7 @@ export const STAGES: readonly Stage[] = [
     base: "ancient",
     currency: "嫁妆与名分",
     pressures: ["内宅的事不能见官", "嫡庶决定能拿多少", "名声坏了就嫁不出去"],
-    chips: ["一份嫁妆清单", "一个掌事的把柄", "一封外头的信"],
+    chips: ["一份嫁妆清单", "一份紧要的宗族旧账", "一封外头的信"],
     basis: "番茄·古代言情细分（宅斗）",
   },
   {

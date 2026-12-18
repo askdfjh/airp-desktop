@@ -4,9 +4,9 @@ export const BASE_STAGES: Readonly<Record<string, readonly string[]>> = {
   modern: ["modern", "workplace", "mystery", "romance", "rural", "silver", "school", "esports", "entertainment"],
   era: ["retro"],
   ancient: ["palace", "zhaidou", "history", "wuxia"],
-  cultivation: ["cultivation"],
+  cultivation: ["cultivation", "fantasy"],
   fantasy: ["fantasy", "western"],
-  otherworld: ["fantasy", "western", "steampunk"],
+  otherworld: ["western"],
   future: ["scifi", "cyber", "steampunk"],
   infinite: [
     "infinite",
