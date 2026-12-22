@@ -193,9 +193,11 @@ export function useChat() {
       if (previousSid) releaseClaim(previousSid);
       setStreaming(false);
       setToolRunning(false);
+      rateRetryRef.current.clear();
     }
     if (!sid) {
       messagesRef.current = [];
+      parentMessagesRef.current = [];
       setMessages([]);
       setLoadingMessages(false);
       everLoadedRef.current = false;
@@ -271,13 +273,23 @@ export function useChat() {
         setSessionStage(state);
       })
       .catch((e) => console.error("[db] loadStageState failed:", e));
-    // 预加载父卷消息（续集触发式注入用）
+    // 预加载父卷消息（续集触发式注入用）：剥离图片 base64 / thinking / sceneAnalysis / 超长正文，防止旧卷常驻内存膨胀
     const pid = activeSession?.parentId ?? null;
     parentMessagesRef.current = [];
     if (pid) {
       bg(
         loadMessages(pid).then((msgs) => {
-          if (!cancelled && isCurrentSession(sid)) parentMessagesRef.current = msgs;
+          if (!cancelled && isCurrentSession(sid)) {
+            parentMessagesRef.current = msgs
+              .filter((m) => m.role !== "system" && !m.error && m.content)
+              .map((m) => ({
+                id: m.id,
+                sessionId: m.sessionId,
+                role: m.role,
+                content: m.content.length > 1200 ? m.content.slice(0, 1200) : m.content,
+                createdAt: m.createdAt,
+              }));
+          }
         }),
         "useChat:loadParentMessages",
       );
@@ -605,11 +617,19 @@ export function useChat() {
               if (decayed !== peopleState) {
                 useSessionStore.getState().setSessionPeople(sessionId, decayed);
               }
+              const stateModel = activeProvider.fastModel || activeModel;
+              const stateProvider = {
+                type: activeProvider.type,
+                baseUrl: activeProvider.baseUrl,
+                apiKey: activeProvider.apiKey,
+                protocol: activeProvider.protocol,
+                thinkingParam: activeProvider.thinkingParam,
+              };
               void refreshStatesForTurn({
                 sessionId,
                 recentText: finalContent,
-                model: activeModel,
-                provider: { baseUrl: activeProvider.baseUrl, apiKey: activeProvider.apiKey },
+                model: stateModel,
+                provider: stateProvider,
                 people: decayed,
                 promote,
                 bond:
@@ -670,8 +690,8 @@ export function useChat() {
               if (bondDue) void refreshStageForTurn({
                 sessionId,
                 recentText: finalContent,
-                model: activeModel,
-                provider: { baseUrl: activeProvider.baseUrl, apiKey: activeProvider.apiKey },
+                model: stateModel,
+                provider: stateProvider,
               })
                 .then((res) => {
                   if (!res.changed || !res.state || !isCurrentSession(sessionId)) return;

@@ -22,6 +22,9 @@ import { bg } from "@/lib/bg";
 import { DraftTextarea, type DraftTextareaHandle } from "./DraftTextarea";
 import { AttachmentPicker, type Attachment } from "./AttachmentPicker";
 import { SimpleChat } from "./SimpleChat";
+import { ChatScrubRail } from "./ChatScrubRail";
+import { buildReplyAnchors } from "@/lib/replyIndex";
+import { writeClipboard } from "@/lib/clipboard";
 import { ctxHandler } from "@/lib/contextMenu";
 import { longPressHandlers } from "@/hooks/useLongPress";
 import { previewSnippet } from "./MessageActions";
@@ -227,9 +230,14 @@ function ClassicDialogue() {
 
   // Copy message content
   const handleCopy = (msg: typeof messages[0]) => {
-    navigator.clipboard.writeText(msg.content);
-    setCopiedId(msg.id);
-    setTimeout(() => setCopiedId(null), 1500);
+    void writeClipboard(msg.content).then((ok) => {
+      if (!ok) {
+        notify("复制失败");
+        return;
+      }
+      setCopiedId(msg.id);
+      setTimeout(() => setCopiedId(null), 1500);
+    });
   };
 
   /**
@@ -355,12 +363,31 @@ function ClassicDialogue() {
 
   // Filter visible messages (user + assistant + 工具结果)
   // 工具结果：新数据为 system + “[工具 X 返回]” 前缀，旧数据为 role:"tool"；其余 system 提示不展示
-  const allVisible = messages.filter(
-    (m) => m.role !== "system" || m.content.startsWith("[工具"),
+  const allVisible = useMemo(
+    () => messages.filter((m) => m.role !== "system" || m.content.startsWith("[工具")),
+    [messages],
   );
   // 开局消息（自动发送的指令）不展示在对话流中
   const openingMsg = allVisible.find((m) => m.opening);
-  const visibleMessages = allVisible.filter((m) => !m.opening);
+  const visibleMessages = useMemo(
+    () => allVisible.filter((m) => !m.opening),
+    [allVisible],
+  );
+  const replyAnchors = useMemo(
+    () => buildReplyAnchors(visibleMessages, { hasFormat }),
+    [visibleMessages, hasFormat],
+  );
+  const handleScrubJump = useCallback((msgId: string) => {
+    const el = scrollRef.current?.querySelector<HTMLElement>(`[data-msg-id="${msgId}"]`);
+    if (!el) return;
+    setIsAtBottom(false);
+    el.scrollIntoView({ block: "start", behavior: "auto" });
+    requestAnimationFrame(() => {
+      const latest = scrollRef.current?.querySelector<HTMLElement>(`[data-msg-id="${msgId}"]`);
+      latest?.scrollIntoView({ block: "start", behavior: "auto" });
+    });
+    setHighlightId(msgId);
+  }, []);
   const lastMsg = visibleMessages[visibleMessages.length - 1];
 
   // 版面数据（章节/场景/推荐）：读最新一条 assistant 消息的 sceneAnalysis（独立格式分析请求结果）
@@ -601,6 +628,7 @@ function ClassicDialogue() {
       )}
 
       {/* Scrollable content */}
+      <div className="nx-chat-stage">
       <div className="seed-dialogue-scroll" ref={scrollRef} onScroll={handleScroll} style={{ paddingBottom: inputHidden ? 8 : 152 }}>
         <div className="seed-dialogue-content">
           {/* Chapter divider：第 N 章 · 章节名（格式分析动态更新，仅冒险会话；无分析数据固定第一章） */}
@@ -902,6 +930,8 @@ function ClassicDialogue() {
             </div>
           )}
         </div>
+      </div>
+      <ChatScrubRail anchors={replyAnchors} scrollRef={scrollRef} onJump={handleScrubJump} />
       </div>
 
       {/* Bottom input area：下滑看历史时自动隐藏（含推荐条），上滑/滚到底/输入中自动显示 */}

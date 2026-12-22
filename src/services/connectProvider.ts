@@ -179,7 +179,8 @@ async function testWrite(
         messages: [{ role: "user", content: "请只回复：好" }],
         thinking: false, // 最小请求：不开思考
         signal: controller.signal,
-        params: { max_tokens: 8 },
+        params: { max_tokens: 64 },
+        options: { thinkingParam: "send" },
       })) {
         if (chunk.content || chunk.thinking) {
           got = true;

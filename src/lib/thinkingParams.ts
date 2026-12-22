@@ -40,6 +40,35 @@ export function thinkingBudget(level: ThinkingLevel): number | undefined {
   }
 }
 
+/**
+ * 思考模型（Gemini 2.5/3.x、DeepSeek R1/V3.x、Qwen3 等）把「思考 token + 正文 token」合算进同一个
+ * max_tokens / maxOutputTokens 预算。若上层给了较小的 max_tokens（如「短回复」1024 或后台 JSON 任务上限），
+ * 思考会直接吃光额度导致正文/JSON 在几十个字处腰斩。
+ * 补齐策略与 anthropicFormat 对齐：在原正文上限之外预留思考缓冲；高值显式预算不强改。
+ */
+export function adjustMaxTokensForThinking(input: {
+  maxTokens: unknown;
+  level: ThinkingLevel;
+  model: string;
+  thinkingActive: boolean;
+}): number | undefined {
+  const raw =
+    typeof input.maxTokens === "number" && Number.isFinite(input.maxTokens) ? input.maxTokens : undefined;
+  if (raw === undefined || raw <= 0) return undefined;
+  // 无法彻底关闭思考的模型（如 Gemini 2.5 Pro / Gemini 3.x Pro / 4），即使关思考也会消耗 minimal 思考 token
+  const mandatoryThinking = /gemini-(2\.5-pro|3|4)/i.test(input.model);
+  if (!input.thinkingActive && !(mandatoryThinking && input.level === "off")) return raw;
+  if (input.level === "off") {
+    return Math.max(raw, raw + 1024);
+  }
+  const budget = thinkingBudget(input.level);
+  if (budget !== undefined) {
+    return Math.max(raw, raw + Math.max(budget, 3072));
+  }
+  // auto 档位：仅当原 max_tokens < 2048（如短回复 1024）时追加思考缓冲，尊重显式大预算
+  return raw < 2048 ? raw + 3072 : raw;
+}
+
 /* ---------- 模型族判断 ---------- */
 
 export const THINKING_MODEL_PATTERNS: Array<string | RegExp> = [

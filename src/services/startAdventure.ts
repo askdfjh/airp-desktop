@@ -42,6 +42,7 @@ import {
 } from "@/lib/randomness/openingCooldown";
 import { loadOpeningCooldown, recordOpeningPicks } from "@/lib/randomness/openingCooldownStore";
 import { defaultPacing } from "@/lib/pacing";
+import { filterEntriesByWorldScopes, getEntryExclusiveScope, resolveActiveWorldScopes } from "@/lib/worldBookEngine";
 import {
   formatOpeningPlanPrompt,
   getOpeningFlavorTags,
@@ -595,8 +596,17 @@ export async function startAdventure(opts: StartAdventureOptions): Promise<strin
           model: providerState.activeModel || castProvider.models?.[0] || "",
         }
       : null;
-  const activeBookEntries = (selectedBook?.entries ?? []).filter((e) => !e.disable);
-  const coreBookEntries = activeBookEntries.filter((e) => e.constant);
+  const selectedBookScopes = selectedBook
+    ? resolveActiveWorldScopes(selectedBook, { systemPrompt: finalSystemPrompt })
+    : {};
+  const activeBookEntries = selectedBook
+    ? filterEntriesByWorldScopes(selectedBook.entries, selectedBookScopes, { excludeUnresolvedExclusive: true })
+    : [];
+  const coreBookEntries = activeBookEntries.filter((e) => {
+    if (e.constant) return true;
+    const scope = getEntryExclusiveScope(e);
+    return Boolean(scope && selectedBookScopes[scope.group] === scope.tag);
+  });
   const summaryEntries = (coreBookEntries.length > 0 ? coreBookEntries : activeBookEntries).slice(0, 4);
   const worldSummary = summaryEntries
     .map((e) => `${e.title}：${e.content.replace(/\s+/g, " ").trim().slice(0, 80)}`)

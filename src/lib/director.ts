@@ -107,8 +107,10 @@ function strangerLine(state: PacingState): string {
  * R31：这一段算不算「太平淡」。
  * 紧张度最低就是 1，上行前段目标只有 2.x 时 `target − 2` 永远够不着，
  * 改成「差一档」或「实际就是 1」（实打实的什么都没发生）。
+ * 但实际紧张度已经 ≥ 6（明确高危/生死冲突）时绝不再判「太平淡」，防止高潮期 7～8 分反被继续加压。
  */
 export function isFlat(actual: number, target: number): boolean {
+  if (actual >= 6) return false;
   return actual <= target - 1 || actual <= 1;
 }
 
@@ -125,12 +127,13 @@ export function beginTurn(prev: PacingState, input: BeginTurnInput): BeginTurnRe
   state.budget = Math.max(0, Math.round(input.budget));
 
   // 1. 阶段只往前（N4c：有卷纲时上行→高潮还要看节拍用量 / 玩家是否撞上主线）
+  // 只有真的确认过在主线上（lastOnArc === true）才算撞主线，避免未分析前的 undefined 被误判为 true
   const prevActual = actualTension(state.tensions, 3);
   const phase = nextPhase(state, {
     p,
     turn,
     hasPlan: !!input.plan,
-    onArc: state.lastOnArc !== false,
+    onArc: state.lastOnArc === true,
     actual: prevActual,
   });
   if (phase !== state.phase) {
@@ -183,16 +186,23 @@ export function beginTurn(prev: PacingState, input: BeginTurnInput): BeginTurnRe
   // 熟悉阶段的「太激烈」只在明确冲突（≥5）时出：日常探索被模型打到 2～4 是常态，
   // 按「目标 +2」压会把熟悉阶段锁死，还挡住「连续两轮 ≥4 提前进上行」的出口。
   // 上行（R9）：模型给有冲突的段落打 4～5 是正常的，只有 ≥ max(目标 + 2, 6) 才算「太激烈」。
+  // 连续高压兜底：无论处于哪个阶段（含高潮与末世高危题材），只要连续 3 轮紧张度 ≥ 7，
+  // 都强制触发喘息收口，防止剧情一直高强度连打、完全没有落定与休整空间。
+  const sustainedHigh =
+    state.tensions.length >= 3 && state.tensions.slice(-3).every((t) => t >= 7);
   const hot =
-    state.phase === "familiar"
+    sustainedHigh ||
+    (state.phase === "familiar"
       ? actual >= 5
       : state.phase === "rise"
         ? actual >= Math.max(target + 2, 6)
-        : actual >= target + 2;
+        : actual >= target + 2);
 
   if (hot && cardAllowed(state, "hot", turn)) {
     reason = "太激烈";
-    card = "这一段把眼前的事收个尾，给人物喘口气。";
+    card = sustainedHigh
+      ? "前面已经连续多段高压冲突，这一段务必把眼前的危机先收个尾，让人物真正喘口气（休整、包扎、分物资或平缓交谈），结尾不要再突然空降新怪物、突发伏击或强制悬崖。"
+      : "这一段把眼前的事收个尾，给人物喘口气，结尾不要再突然塞入新的突发危机。";
     markCard(state, "hot", turn);
     state.flatRounds = 0;
   } else if (cast.overload && cardAllowed(state, "cast", turn)) {
@@ -356,8 +366,12 @@ export function finishTurn(prev: PacingState | undefined, input: FinishTurnInput
   }
 
   if (state.phase === "climax" && input.arcResolved) {
-    state.phase = "resolve";
-    state.phaseStartTurn = state.rounds[state.rounds.length - 1]?.turn ?? state.phaseStartTurn;
+    const curTurn = state.rounds[state.rounds.length - 1]?.turn ?? state.phaseStartTurn;
+    // 防轻量模型刚进高潮就误判收束：至少在高潮阶段写满 3 轮（无 rounds 记录时保留兜底）
+    if (state.rounds.length === 0 || curTurn - state.phaseStartTurn >= 3) {
+      state.phase = "resolve";
+      state.phaseStartTurn = curTurn;
+    }
   }
 
   return state;

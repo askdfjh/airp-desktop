@@ -4,7 +4,8 @@ import {
   Check, ChevronRight, Cloud, Download, FileText, Loader2, Plus, RefreshCw, Settings2, Upload, Wrench,
 } from "lucide-react";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
-import { open, readTextFile } from "@tauri-apps/plugin-fs";
+import { readTextFile } from "@tauri-apps/plugin-fs";
+import { writeExportTextFile } from "@/lib/saveTextFile";
 import { getVersion } from "@tauri-apps/api/app";
 import { useUIStore } from "@/stores/uiStore";
 import { useProviderStore } from "@/stores/providerStore";
@@ -199,17 +200,8 @@ export function SimpleSettings() {
       if (!path) return;
       const data = await exportAllData(backupItems);
       const payload = password ? await encryptBackup(data, password) : data;
-      // 安卓文档 URI 不接受截断模式（wt），改用普通写模式打开系统刚创建的空文件
       const text = JSON.stringify(payload, null, 2);
-      const handle = await open(
-        path,
-        isAndroid ? { write: true, create: true, truncate: false } : { write: true, create: true, truncate: true },
-      );
-      try {
-        await handle.write(new TextEncoder().encode(text));
-      } finally {
-        await handle.close();
-      }
+      await writeExportTextFile(path, text);
       notify(password ? "已备份并加密（请牢记密码）" : "已备份到文件");
     } catch (e) {
       console.error("[simple-settings] backup failed:", e);
@@ -476,7 +468,7 @@ export function SimpleSettings() {
                 <span className="nx-set-row-b">
                   <span className="nx-set-t">回复长度</span>
                   <span className="nx-set-d">
-                    {(REPLY_OPTIONS.find((o) => o.id === replyLength)?.hint ?? "沿用所选文风") + "（仅对故事生效）"}
+                    {(REPLY_OPTIONS.find((o) => o.id === replyLength)?.hint ?? "沿用所选文风") + "（文风生效时适用）"}
                   </span>
                 </span>
                 <div className="nx-set-seg">

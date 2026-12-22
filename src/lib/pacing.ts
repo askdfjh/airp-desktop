@@ -260,11 +260,20 @@ export function nextPhase(
     return "familiar";
   }
   if (state.phase === "rise") {
-    // N4c：有卷纲时要走满 2 条上行节拍才进高潮；玩家主动撞上主线（onArc 且实际 ≥ 6）可提前；p ≥ 0.9 直接进
+    // N4c：有卷纲时要走满 2 条上行节拍才进高潮；玩家主动撞上主线可提前，但至少在上行待满 8 轮
+    // 且已有一定进展（p≥0.20 / 已触发 ≥1 条上行节拍 / 上行满 16 轮），防止高压题材（如丧尸末世）开局几轮秒进高潮；p ≥ 0.9 直接进
     if (p >= 0.90) return "climax";
     if (ctx.hasPlan) {
       if (p >= 0.70 && state.riseBeatsUsed >= 2) return "climax";
-      if (ctx.onArc && (ctx.actual ?? 0) >= 6) return "climax";
+      const riseElapsed = Math.max(0, turn - state.phaseStartTurn);
+      if (
+        ctx.onArc &&
+        (ctx.actual ?? 0) >= 6 &&
+        riseElapsed >= 8 &&
+        (p >= 0.20 || state.riseBeatsUsed >= 1 || riseElapsed >= 16)
+      ) {
+        return "climax";
+      }
       return "rise";
     }
     if (p >= 0.70) return "climax";

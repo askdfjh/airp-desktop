@@ -34,6 +34,7 @@ export interface MessageRowProps {
   busy: boolean;
   hasFormat: boolean;
   highlight: string;
+  jumped?: boolean;
   isNew: boolean;
   menuOpen: boolean;
   editing: boolean;
@@ -61,6 +62,7 @@ export const MessageRow = memo(function MessageRow({
   busy,
   hasFormat,
   highlight,
+  jumped,
   isNew,
   menuOpen,
   editing,
@@ -161,7 +163,13 @@ export const MessageRow = memo(function MessageRow({
         if (e.target !== e.currentTarget) return;
         if (isNew) api.clearNew(m.id);
       }}
-      className={"nx-msg nx-msg--" + m.role + (highlight ? " nx-msg-highlight" : "") + (skipLayout ? " nx-msg-skip" : "")}
+      className={
+        "nx-msg nx-msg--" +
+        m.role +
+        (highlight ? " nx-msg-highlight" : "") +
+        (jumped ? " nx-msg-jump" : "") +
+        (skipLayout ? " nx-msg-skip" : "")
+      }
       onContextMenu={ctxHandler(() => api.menuItemsFor(m))}
       onTouchStart={() => api.startLongPress(m.id)}
       onTouchEnd={api.endLongPress}

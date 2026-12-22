@@ -113,7 +113,7 @@ const TOPIC_SUB_WHITELIST: Partial<Record<string, Partial<Record<string, readonl
   "all-transmigration": { modern: ["city", "work", "campus", "rich"] },
   "all-system": { modern: ["city", "work", "campus", "rich"] },
   "all-apocalypse": {
-    modern: ["city", "campus"],
+    modern: ["city", "work", "campus", "village"],
     cultivation: ["sect", "rogue", "clan"],
   },
   "all-rules": { modern: ["city", "work", "campus"] },

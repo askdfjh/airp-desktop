@@ -1928,10 +1928,12 @@ span.nx-preview-base { cursor: default; }
 }
 
 
+.nx-chat-stage { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .nx-chat-scroll { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; -webkit-overflow-scrolling: touch; }
 .nx-chat-body { max-width: 680px; margin: 0 auto; padding: 14px 24px 40px; }
 
-.nx-msg { position: relative; margin-bottom: 24px; }
+.nx-msg { position: relative; margin-bottom: 24px; scroll-margin-top: 16px; }
+[data-msg-id] { scroll-margin-top: 16px; }
 .nx-msg-highlight, .nx-msg-jump { border-radius: 10px; animation: nx-msg-flash 1.6s ease-out; }
 @keyframes nx-msg-flash { from { background: var(--seed-accent-bg); } to { background: transparent; } }
 
@@ -3525,4 +3527,122 @@ span.nx-preview-base { cursor: default; }
 /* 简洁设置页：当前会话文风空白时，回复长度 / 创作风格不生效 */
 .nx-set-row.is-off { opacity: 0.45; }
 .nx-set-row.is-off .nx-set-seg button { cursor: not-allowed; }
+
+/* ---------- 文章右边缘快滑跳转预览条 ---------- */
+.nx-scrub-wrap {
+  position: absolute;
+  top: 14px;
+  bottom: 14px;
+  right: 4px;
+  width: 24px;
+  z-index: 18;
+  pointer-events: none;
+}
+.nx-scrub-rail {
+  position: absolute;
+  inset: 0;
+  pointer-events: auto;
+  touch-action: none;
+  cursor: ns-resize;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.nx-scrub-track {
+  position: absolute;
+  top: 6px;
+  bottom: 6px;
+  right: 6px;
+  width: 3px;
+  border-radius: 999px;
+  background: var(--nr-line);
+  opacity: 0;
+  transition: opacity var(--dur-fast) var(--ease-standard);
+}
+.nx-scrub-wrap.is-dragging .nx-scrub-track {
+  opacity: 0.7;
+}
+.nx-scrub-thumb {
+  position: absolute;
+  right: 5px;
+  width: 5px;
+  height: 30px;
+  border-radius: 999px;
+  background: var(--nr-ink-3);
+  opacity: 0.24;
+  transform: translateY(-50%);
+  transition: opacity var(--dur-fast) var(--ease-standard), width var(--dur-fast) var(--ease-standard), background-color var(--dur-fast) var(--ease-standard);
+}
+.nx-scrub-wrap.is-active .nx-scrub-thumb {
+  opacity: 0.62;
+}
+.nx-scrub-wrap.is-dragging .nx-scrub-thumb {
+  width: 7px;
+  right: 4px;
+  opacity: 0.96;
+  background: var(--nr-accent);
+}
+@media (hover: hover) {
+  .nx-scrub-rail:hover .nx-scrub-track { opacity: 0.45; }
+  .nx-scrub-rail:hover .nx-scrub-thumb { opacity: 0.78; background: var(--nr-accent); }
+}
+.nx-scrub-card {
+  position: absolute;
+  right: 32px;
+  width: min(268px, calc(100vw - 64px));
+  padding: 10px 12px;
+  border: 1px solid var(--nr-line);
+  border-radius: 14px;
+  background: var(--nr-surface);
+  box-shadow: var(--nr-shadow-pop);
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+.nx-scrub-card.is-cancelled {
+  opacity: 0.65;
+}
+.nx-scrub-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 5px;
+}
+.nx-scrub-card-idx {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--nr-accent);
+  white-space: nowrap;
+}
+.nx-scrub-card-ch {
+  font-size: 11px;
+  color: var(--nr-ink-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.nx-scrub-card-cancel {
+  font-size: 11px;
+  color: var(--danger, #e5484d);
+  white-space: nowrap;
+}
+.nx-scrub-card-user {
+  font-size: 11.5px;
+  color: var(--nr-ink-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin-bottom: 4px;
+}
+.nx-scrub-card-body {
+  font-family: var(--reader-font);
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--seed-fg);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+}
+
 

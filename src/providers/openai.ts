@@ -1,7 +1,14 @@
 import type { ChatStreamChunk, ThinkingLevel, ToolDefinition, ToolCall } from "@/types";
 import { logError, logWarn } from "@/lib/appLog";
 import { acquireRequestSlot } from "@/lib/requestGate";
-import { buildOpenAICompatThinking, hostOf, normalizeThinkingLevel, shouldKeepReasoning } from "@/lib/thinkingParams";
+import {
+  adjustMaxTokensForThinking,
+  buildOpenAICompatThinking,
+  hostOf,
+  isThinkingModel,
+  normalizeThinkingLevel,
+  shouldKeepReasoning,
+} from "@/lib/thinkingParams";
 import { rustSseStream } from "./transport";
 
 export async function fetchAvailableModels(
@@ -189,6 +196,19 @@ export async function* chatStream(
     });
 
     const b: Record<string, unknown> = { model, stream: true, ...p, messages: sentMessages, ...fields };
+    if (b.max_tokens !== undefined) {
+      const thinkingActive =
+        !omitThinking &&
+        effectiveLevel !== "off" &&
+        (sendsThinking || (options?.modelThinking ?? isThinkingModel(model)));
+      const adjusted = adjustMaxTokensForThinking({
+        maxTokens: b.max_tokens,
+        level: effectiveLevel,
+        model,
+        thinkingActive,
+      });
+      if (adjusted !== undefined) b.max_tokens = adjusted;
+    }
     if (hasTools && !omitTools) {
       b.tools = tools;
       b.tool_choice = "auto";

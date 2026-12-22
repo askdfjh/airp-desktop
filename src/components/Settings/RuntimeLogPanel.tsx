@@ -1,6 +1,16 @@
 import { useEffect, useRef, useState } from "react";
 import { RefreshCw, Trash2, FileText } from "lucide-react";
-import { getLogs, logsToText, clearLogs, type RuntimeLogEntry, type LogLevel } from "@/lib/appLog";
+import {
+  getLogs,
+  clearLogs,
+  hydrateRuntimeLogs,
+  exportAllLogsText,
+  formatMetaText,
+  type RuntimeLogEntry,
+  type LogLevel,
+} from "@/lib/appLog";
+import { writeClipboard } from "@/lib/clipboard";
+import { writeExportTextFile } from "@/lib/saveTextFile";
 import { useUIStore } from "@/stores/uiStore";
 import { ComplianceNotice } from "./ComplianceNotice";
 
@@ -31,8 +41,16 @@ export function RuntimeLogPanel() {
   const listRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
+    let alive = true;
+    void hydrateRuntimeLogs().then(() => {
+      if (alive) setLogs(getLogs(500));
+    });
+    return () => { alive = false; };
+  }, []);
+
+  useEffect(() => {
     if (!autoRefresh) return;
-    const timer = setInterval(() => setLogs(getLogs(300)), 2000);
+    const timer = setInterval(() => setLogs(getLogs(500)), 2000);
     return () => clearInterval(timer);
   }, [autoRefresh]);
 
@@ -48,7 +66,16 @@ export function RuntimeLogPanel() {
 
   const handleCopy = async () => {
     try {
-      await navigator.clipboard.writeText(logsToText(visible));
+      const text = await exportAllLogsText(filter);
+      if (!text.trim()) {
+        notify("暂无可复制的日志");
+        return;
+      }
+      const ok = await writeClipboard(text);
+      if (!ok) {
+        notify("复制失败");
+        return;
+      }
       setCopied(true);
       setTimeout(() => setCopied(false), 1500);
     } catch {
@@ -58,23 +85,28 @@ export function RuntimeLogPanel() {
 
   const handleExport = async () => {
     try {
+      const text = await exportAllLogsText(filter);
+      if (!text.trim()) {
+        notify("暂无可导出的日志");
+        return;
+      }
       const { save } = await import("@tauri-apps/plugin-dialog");
+      const stamp = new Date().toISOString().replace(/[:]/g, "-").slice(0, 19);
       const path = await save({
-        defaultPath: "narra-runtime.log",
+        defaultPath: `narra-runtime-${stamp}.log`,
         filters: [{ name: "日志文件", extensions: ["log", "txt"] }],
       });
       if (!path) return;
-      const { writeTextFile } = await import("@tauri-apps/plugin-fs");
-      await writeTextFile(path, logsToText(visible));
+      await writeExportTextFile(path, text);
       notify("日志已导出");
-    } catch {
-      notify("导出失败");
+    } catch (e) {
+      notify(`导出失败：${e instanceof Error ? e.message : String(e)}`);
     }
   };
 
   const handleClear = () => {
     clearLogs();
-    setLogs(getLogs(300));
+    setLogs(getLogs(500));
     notify("已清空运行日志");
   };
 
@@ -156,17 +188,25 @@ export function RuntimeLogPanel() {
               暂无日志。运行过程出错（如场景生成失败）后会显示在这里。
             </div>
           ) : (
-            visible.map((l, i) => (
-              <div key={l.ts + "-" + i} style={{ display: "flex", gap: 8, alignItems: "baseline" }}>
-                <span style={{ color: "var(--seed-muted)", flexShrink: 0 }}>{formatTime(l.ts)}</span>
-                <span style={{ color: LEVEL_COLORS[l.level], flexShrink: 0, fontWeight: 600 }}>
-                  [{LEVEL_LABELS[l.level]}]
-                </span>
-                <span style={{ color: "var(--seed-fg)" }}>
-                  [{l.tag}] {l.msg}
-                </span>
-              </div>
-            ))
+            visible.map((l, i) => {
+              const metaText = l.meta !== undefined ? formatMetaText(l.meta) : "";
+              return (
+                <div key={l.ts + "-" + i} style={{ display: "flex", gap: 8, alignItems: "baseline", flexWrap: "wrap" }}>
+                  <span style={{ color: "var(--seed-muted)", flexShrink: 0 }}>{formatTime(l.ts)}</span>
+                  <span style={{ color: LEVEL_COLORS[l.level], flexShrink: 0, fontWeight: 600 }}>
+                    [{LEVEL_LABELS[l.level]}]
+                  </span>
+                  <span style={{ color: "var(--seed-fg)", wordBreak: "break-word" }}>
+                    [{l.tag}] {l.msg}
+                  </span>
+                  {metaText && (
+                    <span style={{ color: "var(--seed-muted)", wordBreak: "break-all", fontSize: 11 }}>
+                      {metaText.slice(0, 260)}
+                    </span>
+                  )}
+                </div>
+              );
+            })
           )}
         </div>
       </div>

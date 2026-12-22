@@ -97,7 +97,7 @@ ${arc ? `\n【本卷主线】${arc.goal}${arc.antagonist ? `；关键人物/对�
   "tension": 这一段冲突和危险的程度，0～10 的整数（0 日常、3 小麻烦、5 明确冲突、7 生死或决裂、10 决战）,
   "cast": [{"name": "本段出场的有名字的人（不含主角）", "toward": "yield / hold / none"${castOriginField}}],
   "extras": ["本段出场但没有名字的路人，如「拎保温杯的大姐」「工作人员」，最多 4 条"],
-  "arcResolved": 这一段是否把本卷的主要冲突写到了结局（true / false）,${withArc ? `
+  "arcResolved": 本卷核心矛盾是否已彻底分出胜负或落定结局（true / false；仅到达某地点、暂时脱险、刚与对手照面或冲突仍悬而未决一律填 false）,${withArc ? `
   "onArc": 主角是否主动推进本卷卷纲主线、或主动与本卷关键人物/对手正面互动交锋（true / false；日常起居、帮工、闲聊、闲逛，以及避开主线与关键人物一律 false）` : ""}
   "suggestions": ["下一步可执行的剧情行动或对话", "第二条", "第三条"]${withTitle ? `,
   "storyTitle": "故事书名：用正文呈现的故事内核起一个 4-8 字书名（如：青云问道、雾港档案），不要用「主角的冒险」这类占位名"` : ""}${withProtagonist ? `,

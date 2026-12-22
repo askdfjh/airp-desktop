@@ -30,6 +30,10 @@ export interface OpeningScenePlan {
   label: string;
   /** 15~45 字的场景氛围与圈层说明（展示在预览卡并注入开局规划） */
   hint: string;
+  /** 规划类型：默认 "romance"（情感生活圈）；"disaster" 表示单一灾变方向（不自动注入情感归宿句） */
+  scopeKind?: "romance" | "disaster";
+  /** 单一灾变等排他方向的显式边界提示（写入【开局规划】并供规则书互斥锁识别） */
+  exclusiveNote?: string;
   /** 可选联动舞台 id（如校园 → school，古代宅门 → zhaidou） */
   stageId?: string;
   /** 场景专属舞台气质（覆盖联动舞台的默认压力与筹码） */
@@ -89,6 +93,8 @@ export function getRomanceWeightOption(id: RomanceWeightId | null | undefined): 
 }
 
 export interface TopicOpeningPlanConfig {
+  /** 场景/方向行左侧标签（默认「场景」，末世题材为「灾变」） */
+  sceneLabel?: string;
   scenes: readonly OpeningScenePlan[];
   /** 雷点排除项（默认全不选 = 全部留在随机池；选中的项严格避开） */
   flavors: readonly OpeningFlavorTag[];
@@ -981,6 +987,263 @@ const ROMANCE_CULTIVATION_SCENES: readonly OpeningScenePlan[] = [
   },
 ];
 
+/* ===================== 末世 · 现代 / 废土（4 种单一核心灾变，互斥不叠加） ===================== */
+
+const APOCALYPSE_MODERN_SCENES: readonly OpeningScenePlan[] = [
+  {
+    id: "apoc-zombie",
+    label: "丧尸危机",
+    scopeKind: "disaster",
+    hint: "单一灾变：丧尸爆发与感染威胁，城市秩序骤停，求生重在避噪、封锁与寻找稳妥落脚点。",
+    exclusiveNote: "本局核心灾变仅限「丧尸危机」一种，保持灾种纯粹，不叠加第二类末世灾变。",
+    stageId: "apocalypse",
+    stageFocus: {
+      label: "丧尸异变都市",
+      currency: "安全落脚点、口粮与安静撤离路",
+      pressures: [
+        "声音与光线容易引来街面徘徊的感染者",
+        "门窗封锁与撤离路线需要反复确认留后路",
+        "食物、净水与外伤耗材随天数逐渐消耗",
+        "陌生同行者各怀顾虑，信任靠相处慢慢磨合",
+      ],
+      chips: [
+        "一处出口不止一条、视野开阔的落脚建筑",
+        "一份标有周边街巷与小店的纸质简图",
+        "撬具、结实绳索与加固门窗的日常材料",
+        "一台能收听本地短波广播的旧收音机",
+      ],
+    },
+    proseTint: "写实克制，多写寂静街面的声音落差、门锁与脚步细节；紧张遭遇后自然留出关门歇气、清点物资与日常交谈的喘息节奏。",
+    seedIds: ["first-anomaly", "quiet-dawn", "campus-hold", "quiet-building"],
+    briefPool: {
+      scene: [
+        "拉下卷帘门后只透进一线天光的社区便利店",
+        "一楼大厅玻璃碎裂、通往二层楼梯被家具堵住的旧居民楼",
+        "停着几辆未熄火私家车的地下车库出口坡道",
+        "门禁已反锁、窗帘拉严的沿街二楼小餐馆",
+        "隔着铁栅栏能望见空旷马路的城郊汽修院",
+        "只剩安全通道应急灯亮着的办公楼七层茶水间",
+        "门口堆着快递纸箱、铁门厚重的老式快递驿站",
+        "顶楼水箱旁可以俯瞰半条街动静的老小区天台",
+      ],
+      situation: [
+        "突如其来的混乱打断了归途，你和几名路人临时躲进同一处落脚点，正盘点随身口粮",
+        "关门熬过混乱的第一夜，清晨街面难得安静下来，你准备先探清楼下动静",
+        "同住一栋楼的几户人刚凑到一块商量怎么轮流守夜，对留守还是转移各有打算",
+        "趁着白日街面徘徊的身影散开些许，你想去街对面小店补一点饮水与常用外伤药",
+        "原本停在楼下的车被乱停车辆堵住去路，你正查看步行绕出街区的稳妥小路",
+        "刚把一楼后门重新加固好，屋里剩下的净水只够撑两天，大家正低声商量下一步",
+      ],
+      incident: [
+        "楼下马路传出一声急促的汽车防盗警报，响了十几秒后停下，远处隐约响起杂乱的脚步声。",
+        "对楼阳台上有人轻轻晃动一块白色毛巾，似乎在试探这边屋里还有没有活人。",
+        "门外传来极轻的三声叩门，隔着门镜能看见一个背着帆布包、气喘未平的陌生人。",
+        "清晨巷口难得没见游荡身影，只有一辆车门敞开的面包车斜停在路边，后备箱露出一角纸箱。",
+        "旧收音机断断续续飘出本地应急通知，播报了一处仍在接收滞留市民的临时安置点方向。",
+        "隔壁房间传来压低嗓音的商量声，有人想趁天还亮出门找亲人，也有人觉得该先稳住补给。",
+      ],
+      relation: [
+        "同栋楼里平时很少打照面、这会儿主动搬来铁架堵门的邻居",
+        "混乱发生时顺路躲进同一间店里的陌生路人",
+        "住在隔壁单元、手头刚好带着常备外伤药箱的住户",
+        "在街区住了多年、熟悉每条小巷和后门的本地居民",
+        "原本只是路过办事、被困在这片街区的年轻过客",
+        "带着半箱干粮、习惯把每件杂物理清归类的同层租客",
+      ],
+    },
+  },
+  {
+    id: "apoc-weather",
+    label: "极端天灾",
+    scopeKind: "disaster",
+    hint: "单一灾变：极端气候骤变（极寒、酷热或特大暴雨洪涝中选一种），以温差、遮蔽与能源保命为核心。",
+    exclusiveNote: "本局核心灾变仅限「极端天灾」一种（只围绕单一极端气候展开），保持灾种纯粹，不叠加第二类末世灾变。",
+    stageId: "apocalypse",
+    stageFocus: {
+      label: "极端气候危城",
+      currency: "取暖降温燃料、干燥庇护所与出行窗口",
+      pressures: [
+        "极端气温与恶劣天气把每日外出窗口压得很短",
+        "保温、防潮或降温耗材消耗快，难以轻易补齐",
+        "积水、冰封或风沙让常规道路屡屡受阻",
+        "同处避风避寒屋檐下，燃料与空间分配易生摩擦",
+      ],
+      chips: [
+        "一间密闭性良好、能保温或避暑的实体房间",
+        "几套厚实防风防潮衣物与备用睡袋",
+        "便携气罐、固体燃料或手摇应急灯",
+        "能查清周边地势与积水路线的区域简图",
+      ],
+    },
+    proseTint: "重体感与气候细节，写清冷热、风雨、霜雾与室内炉火灯光；在恶劣天象间歇自然铺出围炉取暖、烘干衣物与补给整理的喘息片刻。",
+    seedIds: ["stranded-road", "mist-town", "office-dusk"],
+    briefPool: {
+      scene: [
+        "玻璃窗蒙满白霜、门缝塞着旧毛巾的居民楼客厅",
+        "屋檐下积水漫过半级台阶的城郊客运站候车厅",
+        "避开强风直吹、靠备用小炉维持微温的社区活动室",
+        "外头风声呼啸、货架还留着半排杂物的乡镇百货店",
+        "地势较高、暂时未被浑水漫入的老式教学楼二层走廊",
+        "拉下防风卷帘、里头堆满纸箱与毯子的物流中转库房",
+        "背风山坳里灯火微弱、挤进了几拨避难旅客的小旅馆大堂",
+        "窗外天色灰沉、众人围坐在干爽角落清点装备的高架站厅",
+      ],
+      situation: [
+        "反常天气持续超过三天，道路中断，你和几名滞留者共用一处避风遮雨的房间",
+        "温度计读数又跌了一截，手头的取暖燃料只够维持两晚，天亮前得盘算对策",
+        "暴雨后的积水稍稍退下去半尺，你打算趁这会儿风势减弱去附近高处查看路况",
+        "屋内门窗有一处密封松动，冷风或热浪不断往里灌，你正找材料临时修补",
+        "几户邻居商量着合用一间最小、最易保温的屋子过夜，顺便汇总各自的干粮",
+        "气象预警广播早已断续不清，大家只能在天气稍缓的空档轮流外出打水与探路",
+      ],
+      incident: [
+        "窗外肆虐了一整夜的风势忽然小了些，云层裂开一道灰白的缝，像是短暂的出门窗口。",
+        "门口传来急促的拍门声，两名浑身湿透或冻得发抖的过路人站在屋檐下请求暂避。",
+        "储物间角落的旧炉子火苗忽然弱下去，清点过后发现耐烧的燃料比预想少了一截。",
+        "隔壁单元有人顺着阳台递过一根结实绳索，想和这边换一点干燥引火物或净水。",
+        "收音机里断断续续传来区域通知，提及城北地势较高的体育馆已腾出集中安置区。",
+        "一截被狂风刮倒的路牌横在巷口，底下恰好压着半个散落出来的户外防潮行李袋。",
+      ],
+      relation: [
+        "手脚麻利、顺手帮着封好门窗缝隙的同楼住户",
+        "赶路途中被反常天象截停在半道的陌生过客",
+        "习惯提前在家备着蜡烛、干粮与防寒毯的谨慎邻居",
+        "熟悉这一带地势高低、知道哪条路不易积水结冰的本地居民",
+        "性格温和、在避难屋里主动烧热水照看众人的同行者",
+        "带着半箱备用电池和工具、做事讲究分摊规矩的临时室友",
+      ],
+    },
+  },
+  {
+    id: "apoc-virus",
+    label: "致命瘟疫",
+    scopeKind: "disaster",
+    hint: "单一灾变：高致死传染病蔓延，封控、防护耗材、对症药品短缺与人际试探构成核心考题。",
+    exclusiveNote: "本局核心灾变仅限「致命瘟疫」一种（真实传染病与医疗秩序冲击），保持灾种纯粹，不叠加第二类末世灾变。",
+    stageId: "apocalypse",
+    stageFocus: {
+      label: "疫区封控城",
+      currency: "防护耗材、退热药品与洁净隔离空间",
+      pressures: [
+        "潜伏期难以肉眼分辨，近距离接触自带心理戒备",
+        "口罩、消毒液与退热止咳类常规药品越来越紧缺",
+        "片区封控与通行查验让跨区寻人或补给困难重重",
+        "谣言传得比通告更快，人群情绪在焦虑与互助间摇摆",
+      ],
+      chips: [
+        "一处通风独立、便于消杀的独居或小团体房间",
+        "几盒未拆封的退热药、电解质与消毒耗材",
+        "一张标注周边社区药房与通道的便签简图",
+        "几户彼此确认过健康状况的互助邻居",
+      ],
+    },
+    proseTint: "冷静细密，多写体温计、消毒水气味、隔门对话与空旷街道的压抑感；同时保留煮粥照料、隔窗寒暄与安稳度日的日常温度。",
+    seedIds: ["stranded-road", "campus-hold", "quiet-building", "signal-note"],
+    briefPool: {
+      scene: [
+        "拉着警戒带、门口贴着最新片区通告的小区北门传达室",
+        "货架半空、空气里飘着淡淡酒精味的街角社区药房",
+        "彼此保持距离、隔着门缝递送物资的老式居民楼走廊",
+        "临时改成片区物资中转点的社区便民服务中心大厅",
+        "窗帘半拉、桌上摆着体温计与热水的独立公寓单间",
+        "只留单侧通道放行、冷清得能听见回声的城郊公路检查站",
+        "门口立着登记本、安静得像深夜一样的宿舍楼一层门厅",
+        "阳光落满空荡长椅、几乎不见行人的老城区街心公园边",
+      ],
+      situation: [
+        "周边街区因突发高致死疫情陆续封控，你盘点完家里的口罩、药品和食物，决定先稳住阵脚",
+        "楼里刚传出有人持续高烧的消息，整层楼的气氛骤然紧绷，邻居们各自关紧了房门",
+        "随行同行者出现轻微低热，尚分不清是普通受凉还是染病，你需要决定如何照看与隔离",
+        "街区物资配送停了两天，你戴好防护准备趁人少出门，去附近小店换点净水和基础药",
+        "听说城西某处站点仍在按序发放基础退烧与补液包，但前往途中要经过两处封控路口",
+        "你和几位彼此照应的楼友约好每日定时报平安，今天轮到楼下那户却迟迟没有回音",
+      ],
+      incident: [
+        "门外地板上被人悄悄放了两排退热药和一张字条，抬头看时走廊尽头的门刚刚轻轻合上。",
+        "片区广播响起新的健康排查通知，要求仍在片区内的住户傍晚前按楼栋登记现状。",
+        "对面楼道里有人隔着纱窗压低声音打听，问这边手里有没有富余的干净饮水可以交换。",
+        "空旷街道上驶过一辆缓行的消杀宣传车，车停在路口短暂停留，广播念出最新通行的路段。",
+        "手机在信号时断时续的间隙弹出一条旧消息，来自一名留在隔壁片区、急需帮助的熟人。",
+        "你在药房外遇上一名戴着双层口罩的陌生人，对方攥着一张皱巴巴的处方单迟疑着不敢敲门。",
+      ],
+      relation: [
+        "习惯把进门消杀流程做得一丝不苟、说话却很平和的对门邻居",
+        "留在空荡街区照看年迈家人的普通居民",
+        "主动帮同楼层住户汇总采购需求的热心住户",
+        "在封控前恰好借住在这片老城区的外地访客",
+        "行事谨慎、对陌生人始终保持安全距离但守信用的同路人",
+        "手里常备温开水与基础退烧护理常识的温和街坊",
+      ],
+    },
+  },
+  {
+    id: "apoc-blackout",
+    label: "能源停摆",
+    scopeKind: "disaster",
+    hint: "单一灾变：全球电网、通讯与现代供应链同步停摆，围绕失电、缺水、硬通货与社区秩序展开。",
+    exclusiveNote: "本局核心灾变仅限「能源停摆」一种（电力、通讯与现代供应链瘫痪），保持灾种纯粹，不叠加第二类末世灾变。",
+    stageId: "apocalypse",
+    stageFocus: {
+      label: "无电静默城",
+      currency: "清洁饮水、耐存干粮、实体货币与备用电源",
+      pressures: [
+        "断电导致高层停水、冷链失效，生鲜食物很快难以保存",
+        "手机与电子支付全面失灵，消息全靠口耳相传与短波收音机",
+        "加油站与物流中断，远距离出行只能靠自行车或步行",
+        "夜幕降临后整片城区漆黑一片，街区治安依赖邻里自发维系",
+      ],
+      chips: [
+        "一台手摇或太阳能充电的短波收音机",
+        "几张小额纸币、耐存罐头与净水片",
+        "一辆结实的脚踏自行车与随身修车工具",
+        "一处低楼层、临近可用水源的安稳住所",
+      ],
+    },
+    proseTint: "贴近现实肌理，多写熄灯后的星空与烛火、手写告示、打水与自行车铃声；危机与烟火日常自然交错，不渲染超自然怪物。",
+    seedIds: ["first-anomaly", "quiet-dawn", "signal-note", "office-dusk"],
+    briefPool: {
+      scene: [
+        "全城熄灯后只剩几根蜡烛摇曳、贴满手写互助告示的小区门厅",
+        "电子收银台早已黑屏、柜台前改用纸笔记账和以物易物的街边粮油店",
+        "停满熄火车辆、如今改由自行车与手推车穿行的宽阔主干道",
+        "傍晚微风里聚集了不少打水居民的老城区手压水井旁",
+        "屋顶架起两块旧太阳能板、能勉强给手电筒充电的社区修车铺",
+        "所有电梯停运后全靠步行上下的居民楼低层楼道口",
+        "门口挂着黑板、每天清晨抄写短波广播消息的菜市场入口",
+        "夜色沉静、没有一点霓虹光污染的河岸步道与小桥头",
+      ],
+      situation: [
+        "全城断电断网已满四天，电子支付全数失效，你正盘点家里的现金、蜡烛与耐存食物",
+        "冰箱里的存货眼看撑不过今天，楼里几户商量着合伙生个小炭炉把生鲜先做成干货",
+        "高层二次供水已经断流，你提着空桶下楼打听附近还能取到干净水的地方",
+        "手机只剩一块无信号的黑屏，你打算去城东广场看看手写寻人墙上有没有熟人留言",
+        "天黑后整条街伸手不见五指，社区几户自发排了巡夜班，今晚正好轮到你们这一组",
+        "街口自发形成了小型换物早市，你带着几件耐用的日用品准备换些食盐与电池",
+      ],
+      incident: [
+        "手摇收音机里沙沙响了半分钟，突然传出清晰的地方广播，提到城郊水厂正靠柴油机限时供水。",
+        "早市角落有人摆出一台修好的旧煤油炉，开出的交换条件不是现金，而是几盒防潮火柴或净水片。",
+        "楼下公告栏新贴了一张手写纸条，落款是隔壁街区，提议两片社区合建白日结伴取水路线。",
+        "傍晚收摊时，一名推着旧自行车的人在路口停下，低声问你知不知道哪里还能换到蜡烛或机械闹钟。",
+        "天黑后巷口亮起一束稳健的手电光，原来是几个熟面孔正推着借来的板车往回运一桶洁净水。",
+        "你翻检旧抽屉时找出一叠早就忘在角落的纸币和一张旧纸质交通图，门外恰好传来邻居商议结伴出门的声音。",
+      ],
+      relation: [
+        "家里留着旧燃气灶与几箱蜡烛、做事条理分明的同楼邻居",
+        "懂一点电路和机械维修、在巷口帮大家修手电筒的普通住户",
+        "平时爱骑行、熟悉城郊各条小路与水井位置的街坊",
+        "在自发换物角里公道记账、口碑不错的街区熟面孔",
+        "断电当天恰好滞留在这片社区、性格爽快的外来过客",
+        "擅长把有限食材做成耐存干粮、乐意跟邻里搭伙做饭的同层住户",
+      ],
+    },
+  },
+];
+
+const APOCALYPSE_WASTELAND_SCENES: readonly OpeningScenePlan[] = APOCALYPSE_MODERN_SCENES.map(
+  ({ seedIds: _dropModernSeeds, ...rest }) => rest,
+);
+
 /* ===================== 题材 × 底座 → 开局规划总表（可扩展至全部题材） ===================== */
 
 const TOPIC_OPENING_PLANS: Readonly<Record<string, Readonly<Partial<Record<string, TopicOpeningPlanConfig>>>>> = {
@@ -999,6 +1262,20 @@ const TOPIC_OPENING_PLANS: Readonly<Record<string, Readonly<Partial<Record<strin
       scenes: ROMANCE_CULTIVATION_SCENES,
       flavors: ROMANCE_AVOIDS,
       maxFlavors: ROMANCE_AVOIDS.length,
+    },
+  },
+  "all-apocalypse": {
+    modern: {
+      sceneLabel: "灾变",
+      scenes: APOCALYPSE_MODERN_SCENES,
+      flavors: [],
+      maxFlavors: 0,
+    },
+    apocalypse: {
+      sceneLabel: "灾变",
+      scenes: APOCALYPSE_WASTELAND_SCENES,
+      flavors: [],
+      maxFlavors: 0,
     },
   },
 };
@@ -1054,10 +1331,23 @@ export function getOpeningPlanConfig(
 ): TopicOpeningPlanConfig | null {
   if (!topicId || !baseId) return null;
   const direct = TOPIC_OPENING_PLANS[topicId]?.[baseId];
-  if (direct) return direct;
   // 非纯情感女频题材，或从女频入口进入的通用题材，统一接入共用感情线层
   const isFemaleOwned = topicId.startsWith("female-") && topicId !== "female-romance";
   const isGeneralInFemale = topicId.startsWith("all-") && audience === "female";
+  if (direct) {
+    if (isGeneralInFemale && direct.flavors.length === 0 && !direct.romanceWeights) {
+      const rule = FEMALE_TOPIC_ROMANCE_RULES[topicId] ?? { defaultWeight: "main" as const };
+      const femaleLayer = buildFemaleRomanceLayerConfig(rule);
+      return {
+        ...direct,
+        flavors: femaleLayer.flavors,
+        maxFlavors: femaleLayer.maxFlavors,
+        romanceWeights: femaleLayer.romanceWeights,
+        defaultRomanceWeight: femaleLayer.defaultRomanceWeight,
+      };
+    }
+    return direct;
+  }
   if (isFemaleOwned || isGeneralInFemale) {
     const rule = FEMALE_TOPIC_ROMANCE_RULES[topicId] ?? { defaultWeight: "main" as const };
     return buildFemaleRomanceLayerConfig(rule);
@@ -1155,20 +1445,31 @@ export function formatOpeningPlanPrompt(
   romanceWeight?: RomanceWeightOption | null,
 ): string {
   const lines: string[] = [];
+  const isDisasterScene = scenePlan?.scopeKind === "disaster";
   if (scenePlan) {
-    lines.push(`- 场景方向：${scenePlan.label}（${scenePlan.hint}）`);
+    if (isDisasterScene) {
+      lines.push(`- 唯一灾变：${scenePlan.label}（${scenePlan.hint}）`);
+      if (scenePlan.exclusiveNote) {
+        lines.push(`- 灾变边界：${scenePlan.exclusiveNote}`);
+      }
+    } else {
+      lines.push(`- 场景方向：${scenePlan.label}（${scenePlan.hint}）`);
+    }
     if (scenePlan.proseTint) {
       lines.push(`- 质感侧重：${scenePlan.proseTint}`);
     }
   }
   if (romanceWeight?.id === "none") {
     lines.push(`- 感情线比重：${romanceWeight.label}（${romanceWeight.hint}）`);
+    if (isDisasterScene) {
+      return `【开局规划】本次故事的核心灾变方向如下，第一幕与后续展开请保持灾种纯粹：\n${lines.join("\n")}`;
+    }
     return `【感情线规划】\n${lines.join("\n")}`;
   }
   if (romanceWeight) {
     lines.push(`- 感情线比重：${romanceWeight.label}（${romanceWeight.hint}）`);
   }
-  const hasRomanceContext = Boolean(scenePlan || romanceWeight || avoidTags.length > 0);
+  const hasRomanceContext = Boolean((scenePlan && !isDisasterScene) || romanceWeight || avoidTags.length > 0);
   if (hasRomanceContext) {
     const avoidsMultiSpark = avoidTags.some((f) => f.id === "no-multi-spark");
     if (!avoidsMultiSpark) {
@@ -1186,9 +1487,13 @@ export function formatOpeningPlanPrompt(
     }
   }
   if (lines.length === 0) return "";
-  const header = scenePlan
-    ? "【开局规划】本次故事的场景圈层与情感避雷边界如下，第一幕与人物塑造请自然贴合："
-    : "【感情线规划】本故事包含自然生长的感情线，比重与避雷边界如下，请在推进题材主线的同时自然融入人物互动：";
+  const header = isDisasterScene
+    ? hasRomanceContext
+      ? "【开局规划】本次故事的核心灾变方向与感情线规划如下，第一幕与后续展开请保持灾种纯粹并自然贴合："
+      : "【开局规划】本次故事的核心灾变方向如下，第一幕与后续展开请保持灾种纯粹："
+    : scenePlan
+      ? "【开局规划】本次故事的场景圈层与情感避雷边界如下，第一幕与人物塑造请自然贴合："
+      : "【感情线规划】本故事包含自然生长的感情线，比重与避雷边界如下，请在推进题材主线的同时自然融入人物互动：";
   return `${header}\n${lines.join("\n")}`;
 }
 
@@ -1250,7 +1555,10 @@ export function summarizeOpeningPlanForCast(
   romanceWeight?: RomanceWeightOption | null,
 ): string {
   const parts: string[] = [];
-  if (scenePlan) parts.push(`场景方向「${scenePlan.label}」：${scenePlan.hint}`);
+  if (scenePlan) {
+    const prefix = scenePlan.scopeKind === "disaster" ? "唯一灾变" : "场景方向";
+    parts.push(`${prefix}「${scenePlan.label}」：${scenePlan.hint}`);
+  }
   if (romanceWeight) parts.push(`感情线比重「${romanceWeight.label}」：${romanceWeight.hint}`);
   if (romanceWeight?.id !== "none" && avoidTags.length > 0) {
     parts.push(`避雷排除「${avoidTags.map((f) => f.label).join("、")}」：${avoidTags.map((f) => f.hint).join(" ")}`);

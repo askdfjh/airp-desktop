@@ -1,11 +1,11 @@
-import type { Message, Session, SessionEntry, StoryArcVolume } from "@/types";
+import type { Message, ProviderType, Session, SessionEntry, StoryArcVolume } from "@/types";
 import { streamChat } from "@/providers";
 import { loadMessages, hardDeleteSession, copyCharacterStates } from "@/lib/db";
 import { bookForSession, sessionProfile } from "@/lib/sessionProfile";
 import { extractCharacters, saveExtractedCharacters, estimateTokens, type ExtractedCharacterInfo } from "@/lib/characterExtract";
 import { extractSessionEntries, mergeSessionEntries } from "@/lib/sessionEntryExtract";
 import { useProviderStore } from "@/stores/providerStore";
-import { useSessionStore } from "@/stores/sessionStore";
+import { useSessionStore, ensureSessionHydrated } from "@/stores/sessionStore";
 import { useUIStore, surfaceAiBlocker, type CompressHintKind } from "@/stores/uiStore";
 import { useWorldStore } from "@/stores/worldStore";
 import { normalizePacing, volumeBudget, volumeProgress } from "@/lib/pacing";
@@ -41,11 +41,16 @@ export {
   computeCompressWindow,
 };
 
-/** 当前模型的上下文窗口：手动设置优先，否则按模型识别（lib/modelCaps），并封顶 300K */
-export function getContextWindowTokens(): number {
+/** 当前模型的原始上下文窗口（不封顶 300K，仅用于上下文硬溢出安全裁剪） */
+export function getRawContextWindowTokens(): number {
   const ps = useProviderStore.getState();
   const p = ps.providers.find((x) => x.id === ps.activeProviderId);
-  return capContextWindow(modelCaps(p, ps.activeModel).contextWindow);
+  return modelCaps(p, ps.activeModel).contextWindow;
+}
+
+/** 当前模型的上下文窗口：手动设置优先，否则按模型识别（lib/modelCaps），并封顶 300K */
+export function getContextWindowTokens(): number {
+  return capContextWindow(getRawContextWindowTokens());
 }
 /** 压缩超时（毫秒） */
 export const COMPRESS_TIMEOUT_MS = 90_000;
@@ -69,13 +74,22 @@ const INJECT_OVERHEAD_TOKENS = 6000;
 
 export type CompressStage = "extracting" | "summarizing";
 
+export interface CompressProvider {
+  model: string;
+  baseUrl: string;
+  apiKey: string;
+  type?: ProviderType;
+  protocol?: "openai" | "anthropic" | "gemini";
+  thinkingParam?: "auto" | "send" | "omit";
+}
+
 export interface CompressContext {
   session: Session;
   messages: Message[];
   playerCharacterName?: string;
   worldBookName?: string;
   worldBookId: string | null;
-  provider: { model: string; baseUrl: string; apiKey: string };
+  provider: CompressProvider;
   signal?: AbortSignal;
   onStage?: (stage: CompressStage) => void;
 }
@@ -121,17 +135,20 @@ export function estimateCompressTokens(session: Session, messages: Message[]): n
 }
 
 function buildSummaryWindowText(window: Message[]): string {
-  const out: string[] = [];
-  let total = 0;
+  const lines: string[] = [];
   for (const m of window) {
-    if (m.role === "system") continue;
+    if (m.role === "system" || m.error) continue;
     const label = m.role === "user" ? "玩家" : "AI";
     const text = (m.content || "").slice(0, 800);
-    out.push(`${label}：${text}`);
-    total += text.length + label.length + 2;
-    if (total > SUMMARY_WINDOW_CHARS) break;
+    if (!text.trim()) continue;
+    lines.push(`${label}：${text}`);
   }
-  return out.join("\n");
+  const full = lines.join("\n");
+  if (full.length <= SUMMARY_WINDOW_CHARS) return full;
+  // 超长卷同时采样首段 + 尾段（7k + 13k），避免只看开头漏掉中后期新出现的地点/物品/势力
+  const headBudget = Math.floor(SUMMARY_WINDOW_CHARS * 0.35);
+  const tailBudget = SUMMARY_WINDOW_CHARS - headBudget - 16;
+  return `${full.slice(0, headBudget)}\n…（中段已略）…\n${full.slice(-tailBudget)}`;
 }
 
 /** 把摘要窗口均匀切成多块（每块约 15000 字符），用于 map-reduce 摘要。 */
@@ -161,7 +178,7 @@ async function summarizeChunk(
   chunkText: string,
   index: number,
   total: number,
-  provider: { model: string; baseUrl: string; apiKey: string },
+  provider: CompressProvider,
   signal?: AbortSignal,
 ): Promise<string> {
   const user =
@@ -176,6 +193,7 @@ async function summarizeChunk(
       { role: "user", content: user },
     ],
     thinking: false,
+    options: { thinkingParam: provider.thinkingParam === "omit" ? "omit" : "send" },
     signal,
   })) {
     out += chunk.content;
@@ -189,7 +207,7 @@ async function generateArchive(
   chunks: string[],
   sessionTitle: string,
   parentArchive: string | undefined,
-  provider: { model: string; baseUrl: string; apiKey: string },
+  provider: CompressProvider,
   opts: { no: number; resolved: boolean },
   signal?: AbortSignal,
 ): Promise<{ archive: string; volume: StoryArcVolume; parsed: boolean }> {
@@ -250,6 +268,7 @@ async function generateArchive(
       { role: "user", content: user },
     ],
     thinking: false,
+    options: { thinkingParam: provider.thinkingParam === "omit" ? "omit" : "send" },
     signal,
   })) {
     out += chunk.content;
@@ -259,14 +278,22 @@ async function generateArchive(
   return { archive: archive || "（档案为空）", volume, parsed };
 }
 
-/** 构建关键词索引：角色名/别名 → 窗口内包含该词的消息 id（触发式注入用）。 */
-export function buildContextIndex(chars: ExtractedCharacterInfo[], window: Message[]): string {
+/** 构建关键词索引：角色名/别名（含人物表已知角色） → 窗口内包含该词的消息 id（触发式注入用）。 */
+export function buildContextIndex(
+  chars: ExtractedCharacterInfo[],
+  window: Message[],
+  extraKeywords: readonly string[] = [],
+): string {
   const keywords = new Set<string>();
   for (const c of chars) {
     if (c.name && c.name.trim().length >= 2) keywords.add(c.name.trim());
     for (const a of c.aliases || []) {
       if (a && a.trim().length >= 2) keywords.add(a.trim());
     }
+  }
+  for (const kw of extraKeywords) {
+    const trimmed = (kw || "").trim();
+    if (trimmed.length >= 2) keywords.add(trimmed);
   }
   const index: Record<string, string[]> = {};
   for (const kw of keywords) {
@@ -287,9 +314,25 @@ export function buildContextIndex(chars: ExtractedCharacterInfo[], window: Messa
 export async function compressSession(ctx: CompressContext): Promise<CompressResult> {
   const { session, messages, provider, signal, onStage } = ctx;
   const { window, kept } = computeCompressWindow(session, messages);
-  const estimatedTokens = estimateCompressTokens(session, messages);
-  if (window.length === 0) {
-    return { ok: false, reason: "没有可整理的内容（已全部在最近保留范围内）", charactersSaved: 0, windowCount: 0, keptCount: kept.length, estimatedTokens };
+  // 新卷是独立空会话（不复制旧卷消息），因此档案/角色/条目/索引必须覆盖本卷全部未摘要消息（含最后 10 轮的高潮与收尾），
+  // 否则本卷末尾 10 轮既不会进新卷历史，又不在档案里，造成卷末剧情整段黑洞。
+  const cutIdx = session.lastSummarizedMessageId
+    ? messages.findIndex((m) => m.id === session.lastSummarizedMessageId)
+    : -1;
+  const unsummarized = (cutIdx >= 0 ? messages.slice(cutIdx + 1) : messages).filter((m) => !m.error);
+  const effectiveWindow = unsummarized.length > 0 ? unsummarized : window;
+  const nonSystemCount = effectiveWindow.filter((m) => m.role !== "system" && m.content?.trim()).length;
+  const estimatedTokens =
+    effectiveWindow.reduce((t, m) => t + estimateTokens(m.content || ""), 0) + PROMPT_OVERHEAD_TOKENS + 1000;
+  if (nonSystemCount < 4) {
+    return {
+      ok: false,
+      reason: "没有可整理的内容（已全部在最近保留范围内）",
+      charactersSaved: 0,
+      windowCount: 0,
+      keptCount: kept.length,
+      estimatedTokens,
+    };
   }
 
   // 第 1 步：提取主要 NPC（底座空白就跳过：不提取角色、不关联规则书）
@@ -301,7 +344,7 @@ export async function compressSession(ctx: CompressContext): Promise<CompressRes
     onStage?.("extracting");
     try {
       chars = await extractCharacters({
-        messages: window,
+        messages: effectiveWindow,
         playerCharacterName: ctx.playerCharacterName,
         worldBookName: ctx.worldBookName,
         whitelist,
@@ -315,14 +358,16 @@ export async function compressSession(ctx: CompressContext): Promise<CompressRes
     }
   }
 
-  // 第 2 步：生成剧情档案（注入父卷档案衔接）+ 提取会话临时世界条目（复用同一窗口文本）。
+  // 第 2 步：生成剧情档案（注入上卷档案衔接）+ 提取会话临时世界条目（复用同一窗口文本）。
   // 两者并行（同一 windowText，互不依赖），降低串行 3 次 LLM 调用的超时风险。
   // 条目提取失败不阻塞压缩（与角色提取同模式）；仅在冒险会话提取（空白会话不关联世界设定）
   onStage?.("summarizing");
-  const windowText = buildSummaryWindowText(window);
+  const windowText = buildSummaryWindowText(effectiveWindow);
   const parent = session.parentId
     ? useSessionStore.getState().sessions.find((s) => s.id === session.parentId)
     : undefined;
+  // 优先用当前卷自带的继承档案（即便父卷被删/分支也不断层），缺失再回落父卷档案
+  const priorArchive = session.archive || parent?.archive;
   let archive: string;
   let sessionEntries: SessionEntry[] | undefined;
   // N4b/B1：卷号取当前卷；已到收束阶段（arcResolved 推进的 resolve）才写真实结局，否则「未完」
@@ -331,7 +376,7 @@ export async function compressSession(ctx: CompressContext): Promise<CompressRes
   let volumeRecord: StoryArcVolume = parseArchiveWithVolume("", { no: volumeNo, resolved }).volume;
   try {
     const [a, entries] = await Promise.all([
-      generateArchive(buildSummaryWindowChunks(window), session.title, parent?.archive, provider, { no: volumeNo, resolved }, signal),
+      generateArchive(buildSummaryWindowChunks(effectiveWindow), session.title, priorArchive, provider, { no: volumeNo, resolved }, signal),
       baseId !== null
         ? extractSessionEntries({
             windowText,
@@ -355,8 +400,9 @@ export async function compressSession(ctx: CompressContext): Promise<CompressRes
     throw e;
   }
 
-  // 第 3 步：关键词索引
-  const contextIndex = buildContextIndex(chars, window);
+  // 第 3 步：原卷关键词索引（索引里的 messageId 属于原卷，因此必须回写到原卷 session 上，
+  // 续集读取 parent.contextIndex 时才能与 parentMessages 对上号；同时纳入人物表已有姓名/别名防提取漏人）
+  const contextIndex = buildContextIndex(chars, effectiveWindow, whitelist);
 
   // 第 4 步：创建续集会话（复制基线卡 + 继承临时条目）+ 在续集上保存提取 + 锁定原会话（原子：失败回滚）
   // 用户已停止时不要创建续集（否则会留下永远打不开的空续集）
@@ -368,7 +414,7 @@ export async function compressSession(ctx: CompressContext): Promise<CompressRes
     const storyArc = appendVolume(session.storyArc, volumeRecord);
     // N4c：新卷在卷纲回来之前按「没有卷纲」走，不能继承上一卷的 current
     const inheritedArc = { volumes: storyArc.volumes, current: undefined };
-    const created = await ss.createContinuationSession(session, { archive, contextIndex, sessionEntries, storyArc: inheritedArc });
+    const created = await ss.createContinuationSession(session, { archive, contextIndex: "", sessionEntries, storyArc: inheritedArc });
     continuationId = created.id;
     const charactersSaved = chars.length > 0
       ? await saveExtractedCharacters(chars, continuationId, ctx.worldBookId)
@@ -394,10 +440,8 @@ export async function compressSession(ctx: CompressContext): Promise<CompressRes
       }
     }
     await ss.lockSession(session.id);
-    // 全部写库步骤成功后再回写原卷（补档案快照 + 记录摘要断点）：放在最后，
-    // 保证任何中途失败时「已回滚，原会话未改动」名副其实——此前档案回写发生在续集创建中，
-    // 失败回滚只删续集不还原档案，原卷会被永久注入描述后续剧情的错误档案
-    await ss.backfillSourceArchive(session.id, archive, window[window.length - 1]?.id);
+    // 全部写库步骤成功后再回写原卷（补档案快照 + 记录摘要断点 + 原卷关键词索引）
+    await ss.backfillSourceArchive(session.id, archive, effectiveWindow[effectiveWindow.length - 1]?.id, contextIndex);
     // 卷记录也回写原卷（原卷只读，但卷记录属于整条故事链的历史）
     ss.setSessionStoryArc(session.id, storyArc);
     // N4c/C1：续集建好后后台生成下一卷卷纲；不挡玩家进续集，没回来前按「没有卷纲」走
@@ -407,7 +451,7 @@ export async function compressSession(ctx: CompressContext): Promise<CompressRes
     return {
       ok: true,
       charactersSaved,
-      windowCount: window.length,
+      windowCount: effectiveWindow.length,
       keptCount: kept.length,
       estimatedTokens,
       continuationSessionId: continuationId,
@@ -424,7 +468,7 @@ export async function compressSession(ctx: CompressContext): Promise<CompressRes
       ok: false,
       reason: "整理失败（续集会话创建异常），已回滚，原会话未改动",
       charactersSaved: 0,
-      windowCount: window.length,
+      windowCount: effectiveWindow.length,
       keptCount: kept.length,
       estimatedTokens,
     };
@@ -622,9 +666,15 @@ export async function runCompression(targetSessionId?: string): Promise<Compress
       surfaceAiBlocker("未配置可用的模型服务，请先在设置中配置");
       return failedCompress("未配置模型服务");
     }
+    if (ps.enabledProviders[provider.id] === false) {
+      surfaceAiBlocker("当前模型服务已停用，请在设置中启用");
+      return failedCompress("模型服务已停用");
+    }
 
+    const targetId = targetSessionId ?? useSessionStore.getState().activeId;
+    if (targetId) await ensureSessionHydrated(targetId);
     const ss = useSessionStore.getState();
-    const session = ss.sessions.find((x) => x.id === (targetSessionId ?? ss.activeId));
+    const session = ss.sessions.find((x) => x.id === targetId);
     if (!session) {
       ui.notify("没有可整理的会话");
       return failedCompress("无活跃会话");
@@ -654,10 +704,11 @@ export async function runCompression(targetSessionId?: string): Promise<Compress
     const ws = useWorldStore.getState();
     // 超时预算 = map 分块轮数 + 串行的角色提取与档案归并两段（只按分块数放大时，
     // 单块会话 90 秒预算覆盖不了最坏 3 次串行调用，弱网必然提前超时）
-    const plannedChunks = Math.max(
-      1,
-      buildSummaryWindowChunks(computeCompressWindow(session, messages).window).length,
-    );
+    const cutForTimeout = session.lastSummarizedMessageId
+      ? messages.findIndex((m) => m.id === session.lastSummarizedMessageId)
+      : -1;
+    const allForTimeout = cutForTimeout >= 0 ? messages.slice(cutForTimeout + 1) : messages;
+    const plannedChunks = Math.max(1, buildSummaryWindowChunks(allForTimeout).length);
     const chunkRounds = Math.max(1, Math.ceil(plannedChunks / COMPRESS_CONCURRENCY));
     const timeoutMs = COMPRESS_TIMEOUT_MS * (chunkRounds + COMPRESS_EXTRA_SERIAL_STAGES);
 
@@ -678,7 +729,14 @@ export async function runCompression(targetSessionId?: string): Promise<Compress
           worldBookName: useUIStore.getState().selectedWorldName ?? undefined,
           worldBookId:
             bookForSession(sessionProfile(session, ws.activeBook?.id ?? null), ws.books, ws.activeBook)?.id ?? null,
-          provider: { model: ps.activeModel, baseUrl: provider.baseUrl, apiKey: provider.apiKey },
+          provider: {
+            model: ps.activeModel,
+            baseUrl: provider.baseUrl,
+            apiKey: provider.apiKey,
+            type: provider.type,
+            protocol: provider.protocol,
+            thinkingParam: provider.thinkingParam,
+          },
           signal: ac.signal,
           onStage: (stage) => useUIStore.getState().setCompressStage(stage),
         });

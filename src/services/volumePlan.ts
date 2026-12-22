@@ -318,7 +318,8 @@ async function askPlan(
       { role: "user", content: prompt.user },
     ],
     thinking: false,
-    params: { temperature: 0.8, max_tokens: 1800 },
+    params: { temperature: 0.8, max_tokens: 2400 },
+    options: { thinkingParam: provider.thinkingParam === "omit" ? "omit" : "send" },
     signal,
   })) {
     if (ch.content) out += ch.content;

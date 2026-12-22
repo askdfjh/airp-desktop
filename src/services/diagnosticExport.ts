@@ -1,5 +1,5 @@
 import { save as saveDialog } from "@tauri-apps/plugin-dialog";
-import { writeTextFile } from "@tauri-apps/plugin-fs";
+import { writeExportTextFile } from "@/lib/saveTextFile";
 import { buildDebugExport } from "@/services/debugExport";
 
 /** 反馈问题：导出诊断信息（不含密钥），返回是否写出文件（规范 UI5-5） */
@@ -12,6 +12,6 @@ export async function exportDiagnosticFile(): Promise<boolean> {
     filters: [{ name: "JSON", extensions: ["json"] }],
   });
   if (!path) return false;
-  await writeTextFile(path, JSON.stringify(data, null, 2));
+  await writeExportTextFile(path, JSON.stringify(data, null, 2));
   return true;
 }

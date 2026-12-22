@@ -13,6 +13,7 @@ import { estimateTokens } from "@/lib/characterExtract";
 import { buildApiMessageList, toolsOnForSession, UNLABELED_SYSTEM_SOURCE } from "@/services/apiMessageBuilder";
 import { resolveGenerationPreset } from "@/lib/generationPreset";
 import { generationParamsOf } from "@/lib/simpleSettingsMap";
+import { formatLogLine, readAllLogsChronological } from "@/lib/appLog";
 import type { ApiMessage } from "@/providers/openai";
 import type { Message } from "@/types";
 
@@ -197,6 +198,8 @@ export async function buildDebugExport(): Promise<Record<string, unknown>> {
   }
 
   const preview = await buildRequestPreview();
+  const runtimeEntries = await readAllLogsChronological("all").catch(() => []);
+  const runtimeLogs = runtimeEntries.slice(-80).map(formatLogLine);
 
   return {
     meta: {
@@ -235,6 +238,7 @@ export async function buildDebugExport(): Promise<Record<string, unknown>> {
     // 人物表（N2）：心思字段 / 别称 / 删除名单全在这里（界面上不显示）
     people: session ? normalizePeople(session.people) : null,
     historyStats: stats,
+    runtimeLogs,
     requestPreview: preview,
   };
 }

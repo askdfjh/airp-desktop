@@ -197,7 +197,7 @@ export const SLOT_DEFS: Readonly<Record<SlotId, SlotDef>> = {
     id: "site_order",
     pack: "thriller",
     label: "当值主事",
-    hint: "在当前现场负责维持秩序、安排行动或把关流程的人（按当前世界观自由落成具体身份）",
+    hint: "在当前处境里掌握关键话语权、场地或去留条件的人（按当前世界观与场景自由落成具体身份，不拘固定头衔）",
   },
   partner: {
     id: "partner",
@@ -221,7 +221,7 @@ export const SLOT_DEFS: Readonly<Record<SlotId, SlotDef>> = {
     id: "supplier",
     pack: "thriller",
     label: "物资经手",
-    hint: "经手补给、工具、药品或落脚处的人（按当前世界观自由落成具体身份）",
+    hint: "手头握有当前稀缺物件、门路或落脚条件的人（按当前场景自由落成具体身份）",
   },
   veteran: {
     id: "veteran",

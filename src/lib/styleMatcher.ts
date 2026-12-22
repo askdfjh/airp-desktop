@@ -140,7 +140,7 @@ const PROSE_PROFILES = {
     label: "冷峻硬朗",
     presetId: "longform" as MatchedStyleId,
     craft:
-      "句子利落冷峻，注重环境压迫感、物资稀缺与器物技术的真实触感；人际试探与互助简洁克制，把宏大背景压进眼前具体的一次抉择里。",
+      "句子利落冷峻，注重环境实感、物资稀缺与器物技术的真实触感；节奏讲究张弛有度，激烈遭遇后允许落定休整、营地日常与克制实在的人际互动，不必每段末尾强行空降新危机或伏击。",
   },
   balancedNarrative: {
     id: "balanced-narrative",

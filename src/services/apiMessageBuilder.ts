@@ -5,7 +5,7 @@ import type { LoadedExtractedCard } from "@/lib/characterExtract";
 import type { CharacterState } from "@/lib/randomness/characterState";
 import { parseSceneAnalysis } from "@/lib/sceneAnalyzer";
 import { parseSceneReply } from "@/lib/sceneTemplate";
-import { buildCharacterContext } from "@/lib/characterExtract";
+import { buildCharacterContext, estimateTokens } from "@/lib/characterExtract";
 import { normalizeNativeReply } from "@/lib/nativeReplyCleaner";
 import { applyAbsolutePromptInjections, buildRelativePromptMessages, presetInjectionBlocks } from "@/lib/promptInjectionEngine";
 import { useSessionStore } from "@/stores/sessionStore";
@@ -16,12 +16,12 @@ import { resolveStoryVoiceMode } from "@/lib/randomness/npcVoiceLayer";
 import { buildOffstageLines, buildRumorLines } from "@/lib/offstage";
 import { splitCastPersons } from "@/lib/castWatch";
 import { buildStageAnchor, resolveStatePack, type StageState } from "@/lib/randomness/stageState";
-import { buildWorldContextSplit } from "@/lib/worldBookEngine";
+import { buildWorldContextSplit, resolveActiveWorldScopes } from "@/lib/worldBookEngine";
 import { useGenerationStore } from "@/stores/generationStore";
 import { resolveGenerationPreset, resolveSessionAutoProse, resolveSessionChannelCraft, resolveSessionNaturalProseBaseline } from "@/lib/generationPreset";
 import { sessionProfile } from "@/lib/sessionProfile";
 import { useWorldStore } from "@/stores/worldStore";
-import { estimateOccupancyTokens, getContextWindowTokens } from "@/services/contextCompress";
+import { estimateOccupancyTokens, getContextWindowTokens, getRawContextWindowTokens } from "@/services/contextCompress";
 import { pickCollapsibleToolIds, toolPlaceholder, dedupeParagraphs } from "@/lib/contextPrune";
 
 /** 回复长度指令（追加到第一条 system 消息末尾，并注明"以本条为准"）；medium 不追加 */
@@ -226,40 +226,52 @@ export function buildApiMessageList(input: ApiMessageInput): ApiMessage[] {
     }
     let addedTrigger = false;
     let addedFallback = false;
-    // 触发片段：当前对话文本关键词匹配父卷索引 → 注入相关旧消息（清洗标签）
+    // 触发片段 + 最近进展：无论关键词索引是否存在，只要有父卷消息都保留卷末衔接，且全部按时间正序输出
     const parentMsgs = input.parentMessages;
-    if (parent?.contextIndex && parentMsgs.length > 0) {
-      let index: Record<string, string[]> = {};
-      try {
-        index = JSON.parse(parent.contextIndex);
-      } catch {
-        index = {};
+    if (parentMsgs.length > 0) {
+      const clean = (m: Message, max: number) =>
+        (parseSceneReply(m.content).body || m.content).slice(0, max);
+      // 1. 卷末最近进展（最近 4 条非系统消息，恢复时间正序）
+      const tailIds = new Set<string>();
+      const recentTail: Message[] = [];
+      for (let i = parentMsgs.length - 1; i >= 0 && recentTail.length < 4; i--) {
+        const m = parentMsgs[i];
+        if (m.role !== "system" && !m.error && m.content) {
+          tailIds.add(m.id);
+          recentTail.push(m);
+        }
       }
-      const recentText = [...hist.slice(-2).map((m) => m.content), input.lastUserContent].join("\n");
-      const seen = new Set<string>();
-      const matched: Message[] = [];
-      for (const kw of Object.keys(index)) {
-        if (recentText.includes(kw)) {
+      recentTail.reverse();
+
+      // 2. 关键词相关回忆：优先读父卷的 contextIndex；兼容旧数据（曾误写在当前续集上的 contextIndex）
+      const rawIndex = parent?.contextIndex || session.contextIndex;
+      const triggerMsgs: Message[] = [];
+      if (rawIndex) {
+        let index: Record<string, string[]> = {};
+        try {
+          index = JSON.parse(rawIndex);
+        } catch {
+          index = {};
+        }
+        const recentText = [...hist.slice(-2).map((m) => m.content), input.lastUserContent].join("\n");
+        const matchedIds = new Set<string>();
+        for (const kw of Object.keys(index)) {
+          if (!recentText.includes(kw)) continue;
           for (const mid of index[kw]) {
-            if (!seen.has(mid)) {
-              seen.add(mid);
-              const msg = parentMsgs.find((m) => m.id === mid);
-              if (msg && msg.role !== "system" && msg.content) matched.push(msg);
+            if (!tailIds.has(mid)) matchedIds.add(mid);
+          }
+        }
+        if (matchedIds.size > 0) {
+          // 按父卷原文时间顺序收集，避免倒序/乱序干扰剧情衔接
+          for (const m of parentMsgs) {
+            if (matchedIds.has(m.id) && m.role !== "system" && !m.error && m.content) {
+              triggerMsgs.push(m);
+              if (triggerMsgs.length >= 3) break;
             }
           }
         }
       }
-      // 兜底：父卷最后 3 条（防关键词漏检导致细节断层；预算控制，手机弱网友好）
-      for (let i = parentMsgs.length - 1; i >= 0 && matched.length < 6; i--) {
-        const m = parentMsgs[i];
-        if (m.role !== "system" && m.content && !seen.has(m.id)) {
-          seen.add(m.id);
-          matched.push(m);
-        }
-      }
-      const clean = (m: Message, max: number) =>
-        (parseSceneReply(m.content).body || m.content).slice(0, max);
-      const triggerMsgs = matched.slice(0, 3);
+
       if (triggerMsgs.length > 0) {
         addedTrigger = true;
         parts.push(
@@ -267,12 +279,11 @@ export function buildApiMessageList(input: ApiMessageInput): ApiMessage[] {
             triggerMsgs.map((m) => `${m.role === "user" ? "主角" : "AI"}：${clean(m, 600)}`).join("\n"),
         );
       }
-      const fallbackMsgs = matched.slice(3, 6);
-      if (fallbackMsgs.length > 0) {
+      if (recentTail.length > 0) {
         addedFallback = true;
         parts.push(
           `【旧卷片段·最近进展】\n` +
-            fallbackMsgs.map((m) => `${m.role === "user" ? "主角" : "AI"}：${clean(m, 400)}`).join("\n"),
+            recentTail.map((m) => `${m.role === "user" ? "主角" : "AI"}：${clean(m, 500)}`).join("\n"),
         );
       }
     }
@@ -297,7 +308,17 @@ export function buildApiMessageList(input: ApiMessageInput): ApiMessage[] {
       ...hist.slice(-2).map((m) => m.content),
       input.lastUserContent,
     ].join("\n");
-    const world = buildWorldContextSplit(input.activeWorldBook, recentContext);
+    const activeScopes = resolveActiveWorldScopes(input.activeWorldBook, {
+      systemPrompt: session?.systemPrompt,
+      archive: session?.archive,
+      contextSummary: session?.contextSummary,
+      historyTexts: [
+        ...(input.parentMessages ?? []).filter((m) => m.role !== "system" && !m.error && m.content).map((m) => m.content),
+        ...hist.map((m) => m.content),
+      ],
+      recentText: input.lastUserContent,
+    });
+    const world = buildWorldContextSplit(input.activeWorldBook, recentContext, { activeScopes });
     if (world.constantText) {
       pushSystem("世界设定", world.constantText);
     }
@@ -459,6 +480,31 @@ export function buildApiMessageList(input: ApiMessageInput): ApiMessage[] {
   }
   if (input.pacingHint) {
     hintItems.push({ key: "beat", priority: 1, text: `【本段节拍】${input.pacingHint}` });
+  }
+  // 上下文硬溢出安全兜底：若用户拒绝压缩或在无整理入口的自由聊天里写超模型真实窗口，
+  // 自动从最旧的历史消息开始裁剪，防止请求永久 400 context_length_exceeded 死锁。
+  const rawWin = Math.max(16_000, getRawContextWindowTokens());
+  const hardTrigger = Math.floor(rawWin * 0.92);
+  const hardTarget = Math.floor(rawWin * 0.80);
+  const preTokens = estimateOccupancyTokens(session, hist) + estimateTokens(input.lastUserContent || "");
+  if (preTokens > hardTrigger && hist.length > 4) {
+    let trimmedTokens = preTokens;
+    let dropCount = 0;
+    while (hist.length - dropCount > 4 && trimmedTokens > hardTarget) {
+      trimmedTokens -= estimateTokens(hist[dropCount]?.content || "");
+      dropCount += 1;
+    }
+    // 尽量对齐到 user 轮次边界，避免裁剪后剩下孤立的 assistant 回复开头
+    if (hist.length - dropCount > 4 && hist[dropCount]?.role === "assistant") {
+      dropCount += 1;
+    }
+    if (dropCount > 0) {
+      hist = hist.slice(dropCount);
+      pushSystem(
+        "上下文安全裁剪",
+        `【上下文安全裁剪】较早的 ${dropCount} 条对话超出当前模型窗口上限已自动省略，请自然衔接后续对话。`,
+      );
+    }
   }
   // 免费档：占用较高时，把旧工具结果折叠成占位行（不调模型，零成本；只留最近 2 条全文）
   const collapsibleToolIds =

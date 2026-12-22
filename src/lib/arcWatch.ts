@@ -60,8 +60,39 @@ const STOP_WORDS = new Set([
   "所以",
 ]);
 
+/** 泛地名/场景修饰词：不作为主线地点命中的独立证据，避免「云城老城区」误命中「云城青藤中学（民间避难所）」 */
+const PLACE_STOP_WORDS = new Set([
+  "城区",
+  "老城",
+  "新城",
+  "市区",
+  "市郊",
+  "城郊",
+  "城东",
+  "城西",
+  "城南",
+  "城北",
+  "郊外",
+  "外围",
+  "附近",
+  "周边",
+  "地下",
+  "废弃",
+  "废墟",
+  "避难",
+  "难所",
+  "据点",
+  "基地",
+  "安全",
+  "改造",
+  "民间",
+  "私立",
+  "公立",
+  "临时",
+]);
+
 /** 把一段中文切成 2 字片段；英文/数字按整词。去掉标点、连接词和明显的虚词片段。 */
-function shingles(text: string): string[] {
+function shingles(text: string, extraStop?: Set<string>): string[] {
   const out = new Set<string>();
   const normalized = (text ?? "").normalize("NFKC").toLowerCase();
   for (const segment of normalized.split(/[^\p{Script=Han}a-z0-9]+/u)) {
@@ -79,17 +110,34 @@ function shingles(text: string): string[] {
       }
       for (let i = 0; i + 2 <= piece.length; i++) {
         const gram = piece.slice(i, i + 2);
-        if (!STOP_WORDS.has(gram)) out.add(gram);
+        if (!STOP_WORDS.has(gram) && !extraStop?.has(gram)) out.add(gram);
       }
-      if (piece.length <= 4) out.add(piece);
+      if (piece.length <= 4 && !STOP_WORDS.has(piece) && !extraStop?.has(piece)) out.add(piece);
     }
   }
   return [...out];
 }
 
-/** 本卷主线的地点关键词（newPlace 的 2 字片段） */
+/**
+ * 清洗主线地名：
+ * 1. 去掉括号里的泛化补充说明（如「（已改造成的民间避难所）」），避免全城任意避难所都误命中；
+ * 2. 当地名以「XX城/市/县/省/区」开头且后面还跟着 ≥3 字的具体子地名（如「云城青藤私立中学」）时，
+ *    剥离泛城市前缀，避免人还在「云城老城区」就被判到达「青藤私立中学」。
+ */
+function normalizePlaceName(place: string): string {
+  const raw = (place ?? "").trim();
+  if (!raw) return "";
+  const withoutParens = raw.replace(/[（(][^）)]*[）)]/g, "").trim();
+  const base = withoutParens.length >= 2 ? withoutParens : raw;
+  const strippedCity = base.replace(/^[\p{Script=Han}]{1,2}[城市县省区](?=[\p{Script=Han}]{3,})/u, "");
+  return strippedCity.length >= 2 ? strippedCity : base;
+}
+
+/** 本卷主线的地点关键词（newPlace 的 2 字片段，剔除泛城市前缀与常见修饰词） */
 export function placeKeywords(place: string | undefined): string[] {
-  return shingles(place ?? "");
+  const cleaned = normalizePlaceName(place ?? "");
+  const primary = shingles(cleaned, PLACE_STOP_WORDS);
+  return primary.length > 0 ? primary : shingles(place ?? "");
 }
 
 /** 本卷目标/玩家输入共用的关键词（goal 的 2 字片段） */

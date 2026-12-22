@@ -16,6 +16,7 @@ import { storyGroupKey } from "@/lib/storyGroups";
 import { setChatBusy, setChatReady } from "@/lib/motion/chatReady";
 import { Composer } from "./Composer";
 import { StoryPanel } from "./StoryPanel";
+import { ChatScrubRail } from "./ChatScrubRail";
 import { HeroIntroOverlay } from "./HeroIntroOverlay";
 import { ChatTips } from "./ChatTips";
 import { ModelSheet } from "./ModelSheet";
@@ -23,6 +24,8 @@ import type { Attachment } from "./AttachmentPicker";
 import { ConfirmDialog } from "@/components/Layout/ConfirmDialog";
 import { Sheet, Toast } from "@/components/motion";
 import { parseSceneAnalysis, type SceneAnalysis } from "@/lib/sceneAnalyzer";
+import { buildReplyAnchors, cachedChapterTitle } from "@/lib/replyIndex";
+import { writeClipboard } from "@/lib/clipboard";
 import { groupSessions } from "@/lib/storyGroups";
 import { exportStoryToFile } from "@/lib/exportStory";
 import { setPendingGroupUndo } from "@/lib/groupUndo";
@@ -99,6 +102,8 @@ export function SimpleChat() {
   const [undo, setUndo] = useState<{ ids: string[]; title: string } | null>(null);
   const [thinkingOpen, setThinkingOpen] = useState<string[]>([]);
   const [thinkingSeconds, setThinkingSeconds] = useState<Record<string, number>>({});
+  const [scrubHighlightId, setScrubHighlightId] = useState<string | null>(null);
+  const scrubTimerRef = useRef<number | null>(null);
   // UI6-2：首次进入故事对话的 3 步引导（-1=不显示）
   const [tipStep, setTipStep] = useState(-1);
   // UI6-4：生成超过 20 秒时给出“有点慢”的提示与停止入口
@@ -141,8 +146,21 @@ export function SimpleChat() {
       : null;
   const heroIntroActive = !!heroIntroForSession;
 
+  // 切换会话时释放上一会话的思考计时/展开状态，避免长期切换会话后内存缓慢增长
+  useEffect(() => {
+    thinkStartRef.current = {};
+    setThinkingSeconds({});
+    setThinkingOpen([]);
+    setScrubHighlightId(null);
+    if (scrubTimerRef.current !== null) {
+      window.clearTimeout(scrubTimerRef.current);
+      scrubTimerRef.current = null;
+    }
+  }, [activeSession?.id]);
+
   useEffect(() => () => {
     if (bookPulseTimerRef.current) clearTimeout(bookPulseTimerRef.current);
+    if (scrubTimerRef.current !== null) window.clearTimeout(scrubTimerRef.current);
   }, []);
 
   // 上下文占用：与「快满了」提示、整理判定同一口径；只在条数/流式结束/切会话/换模型时重算
@@ -202,14 +220,14 @@ export function SimpleChat() {
   // 思考正在流式产出：这时候别再跳"太慢了"的提示，否则一边在思考一边被说卡
   const thinkingActive = streaming && !!visible.find((m) => m.id === lastAssistantId)?.thinking;
 
-  // 章节分割线要按顺序累计，先算好再交给行组件，避免每行在渲染里各自解析一遍场景 JSON
+  // 章节分割线要按顺序累计，先算好再交给行组件，使用 WeakMap 缓存避免流式期间反复 JSON.parse 全量历史
   const chapterRows = useMemo(() => {
     let lastChapter: string | null = null;
     let lastChapterNo = 0;
     return visible.map((m) => {
       let chapterTitle: string | null = null;
       if (hasFormat && m.role === "assistant" && m.sceneAnalysis) {
-        const title = parseSceneAnalysis(m.sceneAnalysis)?.chapterTitle?.trim() || null;
+        const title = cachedChapterTitle(m);
         if (title && title !== lastChapter) {
           lastChapter = title;
           lastChapterNo += 1;
@@ -219,6 +237,30 @@ export function SimpleChat() {
       return { m, chapterNo: lastChapterNo, chapterTitle };
     });
   }, [visible, hasFormat]);
+
+  // 右边缘滑动预览的轻量索引（WeakMap 复用已解析短摘录，零缓存膨胀、零上下文影响）
+  const replyAnchors = useMemo(
+    () => buildReplyAnchors(visible, { hasFormat }),
+    [visible, hasFormat],
+  );
+
+  const handleScrubJump = useCallback((msgId: string) => {
+    const el = scrollRef.current?.querySelector<HTMLElement>(`[data-msg-id="${msgId}"]`);
+    if (!el) return;
+    followBottomRef.current = false;
+    el.scrollIntoView({ block: "start", behavior: "auto" });
+    // 屏外消息使用 content-visibility: auto，首帧切进视口后高度会结算，下一帧再校准一次落点
+    requestAnimationFrame(() => {
+      const latest = scrollRef.current?.querySelector<HTMLElement>(`[data-msg-id="${msgId}"]`);
+      latest?.scrollIntoView({ block: "start", behavior: "auto" });
+    });
+    setScrubHighlightId(msgId);
+    if (scrubTimerRef.current !== null) window.clearTimeout(scrubTimerRef.current);
+    scrubTimerRef.current = window.setTimeout(() => {
+      scrubTimerRef.current = null;
+      setScrubHighlightId(null);
+    }, 1600);
+  }, []);
 
   // 行内回调走 ref：行组件的 props 里只留原始值，流式期间历史行 props 不变
   const rowApiRef = useRef<MessageRowApi | null>(null);
@@ -661,8 +703,7 @@ export function SimpleChat() {
         {
           label: "复制",
           onClick: () => {
-            void navigator.clipboard.writeText(m.content);
-            notify("已复制");
+            void writeClipboard(m.content).then((ok) => notify(ok ? "已复制" : "复制失败"));
           },
         },
         { label: "删除", danger: true, onClick: () => handleDeleteMessage(m.id) },
@@ -672,8 +713,7 @@ export function SimpleChat() {
       {
         label: "复制",
         onClick: () => {
-          void navigator.clipboard.writeText(m.content);
-          notify("已复制");
+          void writeClipboard(m.content).then((ok) => notify(ok ? "已复制" : "复制失败"));
         },
       },
       { label: "改这段", onClick: () => { setEditingId(m.id); setEditValue(m.content); } },
@@ -770,63 +810,67 @@ export function SimpleChat() {
         </div>
       )}
 
-      <div className="nx-chat-scroll" ref={scrollRef} data-chat-scroll onScroll={handleChatScroll}>
-        <div className="nx-chat-body">
-          {volumeNo > 1 && <div className="nx-vol-divider">第 {volumeNo} 卷</div>}
+      <div className="nx-chat-stage">
+        <div className="nx-chat-scroll" ref={scrollRef} data-chat-scroll onScroll={handleChatScroll}>
+          <div className="nx-chat-body">
+            {volumeNo > 1 && <div className="nx-vol-divider">第 {volumeNo} 卷</div>}
 
-          {loadingMessages && <p className="nx-muted nx-chat-loading">正在载入……</p>}
+            {loadingMessages && <p className="nx-muted nx-chat-loading">正在载入……</p>}
 
-          {!loadingMessages && visible.length === 0 && !openingActive && (
-            <div className="nx-chat-empty">
-              {isChat ? (
-                <>
-                  <h2>{FREE_CHAT_EMPTY_TITLE}</h2>
-                  <p>{FREE_CHAT_EMPTY_SUB}</p>
-                </>
-              ) : (
-                <>
-                  <h2>故事开始了</h2>
-                  <p>写下你接下来要做的事，或者直接点推荐</p>
-                </>
-              )}
-            </div>
-          )}
+            {!loadingMessages && visible.length === 0 && !openingActive && (
+              <div className="nx-chat-empty">
+                {isChat ? (
+                  <>
+                    <h2>{FREE_CHAT_EMPTY_TITLE}</h2>
+                    <p>{FREE_CHAT_EMPTY_SUB}</p>
+                  </>
+                ) : (
+                  <>
+                    <h2>故事开始了</h2>
+                    <p>写下你接下来要做的事，或者直接点推荐</p>
+                  </>
+                )}
+              </div>
+            )}
 
-          {chapterRows.map(({ m, chapterNo, chapterTitle }, index) => (
-            <MessageRow
-              key={m.id}
-              m={m}
-              api={rowApiRef}
-              isLast={m.id === lastAssistantId}
-              streaming={streaming}
-              busy={busy}
-              hasFormat={hasFormat}
-              highlight={targetMessageId === m.id && targetKeyword ? targetKeyword : ""}
-              isNew={newMsgIds.has(m.id)}
-              menuOpen={menuMsgId === m.id}
-              editing={editingId === m.id}
-              editValue={editingId === m.id ? editValue : ""}
-              thinkOpen={thinkingOpen.includes(m.id)}
-              fontSize={fontSize}
-              baseFontSize={baseFontSize}
-              tipStep={m.id === lastAssistantId ? tipStep : -1}
-              suggestions={m.id === lastAssistantId ? suggestions : EMPTY_SUGGESTIONS}
-              chapterNo={chapterNo}
-              chapterTitle={chapterTitle}
-              skipLayout={index < chapterRows.length - 3}
-            />
-          ))}
+            {chapterRows.map(({ m, chapterNo, chapterTitle }, index) => (
+              <MessageRow
+                key={m.id}
+                m={m}
+                api={rowApiRef}
+                isLast={m.id === lastAssistantId}
+                streaming={streaming}
+                busy={busy}
+                hasFormat={hasFormat}
+                highlight={targetMessageId === m.id && targetKeyword ? targetKeyword : ""}
+                jumped={scrubHighlightId === m.id}
+                isNew={newMsgIds.has(m.id)}
+                menuOpen={menuMsgId === m.id}
+                editing={editingId === m.id}
+                editValue={editingId === m.id ? editValue : ""}
+                thinkOpen={thinkingOpen.includes(m.id)}
+                fontSize={fontSize}
+                baseFontSize={baseFontSize}
+                tipStep={m.id === lastAssistantId ? tipStep : -1}
+                suggestions={m.id === lastAssistantId ? suggestions : EMPTY_SUGGESTIONS}
+                chapterNo={chapterNo}
+                chapterTitle={chapterTitle}
+                skipLayout={index < chapterRows.length - 3}
+              />
+            ))}
 
-          {/* 占位消息本身已经在冒打字点（"AI 正在构思"），这里只在没有占位消息时兜底一条，
-              否则开局会同时出现两条一模一样的提示 */}
-          {openingPending && !hasErrorMsg && !(streaming || busy) && (
-            <div className="nx-opening">
-              <span data-motion-essential className="nx-opening-spinner" />
-              AI 正在构思……
-              {waitSlow && <span className="nx-wait-slow">有点慢，请再等一会儿</span>}
-            </div>
-          )}
+            {/* 占位消息本身已经在冒打字点（"AI 正在构思"），这里只在没有占位消息时兜底一条，
+                否则开局会同时出现两条一模一样的提示 */}
+            {openingPending && !hasErrorMsg && !(streaming || busy) && (
+              <div className="nx-opening">
+                <span data-motion-essential className="nx-opening-spinner" />
+                AI 正在构思……
+                {waitSlow && <span className="nx-wait-slow">有点慢，请再等一会儿</span>}
+              </div>
+            )}
+          </div>
         </div>
+        <ChatScrubRail anchors={replyAnchors} scrollRef={scrollRef} onJump={handleScrubJump} />
       </div>
 
       {longStoryHint && longStoryHint.sessionId === activeSession.id && hasFormat && !compressing && (

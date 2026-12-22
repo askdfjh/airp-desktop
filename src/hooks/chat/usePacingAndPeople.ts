@@ -9,6 +9,7 @@ import { modelCaps } from "@/lib/modelCaps";
 import { normalizePacing, volumeBudget, volumeProgress } from "@/lib/pacing";
 import { beginTurn } from "@/lib/director";
 import { pickWorldEvent } from "@/lib/worldPulse";
+import { filterEntriesByWorldScopes, resolveActiveWorldScopes } from "@/lib/worldBookEngine";
 import { requestVolumePlan } from "@/services/volumePlan";
 import { completeAgenda } from "@/lib/offstage";
 import { splitCastNames, splitCastPersons, isGenericName } from "@/lib/castWatch";
@@ -161,9 +162,21 @@ export function usePacingAndPeople({
         }
       }
       const book = bookForSession(profile, worldBooks, activeWorldBook);
-      const entries = (book?.entries ?? [])
-        .filter((e) => !e.disable)
-        .map((e) => ({ id: e.id, title: e.title, content: e.content }));
+      const activeScopes = book
+        ? resolveActiveWorldScopes(book, {
+            systemPrompt: session.systemPrompt,
+            archive: session.archive,
+            contextSummary: session.contextSummary,
+            historyTexts: messagesRef.current
+              .filter((m) => m.role !== "system" && !m.error && m.content)
+              .map((m) => m.content),
+          })
+        : {};
+      const scopedEntries = book
+        ? filterEntriesByWorldScopes(book.entries, activeScopes, { excludeUnresolvedExclusive: true })
+        : [];
+      const scopedBook = book ? { ...book, entries: scopedEntries } : null;
+      const entries = scopedEntries.map((e) => ({ id: e.id, title: e.title, content: e.content }));
       const peopleForPulse = normalizePeople(session.people);
       const seenSet = new Set(state.seenNames);
       const castCandidates: Array<{ name: string; identity?: string; want?: string }> = [];
@@ -235,8 +248,8 @@ export function usePacingAndPeople({
         recentText,
         agenda: planPaused ? [] : agendaForPulse,
         stage: stageStateRef.current,
-        // 空白底座不传规则书（builder 也不再把 baseId 当注入条件）
-        book: profile.baseId !== null ? book : null,
+        // 空白底座不传规则书（builder 也不再把 baseId 当注入条件）；互斥组按当前灾变分支过滤
+        book: profile.baseId !== null ? scopedBook : null,
         rng: Math.random,
       });
       useSessionStore.getState().setSessionPacing(sessionId, pulse.state);

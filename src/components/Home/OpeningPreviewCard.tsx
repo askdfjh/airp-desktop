@@ -215,8 +215,8 @@ export function OpeningPreviewCard({
             <div className="nx-preview-plans nx-preview-stagger" data-step="2">
               {planConfig.scenes.length > 0 && (
                 <div className="nx-preview-plan-row">
-                  <span className="nx-preview-plan-k">场景</span>
-                  <div className="nx-preview-plan-chips" role="radiogroup" aria-label="场景方向（单选）">
+                  <span className="nx-preview-plan-k">{planConfig.sceneLabel ?? "场景"}</span>
+                  <div className="nx-preview-plan-chips" role="radiogroup" aria-label={`${planConfig.sceneLabel ?? "场景"}方向（单选）`}>
                     <button
                       type="button"
                       role="radio"
@@ -245,10 +245,10 @@ export function OpeningPreviewCard({
 
               {(() => {
                 const activeWeight = openingRomanceWeight ?? planConfig.defaultRomanceWeight ?? "main";
-                const isNoRomance = planConfig.scenes.length === 0 && activeWeight === "none";
+                const isNoRomance = Boolean(planConfig.romanceWeights?.length) && activeWeight === "none";
                 return (
                   <>
-                    {planConfig.scenes.length === 0 && planConfig.romanceWeights && planConfig.romanceWeights.length > 0 && (
+                    {planConfig.romanceWeights && planConfig.romanceWeights.length > 0 && (
                       <div className="nx-preview-plan-row">
                         <span className="nx-preview-plan-k">感情线</span>
                         <div className="nx-preview-plan-chips" role="radiogroup" aria-label="感情线比重（单选）">
@@ -272,7 +272,7 @@ export function OpeningPreviewCard({
                       </div>
                     )}
 
-                    {!isNoRomance && (
+                    {!isNoRomance && planConfig.flavors.length > 0 && (
                       <div className="nx-preview-plan-row">
                         <span className="nx-preview-plan-k">
                           避雷
@@ -347,7 +347,7 @@ export function OpeningPreviewCard({
                           {pickedScene && (
                             <span className="nx-preview-tag nx-preview-tag--accent">{pickedScene.label}</span>
                           )}
-                          {!pickedScene && customWeight && (
+                          {customWeight && (
                             <span className="nx-preview-tag nx-preview-tag--accent">
                               {customWeight.id === "none" ? customWeight.label : `感情·${customWeight.label}`}
                             </span>

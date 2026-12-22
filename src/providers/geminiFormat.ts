@@ -1,5 +1,5 @@
 import type { ChatStreamChunk, ThinkingLevel, ToolCall, ToolDefinition } from "@/types";
-import { thinkingBudget } from "../lib/thinkingParams";
+import { adjustMaxTokensForThinking, thinkingBudget } from "../lib/thinkingParams";
 import type { ApiMessage } from "./openai";
 
 type Part = Record<string, unknown>;
@@ -198,6 +198,16 @@ export function toGeminiRequest(input: {
   }
   const thinking = geminiThinkingConfig(model, level);
   if (thinking) gen.thinkingConfig = thinking;
+  if (gen.maxOutputTokens !== undefined) {
+    const thinkingActive = !!thinking && thinking.thinkingBudget !== 0;
+    const adjusted = adjustMaxTokensForThinking({
+      maxTokens: gen.maxOutputTokens,
+      level,
+      model,
+      thinkingActive,
+    });
+    if (adjusted !== undefined) gen.maxOutputTokens = adjusted;
+  }
   if (Object.keys(gen).length > 0) body.generationConfig = gen;
 
   // safetySettings：五类全按 safetyThreshold

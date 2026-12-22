@@ -1,4 +1,4 @@
-import type { Message, SessionEntry } from "@/types";
+import type { Message, ProviderType, SessionEntry } from "@/types";
 import { streamChat } from "@/providers";
 
 /** 单条临时条目内容上限（字符） */
@@ -89,7 +89,14 @@ export interface ExtractSessionEntriesParams {
   windowText: string;
   /** 已有的临时条目（供去重：同名不再输出） */
   existing?: SessionEntry[];
-  provider: { model: string; baseUrl: string; apiKey: string };
+  provider: {
+    model: string;
+    baseUrl: string;
+    apiKey: string;
+    type?: ProviderType;
+    protocol?: "openai" | "anthropic" | "gemini";
+    thinkingParam?: "auto" | "send" | "omit";
+  };
   signal?: AbortSignal;
 }
 
@@ -125,6 +132,7 @@ export async function extractSessionEntries(params: ExtractSessionEntriesParams)
         { role: "user", content: userPrompt },
       ],
       thinking: false,
+      options: { thinkingParam: provider.thinkingParam === "omit" ? "omit" : "send" },
       signal,
     })) {
       raw += chunk.content;

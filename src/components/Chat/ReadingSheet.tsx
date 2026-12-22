@@ -135,7 +135,7 @@ export function ReadingSheet({
             </div>
           </div>
 
-          {!isChat && !styleBlank && (
+          {!styleBlank && (
             <div className="nx-readsheet-group">
               <span className="nx-readsheet-k">回复长度</span>
               <div className="nx-readsheet-seg">

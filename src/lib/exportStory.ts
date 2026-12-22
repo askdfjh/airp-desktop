@@ -64,7 +64,7 @@ export async function exportStoryToFile(bookTitle: string, volumes: ExportVolume
     filters: [{ name: "文本文件", extensions: ["txt"] }],
   });
   if (!path) return null;
-  const { writeTextFile } = await import("@tauri-apps/plugin-fs");
-  await writeTextFile(path, text);
+  const { writeExportTextFile } = await import("@/lib/saveTextFile");
+  await writeExportTextFile(path, text);
   return path;
 }

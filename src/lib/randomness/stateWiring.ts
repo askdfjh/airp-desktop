@@ -5,13 +5,21 @@ import { loadCharacterStates, loadStageState, saveCharacterStates, saveStageStat
 import { streamChat } from "@/providers";
 import { refreshCharacterStates, type AgendaRequest, type BondRequest, type RefreshResult } from "./stateService.ts";
 import { refreshStageState, type StageState } from "./stageState.ts";
-import type { PeopleState } from "@/types";
+import type { PeopleState, ProviderType } from "@/types";
+
+export interface StateRefreshProvider {
+  type?: ProviderType;
+  baseUrl: string;
+  apiKey: string;
+  protocol?: "openai" | "anthropic" | "gemini";
+  thinkingParam?: "auto" | "send" | "omit";
+}
 
 export async function refreshStatesForTurn(params: {
   sessionId: string;
   recentText: string;
   model: string;
-  provider: { baseUrl: string; apiKey: string };
+  provider: StateRefreshProvider;
   /** 人物表（sessions.people）：有缺心思的人时顺带补全 */
   people?: PeopleState;
   /** 可升格的泛称（3 轮里反复出现、有台词） */
@@ -56,7 +64,8 @@ export async function refreshStatesForTurn(params: {
           { role: "user", content: user },
         ],
         thinking: false,
-        params: { temperature: 0.3, max_tokens: 700 },
+        params: { temperature: 0.3, max_tokens: 2400 },
+        options: { thinkingParam: params.provider.thinkingParam === "omit" ? "omit" : "send" },
       })) {
         raw += chunk.content;
       }
@@ -74,7 +83,7 @@ export async function refreshStageForTurn(params: {
   sessionId: string;
   recentText: string;
   model: string;
-  provider: { baseUrl: string; apiKey: string };
+  provider: StateRefreshProvider;
 }): Promise<{ state: StageState | null; changed: boolean }> {
   const state = await loadStageState(params.sessionId);
   if (!state) return { state: null, changed: false };
@@ -93,7 +102,8 @@ export async function refreshStageForTurn(params: {
           { role: "user", content: user },
         ],
         thinking: false,
-        params: { temperature: 0.2, max_tokens: 160 },
+        params: { temperature: 0.2, max_tokens: 1200 },
+        options: { thinkingParam: params.provider.thinkingParam === "omit" ? "omit" : "send" },
       })) {
         raw += chunk.content;
       }

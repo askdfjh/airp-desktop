@@ -15,6 +15,7 @@ import { visionModelsOf } from "@/lib/vision";
 import { modelCaps, withModelOverride, isModelOverridden } from "@/lib/modelCaps";
 import { PRESETS, PRESET_ORDER } from "@/lib/providerPresets";
 import { reconcileFetchedModels } from "@/lib/smartDefaults";
+import { classifyChatError } from "@/lib/friendlyError";
 import { syncRemovedModelReferences } from "@/services/connectProvider";
 import { TabIndicator } from "@/components/motion";
 import { DataPanel } from "./DataPanel";
@@ -246,33 +247,20 @@ function ModelsSection() {
     setConnectionStatus((s) => ({ ...s, [providerId]: 'checking' }));
     setConnectionMsg((s) => ({ ...s, [providerId]: '检测中...' }));
     try {
-      const url = `${p.baseUrl.replace(/\/+$/, '')}/models`;
-      let ok = false;
-      try {
-        const { invoke } = await import("@tauri-apps/api/core");
-        await invoke("http_fetch", {
-          url,
-          method: "GET",
-          headers: p.apiKey ? { Authorization: `Bearer ${p.apiKey}` } : {},
-        });
-        ok = true;
-      } catch {
-        const res = await fetch(url, {
-          method: "GET",
-          headers: p.apiKey ? { Authorization: `Bearer ${p.apiKey}` } : {},
-        });
-        ok = res.ok;
-      }
-      if (ok) {
-        setConnectionStatus((s) => ({ ...s, [providerId]: 'online' }));
-        setConnectionMsg((s) => ({ ...s, [providerId]: '连接正常' }));
-      } else {
-        setConnectionStatus((s) => ({ ...s, [providerId]: 'offline' }));
-        setConnectionMsg((s) => ({ ...s, [providerId]: '无法连接' }));
-      }
-    } catch {
-      setConnectionStatus((s) => ({ ...s, [providerId]: 'offline' }));
-      setConnectionMsg((s) => ({ ...s, [providerId]: '无法连接到服务器' }));
+      const models = await fetchModelsFor(p);
+      setConnectionStatus((s) => ({ ...s, [providerId]: 'online' }));
+      setConnectionMsg((s) => ({
+        ...s,
+        [providerId]: models.length > 0 ? `连接正常（${models.length} 个模型）` : '连接正常',
+      }));
+    } catch (e) {
+      const raw = e instanceof Error ? e.message : String(e);
+      const info = classifyChatError(raw, { hasImages: false, providerType: p.type });
+      setConnectionStatus((s) => ({
+        ...s,
+        [providerId]: info.kind === 'key' ? 'invalid_key' : 'offline',
+      }));
+      setConnectionMsg((s) => ({ ...s, [providerId]: info.title || '无法连接到服务器' }));
     }
   };
 

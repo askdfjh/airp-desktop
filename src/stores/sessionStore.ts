@@ -119,8 +119,13 @@ interface SessionState {
   ) => Promise<{ id: string; cardIdMap: Array<[string, string]> }>;
   /** 锁定会话（压缩后只读，可分支）；DB 写失败会还原内存并抛出，调用方按失败处理 */
   lockSession: (id: string) => Promise<void>;
-  /** 压缩全部步骤成功后回写原卷：补档案快照（无档案的卷）+ 记录摘要断点（供分支增量注入）。DB 失败不阻断成功结果 */
-  backfillSourceArchive: (id: string, archive: string, lastSummarizedMessageId?: string) => Promise<void>;
+  /** 压缩全部步骤成功后回写原卷：补档案快照（无档案的卷）+ 记录摘要断点 + 原卷关键词索引。DB 失败不阻断成功结果 */
+  backfillSourceArchive: (
+    id: string,
+    archive: string,
+    lastSummarizedMessageId?: string,
+    contextIndex?: string,
+  ) => Promise<void>;
   /** 创建角色扮演会话（AI 扮演该角色，空白会话类型 + 自动开场自我介绍），返回新会话 id */
   createRoleplaySession: (role: { name: string; systemPrompt: string; intro?: string }) => Promise<string>;
   // ===== 按“书”操作（规范 UI3-3）：内部逐卷调用现有方法，不改动原有语义 =====
@@ -558,14 +563,17 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     return { id, cardIdMap };
   },
 
-  backfillSourceArchive: async (id, archive, lastSummarizedMessageId) => {
+  backfillSourceArchive: async (id, archive, lastSummarizedMessageId, contextIndex) => {
+    const patch: Partial<Session> = {
+      archive,
+      lastSummarizedMessageId,
+      ...(contextIndex !== undefined ? { contextIndex } : {}),
+    };
     set((st) => ({
-      sessions: st.sessions.map((s) =>
-        s.id === id ? { ...s, archive, lastSummarizedMessageId } : s,
-      ),
+      sessions: st.sessions.map((s) => (s.id === id ? { ...s, ...patch } : s)),
     }));
     try {
-      await updateSession(id, { archive, lastSummarizedMessageId });
+      await updateSession(id, patch);
     } catch (e) {
       // 档案已在续集上，原卷缺快照只是信息损失，不阻断压缩成功
       console.warn("[continuation] backfill source archive failed:", e);

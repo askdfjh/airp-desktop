@@ -385,6 +385,10 @@ export interface WorldBookEntry {
   disable: boolean;
   injection?: PromptInjectionConfig;
   linkedCharacterIds?: string[];
+  /** 互斥分组名（如 "disaster"：同一会话只激活组内一个分支，屏蔽其余分支） */
+  exclusiveGroup?: string;
+  /** 互斥分支标识（如 "zombie" / "weather" / "virus" / "blackout"） */
+  exclusiveTag?: string;
   createdAt: number;
   updatedAt: number;
 }

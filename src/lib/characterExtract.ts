@@ -1,4 +1,4 @@
-import type { Message } from "@/types";
+import type { Message, ProviderType } from "@/types";
 import { streamChat } from "@/providers";
 import type { CharacterDraft } from "@/stores/createStore";
 import {
@@ -8,6 +8,7 @@ import {
   loadSessionCharacterCards,
 } from "./db";
 import { parseSceneReply } from "./sceneTemplate";
+import { parseSceneAnalysis } from "./sceneAnalyzer";
 import { isGenericName } from "./castWatch";
 
 /** 单次提取的角色上限 */
@@ -53,7 +54,14 @@ export interface ExtractParams {
   /** 已知人物名（人物表 / 角色卡）：路人规则的豁免名单，提取时不建卡 */
   whitelist?: readonly string[];
   /** 调用 LLM 所需的 Provider 信息 */
-  provider: { model: string; baseUrl: string; apiKey: string };
+  provider: {
+    model: string;
+    baseUrl: string;
+    apiKey: string;
+    type?: ProviderType;
+    protocol?: "openai" | "anthropic" | "gemini";
+    thinkingParam?: "auto" | "send" | "omit";
+  };
   signal?: AbortSignal;
 }
 
@@ -218,16 +226,32 @@ export function fallbackExtractBySceneFields(
   whitelist: readonly string[] = [],
 ): ExtractedCharacterInfo[] {
   const counts = new Map<string, number>();
+  const tally = (rawName: string) => {
+    const name = rawName.trim();
+    if (!name || name.length > 12) return;
+    if (playerCharacterName && normalizeName(name) === normalizeName(playerCharacterName)) return;
+    if (isGenericName(name, whitelist)) return;
+    counts.set(name, (counts.get(name) || 0) + 1);
+  };
   for (const m of messages) {
-    if (m.role !== "assistant" || !m.content) continue;
-    const scene = parseSceneReply(m.content).scene;
-    if (!scene?.characters) continue;
-    for (const raw of scene.characters.split(/[、，,／/]/)) {
-      const name = raw.trim();
-      if (!name || name.length > 12) continue;
-      if (playerCharacterName && normalizeName(name) === normalizeName(playerCharacterName)) continue;
-      if (isGenericName(name, whitelist)) continue;
-      counts.set(name, (counts.get(name) || 0) + 1);
+    if (m.role !== "assistant") continue;
+    // 现代会话走独立 sceneAnalysis JSON；旧会话走正文里的【场景信息】字段
+    let handled = false;
+    if (m.sceneAnalysis) {
+      const parsed = parseSceneAnalysis(m.sceneAnalysis);
+      if (parsed?.cast && parsed.cast.length > 0) {
+        for (const c of parsed.cast) if (c?.name) tally(c.name);
+        handled = true;
+      } else if (parsed?.characters) {
+        for (const raw of parsed.characters.split(/[、，,／/]/)) tally(raw);
+        handled = true;
+      }
+    }
+    if (!handled && m.content) {
+      const scene = parseSceneReply(m.content).scene;
+      if (scene?.characters) {
+        for (const raw of scene.characters.split(/[、，,／/]/)) tally(raw);
+      }
     }
   }
   return [...counts.entries()]
@@ -306,6 +330,7 @@ async function extractFromText(
       { role: "user", content: userPrompt },
     ],
     thinking: false,
+    options: { thinkingParam: provider.thinkingParam === "omit" ? "omit" : "send" },
     signal,
   })) {
     raw += chunk.content;
