@@ -1,17 +1,19 @@
 import { useCallback, useState } from "react";
 import type { Message } from "@/types";
 import type { LoadedExtractedCard } from "@/lib/characterExtract";
-import { analyzeScene, parseSceneAnalysis, buildAnalyzePrompt } from "@/lib/sceneAnalyzer";
+import { analyzeScene, parseSceneAnalysis, buildAnalyzePrompt, type AnalyzeSuggestionContext } from "@/lib/sceneAnalyzer";
 import { estimateTokens } from "@/lib/characterExtract";
 import { logError } from "@/lib/appLog";
-import { normalizePeople, setProtagonistArchive } from "@/lib/people";
+import { isMainPerson, normalizePeople, setProtagonistArchive, tierOf } from "@/lib/people";
 import { normalizeNpcOrigin, resolveStoryVoiceMode, type NpcOriginLayer } from "@/lib/randomness/npcVoiceLayer";
+import { resolveStatePack, type StageState } from "@/lib/randomness/stageState";
 import { splitCastPersons } from "@/lib/castWatch";
 import { normalizePacing } from "@/lib/pacing";
 import { decideOnArc } from "@/lib/arcWatch";
 import { finishTurn } from "@/lib/director";
 import { recordLandedOpening } from "@/lib/randomness/openingCooldownStore";
 import { requestVolumePlan } from "@/services/volumePlan";
+import { scheduleOnRelay } from "@/services/backgroundModel";
 import { updateMessageSceneAnalysis, updateMessageTokenUsage } from "@/lib/db";
 import { useProviderStore } from "@/stores/providerStore";
 import { useSessionStore } from "@/stores/sessionStore";
@@ -21,8 +23,17 @@ import { persistMessageWrite } from "./chatTools";
 // 场景分析失败提示节流（模型服务不可用时避免每次回复都弹 toast）
 let lastSceneFailNotifyAt = 0;
 
+function inferPackFromGenre(genre?: string | null): AnalyzeSuggestionContext["castPack"] {
+  if (!genre) return undefined;
+  if (/恋爱|情感|言情|婚恋|甜宠/.test(genre)) return "romance";
+  if (/日常|种田|经营|年代|校园|娱乐|职场|银发|乡土/.test(genre)) return "life";
+  if (/末世|怪谈|悬疑|民俗|无限|克苏鲁/.test(genre)) return "thriller";
+  return undefined;
+}
+
 interface SceneAnalysisArgs {
   messagesRef: { current: Message[] };
+  stageStateRef: { current: StageState | null };
   isCurrentSession: (sessionId: string) => boolean;
   updateMessagesForSession: (sessionId: string, update: (prev: Message[]) => Message[]) => void;
   collectScenePeople: (
@@ -37,6 +48,7 @@ interface SceneAnalysisArgs {
 
 export function useSceneAnalysis({
   messagesRef,
+  stageStateRef,
   isCurrentSession,
   updateMessagesForSession,
   collectScenePeople,
@@ -44,7 +56,12 @@ export function useSceneAnalysis({
 }: SceneAnalysisArgs) {
   const [analysingScene, setAnalysingScene] = useState(false);
 
-  const runSceneAnalysis = useCallback(async (sessionId: string, msgId: string, body: string) => {
+  const runSceneAnalysis = useCallback(async (
+    sessionId: string,
+    msgId: string,
+    body: string,
+    opts?: { beforeAnalyze?: () => Promise<void> },
+  ) => {
     if (!isCurrentSession(sessionId)) return;
     const fm = useUIStore.getState().formatModel;
     if (fm?.mode === "off") return;
@@ -84,6 +101,14 @@ export function useSceneAnalysis({
 
     setAnalysingScene(true);
     try {
+      // 首幕需要先等角色池合成与首幕人物收编完成，再生成首轮推荐，确保首轮推荐与主要角色对齐
+      if (opts?.beforeAnalyze) {
+        try {
+          await opts.beforeAnalyze();
+        } catch (e) {
+          console.warn("[sceneAnalyze] beforeAnalyze failed:", e);
+        }
+      }
       // 未配置专用快速模型时只生成推荐/章节等基础信息，不生成 hiddenProgress（省一半输出）
       const includeHidden = useUIStore.getState().hiddenProgressOn && dedicated;
       // 规范 UI3-6：会话标题还是默认值时，顺带让 AI 起一个故事书名
@@ -94,6 +119,26 @@ export function useSceneAnalysis({
       const sessionTitle = sessionObj?.title ?? "";
       const isDefaultTitle = !sessionTitle || sessionTitle === "新冒险" || /^.+的冒险$/.test(sessionTitle);
       const existingPeople = normalizePeople(sessionObj?.people);
+      const pacingObj = normalizePacing(sessionObj?.pacing, { volume: sessionObj?.chainIndex ?? 1 });
+      const curTurn = Math.max(1, pacingObj.rounds[pacingObj.rounds.length - 1]?.turn ?? 1);
+      const castPack = stageStateRef.current
+        ? resolveStatePack(stageStateRef.current)
+        : inferPackFromGenre(sessionObj?.genre);
+      const activeMainPeople = [...existingPeople.people]
+        .filter((p) => isMainPerson(p))
+        .sort((a, b) => (b.lastSeenTurn ?? 0) - (a.lastSeenTurn ?? 0))
+        .slice(0, 4)
+        .map((p) => ({
+          name: p.name,
+          tier: tierOf(p),
+          away: typeof p.awayUntilTurn === "number" && curTurn <= p.awayUntilTurn,
+        }));
+      const suggestionContext: AnalyzeSuggestionContext = {
+        genre: sessionObj?.genre ?? undefined,
+        castPack,
+        activeMainPeople: activeMainPeople.length > 0 ? activeMainPeople : undefined,
+        stuckRounds: pacingObj.stuckRounds,
+      };
       const assistantCount = messagesRef.current.filter((m) => m.role === "assistant" && !m.error).length;
       const withProtagonist = !existingPeople.protagonist && assistantCount <= 1;
       const voiceMode = resolveStoryVoiceMode({
@@ -110,6 +155,7 @@ export function useSceneAnalysis({
       const analysisParams = {
         baseUrl: provider.baseUrl,
         apiKey: provider.apiKey,
+        protocol: provider.protocol,
         body,
         currentChapterTitle: prevChapter,
         includeHiddenProgress: includeHidden,
@@ -118,18 +164,23 @@ export function useSceneAnalysis({
         arc: arcBrief,
         withProtagonist,
         voiceMode,
+        suggestionContext,
       };
       // auto 模式下快速模型是连接时自动选的；用户换掉正文模型后它可能已失效。
       // 快速模型失败时回落到当前正文模型，避免「换了模型，场景就不出」。
       const hasScene = (r: typeof result) =>
         !!r && (r.suggestions.length > 0 || Boolean(r.chapterTitle || r.location || r.characters));
-      let { analysis: result, error: analyzeError } = await analyzeScene({
-        ...analysisParams,
-        model,
-        retry: dedicated,
-      });
+      let { analysis: result, error: analyzeError } = await scheduleOnRelay(provider.baseUrl, () =>
+        analyzeScene({
+          ...analysisParams,
+          model,
+          retry: dedicated,
+        }),
+      );
       if (!hasScene(result) && fm?.mode === "auto" && model !== ps.activeModel) {
-        const fallback = await analyzeScene({ ...analysisParams, model: ps.activeModel, retry: false });
+        const fallback = await scheduleOnRelay(provider.baseUrl, () =>
+          analyzeScene({ ...analysisParams, model: ps.activeModel, retry: false }),
+        );
         if (hasScene(fallback.analysis)) {
           console.warn(`[sceneAnalyze] 快速模型 ${model} 失败，已回落正文模型 ${ps.activeModel}`);
           result = fallback.analysis;
@@ -169,7 +220,7 @@ export function useSceneAnalysis({
         // 分析请求消耗并入该消息 tokenUsage（↑ 分析 prompt，↓ 分析输出）
         const prevUsage = messagesRef.current.find((m) => m.id === msgId)?.tokenUsage;
         const usage = {
-          input: (prevUsage?.input ?? 0) + estimateTokens(buildAnalyzePrompt(body, prevChapter, includeHidden, isDefaultTitle, !!analysisParams.withArc, analysisParams.arc, withProtagonist, voiceMode)),
+          input: (prevUsage?.input ?? 0) + estimateTokens(buildAnalyzePrompt(body, prevChapter, includeHidden, isDefaultTitle, !!analysisParams.withArc, analysisParams.arc, withProtagonist, voiceMode, suggestionContext)),
           output: (prevUsage?.output ?? 0) + estimateTokens(json),
         };
         updateMessagesForSession(sessionId, (prev) => prev.map((m) => m.id === msgId ? { ...m, sceneAnalysis: json, tokenUsage: usage } : m));
@@ -296,7 +347,7 @@ export function useSceneAnalysis({
     } finally {
       if (isCurrentSession(sessionId)) setAnalysingScene(false);
     }
-  }, [isCurrentSession, updateMessagesForSession, collectScenePeople, sessionCards, messagesRef]);
+  }, [isCurrentSession, updateMessagesForSession, collectScenePeople, sessionCards, messagesRef, stageStateRef]);
   return { analysingScene, runSceneAnalysis };
 }
 

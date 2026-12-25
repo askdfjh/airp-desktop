@@ -2313,11 +2313,11 @@ span.nx-preview-base { cursor: default; }
 /* 人物详情（N2 第 6 节）：身份 / 档位 / 变化记录 */
 .nx-cast-sub { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: var(--nr-ink-3); }
 .nx-tier { background: var(--nr-surface-2); color: var(--nr-ink-2); }
-.nx-tier--0, .nx-tier--1 { color: #b4553f; }
-.nx-tier--2 { color: #a8763a; }
-.nx-tier--3 { color: var(--nr-ink-3); }
-.nx-tier--4 { color: #4f7d6a; }
-.nx-tier--5, .nx-tier--6 { color: var(--nr-accent); }
+.nx-tier--0 { color: #a8763a; }
+.nx-tier--1 { color: var(--nr-ink-3); }
+.nx-tier--2 { color: var(--nr-ink-2); }
+.nx-tier--3 { color: #4f7d6a; }
+.nx-tier--4 { color: var(--nr-accent); }
 .nx-person { display: flex; flex-direction: column; gap: 10px; }
 .nx-person-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; }
 .nx-person-label { flex: 0 0 auto; color: var(--nr-ink-3); }

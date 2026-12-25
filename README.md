@@ -84,16 +84,16 @@ Tauri 2 · React 19 · TypeScript · Vite · Zustand · SQLite（tauri-plugin-sq
 **官方发布渠道仅以下两处**，其他渠道获取的安装包与本项目无关：
 
 - **GitHub Releases（主渠道）**：https://github.com/askdfjh/airp-desktop/releases
-- **夸克网盘（镜像）**：https://pan.quark.cn/s/fd1192a72d6f
+- **夸克网盘（镜像）**：https://pan.quark.cn/s/78c3f440d6f2
 
 > [!WARNING]
-> 请仅从上述渠道获取安装包，警惕第三方转发、修改打包的山寨版本。下载后建议核对以下 SHA-256 校验值（与文件实际哈希一致即为官方原包）。下表对应 `v1.1.1` 正式版发布包：
+> 请仅从上述渠道获取安装包，警惕第三方转发、修改打包的山寨版本。下载后建议核对以下 SHA-256 校验值（与文件实际哈希一致即为官方原包）。下表对应 `v1.1.2` 正式版发布包：
 
 | 文件 | SHA-256 |
 |---|---|
-| Narra_1.1.1_x64-setup.exe | `42CC8528E32F27D112287469AED498991AC33DC6488DCA7730969531BFB0D0B8` |
-| Narra_1.1.1_x64_zh-CN.msi | `AFBBDF3C115C7E61FD9F7664E530D5C518D23A968A6C94A5FBEA957592D9B499` |
-| Narra_1.1.1_android-arm64-release.apk | `AA603B0808A17892D659C09B794A8CA61955C047442FDBEDA1205ADF2365D3C8` |
+| Narra_1.1.2_x64-setup.exe | `1EC19E2050B31E68B649D180E0ABB263AF8AE1373905F60D31CD96811A225B30` |
+| Narra_1.1.2_x64_zh-CN.msi | `07E5869161EBFF131D2DC1BDFDB52C5B90CC54EE9A5926293D12B615CE18690D` |
+| Narra_1.1.2_android-arm64-release.apk | `5A982E5FE2F8838BA9D137212EE154995650FDC36A918E0203E35CC0CC9A7C54` |
 
 Windows 校验命令：`certutil -hashfile "文件路径" SHA256`
 

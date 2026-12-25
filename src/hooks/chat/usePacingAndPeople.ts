@@ -1,19 +1,27 @@
 import { useCallback } from "react";
 import type { Message, ProviderConfig, WorldBook } from "@/types";
 import type { LoadedExtractedCard } from "@/lib/characterExtract";
-import type { StageState } from "@/lib/randomness/stageState";
+import { resolveStatePack, type StageState } from "@/lib/randomness/stageState";
+import type { CastPackId } from "@/lib/randomness/castPacks";
 import { bookForSession, sessionProfile } from "@/lib/sessionProfile";
 import { parseSceneAnalysis } from "@/lib/sceneAnalyzer";
 import { estimateHistoryTokens } from "@/services/contextCompress";
 import { modelCaps } from "@/lib/modelCaps";
 import { normalizePacing, volumeBudget, volumeProgress } from "@/lib/pacing";
-import { beginTurn } from "@/lib/director";
-import { pickWorldEvent } from "@/lib/worldPulse";
+import { beginTurn, type DirectorAwayEvent, type DirectorCastCandidate } from "@/lib/director";
 import { filterEntriesByWorldScopes, resolveActiveWorldScopes } from "@/lib/worldBookEngine";
 import { requestVolumePlan } from "@/services/volumePlan";
-import { completeAgenda } from "@/lib/offstage";
 import { splitCastNames, splitCastPersons, isGenericName } from "@/lib/castWatch";
-import { collectPeople, normalizePeople, pickComplianceCard, promoteWatchedExtras, trackExtras, updateToward } from "@/lib/people";
+import {
+  collectPeople,
+  isMainPerson,
+  normalizePeople,
+  personScore,
+  pickComplianceCard,
+  trackExtras,
+  updateToward,
+} from "@/lib/people";
+import { recoverAwayPeople } from "@/lib/bond";
 import type { NpcOriginLayer } from "@/lib/randomness/npcVoiceLayer";
 import { useSessionStore } from "@/stores/sessionStore";
 import { useUIStore } from "@/stores/uiStore";
@@ -22,7 +30,6 @@ import { cardIdentity } from "./chatTools";
 interface PacingAndPeopleArgs {
   messagesRef: { current: Message[] };
   pendingBeatRef: { current: { sessionId: string; card?: string } | null };
-  pendingWorldEventRef: { current: { sessionId: string; line: string } | null };
   stageStateRef: { current: StageState | null };
   antiRepeatRef: { current: boolean };
   activeProvider: ProviderConfig | undefined;
@@ -32,10 +39,28 @@ interface PacingAndPeopleArgs {
   sessionCards: LoadedExtractedCard[];
 }
 
+/** 过滤规则书中的写作元指导条目（避免熟悉阶段把「现代都市背景」「情感基调」当场景事件派发） */
+const META_WORLD_ENTRY_RE = /现代都市背景|情感基调|关系张力|恋爱设定|角色类型|文风|写作规范|写作指南/;
+
+function inferPackFromGenre(genre?: string | null): CastPackId | undefined {
+  if (!genre) return undefined;
+  if (/恋爱|情感|言情|婚恋|甜宠/.test(genre)) return "romance";
+  if (/日常|种田|经营|年代|校园|娱乐|职场|银发|乡土/.test(genre)) return "life";
+  if (/末世|怪谈|悬疑|民俗|无限|克苏鲁/.test(genre)) return "thriller";
+  return undefined;
+}
+
+function castSlotPriority(slot?: string): number {
+  if (slot === "love_lead") return 100;
+  if (slot === "confidant" || slot === "ex_or_rival" || slot === "ally" || slot === "rival" || slot === "team_partner") {
+    return 60;
+  }
+  return slot ? 30 : 10;
+}
+
 export function usePacingAndPeople({
   messagesRef,
   pendingBeatRef,
-  pendingWorldEventRef,
   stageStateRef,
   antiRepeatRef,
   activeProvider,
@@ -72,31 +97,22 @@ export function usePacingAndPeople({
       ];
       const split = splitCastPersons(castNames, extrasNames, { whitelist });
       const tracked = trackExtras(state.extraWatch, split.extras, turn);
+      // 角色池/卷纲已标定主要角色（role="main"）；临场新出场人物标为 minor，不再把泛称路人强行升格进人物表
       const collected = collectPeople(state.people, split.names, turn, { cards, dropped: state.dropped, origins });
-      // 阶段 B 卡点①：泛称出场满 2 次的这一轮就同步升格进人物表（每轮最多 1 人），
-      // 不再等第 3/6/9 轮的模型起名，现代日常开局的【在场人物】因此从第 3 轮起就有内容。
-      const promotedState = promoteWatchedExtras(
-        { ...state, people: collected.people, extraWatch: tracked.watch },
-        turn,
-      );
       // N2 第 3 节：记下每个人这一段的姿态（让步检测用）
-      const withToward = promotedState.people.map((p) =>
+      const withToward = collected.people.map((p) =>
         updateToward(p, toward[p.name] ?? p.aliases.map((a) => toward[a]).find((t) => Boolean(t))),
       );
-      const watchChanged = JSON.stringify(promotedState.extraWatch) !== JSON.stringify(state.extraWatch ?? {});
+      const watchChanged = JSON.stringify(tracked.watch) !== JSON.stringify(state.extraWatch ?? {});
       if (
         collected.added.length === 0 &&
-        promotedState.promoted.length === 0 &&
         !watchChanged &&
         JSON.stringify(withToward) === JSON.stringify(state.people)
       )
         return;
-      ss.setSessionPeople(sessionId, { ...state, people: withToward, extraWatch: promotedState.extraWatch });
+      ss.setSessionPeople(sessionId, { ...state, people: withToward, extraWatch: tracked.watch });
       if (collected.added.length > 0) {
-        console.log(`[people] 第 ${turn} 轮收人：${collected.added.map((p) => p.name).join("、")}`);
-      }
-      if (promotedState.promoted.length > 0) {
-        console.log(`[people] 第 ${turn} 轮泛称即时升格：${promotedState.promoted.join("、")}`);
+        console.log(`[people] 第 ${turn} 轮收人：${collected.added.map((p) => `${p.name}(${p.role ?? "minor"})`).join("、")}`);
       }
     },
     [sessionCards],
@@ -149,12 +165,37 @@ export function usePacingAndPeople({
           break;
         }
       }
-      // N2 第 3 节：上一段一直在顺着主角的人，按概率点他一次「按自己的打算行事」
+      const castPack = stageStateRef.current
+        ? resolveStatePack(stageStateRef.current)
+        : inferPackFromGenre(session.genre);
+      // 回避冷却到期恢复 + N2 第 3 节让步检测
       let compliance: { name: string; card: string } | undefined;
+      let awayEvents: DirectorAwayEvent[] | undefined;
       if (ui.peopleOn) {
-        const peopleState = normalizePeople(session.people);
+        let peopleState = normalizePeople(session.people);
+        const recovered = recoverAwayPeople(peopleState, turn);
+        if (recovered.state !== peopleState) {
+          peopleState = recovered.state;
+          useSessionStore.getState().setSessionPeople(sessionId, peopleState);
+          if (recovered.returned.length > 0) {
+            console.log(`[people] 第 ${turn} 轮回避冷却结束：${recovered.returned.join("、")}`);
+          }
+        }
+        const newlyAvoiding = peopleState.people.filter(
+          (p) =>
+            typeof p.awayUntilTurn === "number" &&
+            p.awayUntilTurn >= turn &&
+            lastCastNames.includes(p.name),
+        );
+        if (newlyAvoiding.length > 0) {
+          awayEvents = newlyAvoiding.map((p) => ({
+            name: p.name,
+            reason: p.awayReason,
+            solo: lastCastNames.length <= 1,
+          }));
+        }
         if (peopleState.people.length > 0 && lastCastNames.length > 0) {
-          const picked = pickComplianceCard(peopleState.people, lastCastNames, turn);
+          const picked = pickComplianceCard(peopleState.people, lastCastNames, turn, undefined, { castPack });
           if (JSON.stringify(picked.people) !== JSON.stringify(peopleState.people)) {
             useSessionStore.getState().setSessionPeople(sessionId, { ...peopleState, people: picked.people });
           }
@@ -175,19 +216,28 @@ export function usePacingAndPeople({
       const scopedEntries = book
         ? filterEntriesByWorldScopes(book.entries, activeScopes, { excludeUnresolvedExclusive: true })
         : [];
-      const scopedBook = book ? { ...book, entries: scopedEntries } : null;
-      const entries = scopedEntries.map((e) => ({ id: e.id, title: e.title, content: e.content }));
-      const peopleForPulse = normalizePeople(session.people);
+      // 熟悉阶段铺世界只选非恒定、非元指导的具体事件/地点条目，避免把常驻大背景当节拍卡派发
+      const entries = scopedEntries
+        .filter((e) => !e.constant && !META_WORLD_ENTRY_RE.test(`${e.category} ${e.title}`))
+        .map((e) => ({ id: e.id, title: e.title, content: e.content }));
+      const peopleForPulse = normalizePeople(
+        useSessionStore.getState().sessions.find((s) => s.id === sessionId)?.people ?? session.people,
+      );
       const seenSet = new Set(state.seenNames);
-      const castCandidates: Array<{ name: string; identity?: string; want?: string }> = [];
-      for (const p of peopleForPulse.people) {
+      const castCandidates: DirectorCastCandidate[] = [];
+      for (const p of [...peopleForPulse.people]
+        .filter((x) => isMainPerson(x))
+        .sort((a, b) => castSlotPriority(b.slot) - castSlotPriority(a.slot))) {
         if (!p.name || seenSet.has(p.name) || (!p.identity && !p.want)) continue;
-        castCandidates.push({ name: p.name, identity: p.identity, want: p.want });
+        castCandidates.push({ name: p.name, identity: p.identity, want: p.want, slot: p.slot });
       }
       for (const c of sessionCards) {
         if (!c.name || seenSet.has(c.name) || castCandidates.some((x) => x.name === c.name)) continue;
         castCandidates.push({ name: c.name, identity: cardIdentity(c) });
       }
+      const engaged = peopleForPulse.people.some(
+        (p) => isMainPerson(p) && p.lastSeenTurn > 0 && personScore(p) >= 40,
+      );
       const stageSummary = stageStateRef.current
         ? {
             label: stageStateRef.current.stageLabel,
@@ -206,6 +256,9 @@ export function usePacingAndPeople({
         castCandidates,
         stageSummary,
         compliance,
+        awayEvents,
+        castPack,
+        engaged,
         plan: session.storyArc?.current,
       });
       // N4c/C1：第 1 卷没有卷纲时，熟悉阶段结束这一轮补跑一次（用开局简报 + 已写正文）
@@ -215,72 +268,14 @@ export function usePacingAndPeople({
           console.warn("[volumePlan] 第 1 卷补写失败：", e),
         );
       }
-      // 世界事件（N3）：和节拍卡同一轮算，来源按「浮出议程 → 局势 / 规则书轮流」
-      const agendaForPulse = peopleForPulse.people
-        .filter((person) => person.agenda)
-        .map((person) => ({
-          name: person.name,
-          goal: person.agenda?.goal,
-          move: person.agenda?.lastMove,
-          surfaced: person.agenda?.surfaced,
-        }));
-      const actors = [
-        ...[...peopleForPulse.people]
-          .sort((a, b) => (b.lastSeenTurn ?? 0) - (a.lastSeenTurn ?? 0) || (b.want ? 1 : 0) - (a.want ? 1 : 0))
-          .map((p) => p.name),
-        ...sessionCards.map((c) => c.name),
-      ].filter((name, idx, all) => !!name && all.indexOf(name) === idx);
-      const recentText = [...messagesRef.current.slice(-2).map((m) => m.content)].join("\n");
-      // N4c/C3：连续 6 轮偏离主线后，暂停对手议程推进，只按平淡 / 激烈规则调节奏
-      const planPaused = !!session.storyArc?.current && result.state.offArcRounds >= 6;
-      const pulse = pickWorldEvent({
-        state: result.state,
-        turn,
-        phase: result.phase,
-        flatRounds: result.state.flatRounds,
-        hot: result.hot,
-        // R33：只看开关——空白底座没有规则书，但局势 / 议程 / 风声照样能出事件
-        enabled: ui.randomWorldEventOn,
-        avoidNames: compliance ? [compliance.name] : [],
-        castNames: lastCastNames,
-        actors,
-        location: result.state.recentLocations[result.state.recentLocations.length - 1] ?? "",
-        recentText,
-        agenda: planPaused ? [] : agendaForPulse,
-        stage: stageStateRef.current,
-        // 空白底座不传规则书（builder 也不再把 baseId 当注入条件）；互斥组按当前灾变分支过滤
-        book: profile.baseId !== null ? scopedBook : null,
-        rng: Math.random,
-      });
-      useSessionStore.getState().setSessionPacing(sessionId, pulse.state);
+      useSessionStore.getState().setSessionPacing(sessionId, result.state);
       pendingBeatRef.current = { sessionId, card: result.card };
-      pendingWorldEventRef.current = pulse.line ? { sessionId, line: pulse.line } : null;
-      // R32：浮出的议程被世界事件用掉 = 这件办完（清进度、记 doneGoal、进入 12 轮冷却）
-      if (pulse.surfacedName) {
-        const latest = normalizePeople(useSessionStore.getState().sessions.find((s) => s.id === sessionId)?.people);
-        const cleared = latest.people.map((person) =>
-          person.name === pulse.surfacedName && person.agenda ? completeAgenda(person, turn) : person,
-        );
-        useSessionStore.getState().setSessionPeople(sessionId, { ...latest, people: cleared });
-      }
       console.log(
         `[pacing] 第 ${turn} 轮 · ${result.phase} · 目标 ${result.target} / 实际 ${result.actual} · ` +
           `${result.card ? `节拍卡「${result.card}」` : "无节拍卡"}（${result.reason}）`,
       );
-      if (pulse.line) {
-        console.log(
-          `[pulse] 第 ${turn} 轮 · 概率 ${pulse.probability} · ` +
-            `${pulse.fermenting ? "仍在发酵" : `来源 ${pulse.source ?? "?"}`} · ${pulse.line}`,
-        );
-      } else {
-        console.log(
-          `[pulse] 第 ${turn} 轮 · 概率 ${pulse.probability} · 不出事件（${pulse.blocked ?? "?"}${
-            typeof pulse.roll === "number" ? ` · 掷出 ${pulse.roll.toFixed(2)}` : ""
-          }）`,
-        );
-      }
     },
-    [activeProvider, activeModel, activeWorldBook, worldBooks, sessionCards, messagesRef, pendingBeatRef, pendingWorldEventRef, stageStateRef, antiRepeatRef],
+    [activeProvider, activeModel, activeWorldBook, worldBooks, sessionCards, messagesRef, pendingBeatRef, stageStateRef, antiRepeatRef],
   );
   return { collectScenePeople, runPacingTurn };
 }

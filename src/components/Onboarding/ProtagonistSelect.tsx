@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useCharacterStore } from "@/stores/characterStore";
+import { isCustomUserCard } from "@/lib/characterExtract";
 import { useGenerationStore } from "@/stores/generationStore";
 import { useUIStore } from "@/stores/uiStore";
 import { useWorldStore } from "@/stores/worldStore";
@@ -24,8 +25,26 @@ export function ProtagonistSelect({ onComplete }: Props) {
     setSelectedScenario,
     onboardingAudience,
   } = useUIStore();
-  // 开局选主角：只显示自定义角色（内置功能性角色用于扮演/工具场景，不参与冒险主角）
-  const characters = useCharacterStore((s) => s.characters).filter((c) => !c.isBuiltin);
+  // 开局选主角：显示自定义角色 + AI 创建/移入角色库的自定义角色卡
+  const rawCharacters = useCharacterStore((s) => s.characters).filter((c) => !c.isBuiltin);
+  const customCards = useCharacterStore((s) => s.cards).filter((c) => isCustomUserCard(c));
+  const characters = [
+    ...rawCharacters,
+    ...customCards
+      .filter((card) => !rawCharacters.some((ch) => ch.name === card.name))
+      .map((card) => ({
+        id: card.id,
+        name: card.name,
+        appearance: "",
+        personality: card.personality || card.description,
+        background: card.scenario || "",
+        tags: card.tags,
+        avatar: undefined as string | undefined,
+        isBuiltin: false,
+        createdAt: card.createdAt,
+        updatedAt: card.updatedAt,
+      })),
+  ];
   const addCharacter = useCharacterStore((s) => s.addCharacter);
   const { activePresetId, setActivePreset } = useGenerationStore();
   const worldBooks = useWorldStore((s) => s.books);

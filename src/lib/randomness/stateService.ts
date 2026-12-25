@@ -3,7 +3,7 @@
 // 只记录"变的东西"；stance 不再由模型写；关系由程序按规则记账（N2 第 2 节）。
 
 import { applyStateDiff, parseStateDiff, type CharacterState } from "./characterState.ts";
-import { applyMindFill, parseMindFill, resetCompliance, tierOf, type MindFill } from "@/lib/people";
+import { applyMindFill, hostilityLabel, isMainPerson, parseMindFill, resetCompliance, tierOf, type MindFill } from "@/lib/people";
 import { applyBondProposals, parseBondProposals } from "@/lib/bond";
 import { advanceAgendas, parseAgendaMoves, pickAgendaNames } from "@/lib/offstage";
 import type { CastPackId } from "./castPacks.ts";
@@ -15,9 +15,9 @@ export interface StatePrompt {
   user: string;
 }
 
-/** 这一轮要补心思的人（缺 identity / want / refusal） */
+/** 这一轮要补心思的主要角色（缺 identity / want / refusal；临场路人由模型自由发挥，不再硬补） */
 export function peopleNeedingMind(people: readonly Person[]): Person[] {
-  return people.filter((p) => !p.identity || !p.want || !p.refusal);
+  return people.filter((p) => isMainPerson(p) && (!p.identity || !p.want || !p.refusal));
 }
 
 export interface StatePromptOptions {
@@ -65,15 +65,21 @@ export function buildStatePrompt(
   }
   if (bondPeople.length > 0) {
     rules.push(
-      `${ruleNo++}. bonds 只评给定关系名单里、这一段真的和 {{user}} 有来往的人，没来往就不要写：` +
-        '{"bonds":[{"name":"…","delta":整数,"reason":"不超过 12 字","quote":"正文原句","kind":"act/words","key":false}]}；' +
-        "delta 是「这个人对主角的态度」因为「主角做了什么」而怎么变。别人对他做的事、他遇到的麻烦本身，不算主角的分：" +
-        "「他被别人冤枉」不给他扣分；「主角替他扛罪」是给他加分。" +
-        "幅度：普通帮忙 / 让一步 / 交底 +2～+3；替他扛事、救他、为他冒险 +4～+6（情感/日常里关键时刻坚定维护、真诚坦白或解开重要心结同理）；只是说好话、恭维 +1 并标 kind=\"words\"；" +
-        "被主角冒犯 / 被拒绝 / 被欺骗 −5～−25。" +
-        "只有替对方扛事、救命、挡刀、交底秘密、关键时刻坚定维护或解开重要心结这类分量足够的事才标 key=true，指路、递水、说句好话都不算；" +
-        "quote 必须从下面的正文里原样摘一句（能对得上，且不短于 10 个字），不许改写或编造；" +
-        "只记这一段发生的变化，不重复上一段已经记过的事。",
+      `${ruleNo++}. bonds 只评给定名单里、这一段真的和 {{user}} 有互动的人，没来往就不要写：` +
+        '{"bonds":[{"name":"…","change":"down_big|down|same|up|up_big","hostility":"none|wary|hidden_hostile|hostile","reason":"不超过 12 字","fact":"不超过 22 字的客观经过（不做评价）","quote":"正文原句","kind":"act|words"}]}；' +
+        "change 只评估表面「交流意愿」（不代表好感或顺从；别人害他不算主角扣分）：" +
+        "up_big=重要私下交心/共渡难关/主动邀约或明显破冰；" +
+        "up=聊得投机/正常接梗拌嘴/帮了实忙/分享私事或顺话深聊；" +
+        "same=普通公事往来/礼貌寒暄；" +
+        "down=敷衍说教/惹人不耐烦/冷场或触碰忌讳；" +
+        "down_big=正面冒犯/当众难堪/踩中底线或明确赶人。" +
+        "注意：欢喜冤家式的正常斗嘴或嘴硬心软不算下降（记 same 或 up）；纯口头恭维标 kind=\"words\"。" +
+        "hostility 是独立隐藏列（阵营不同或拌嘴不算敌对）：" +
+        "hidden_hostile=表面维持客气或热络附和，实则暗中算计/设局/使绊子（被怀疑时会先狡辩圆谎，不要轻易转 hostile）；" +
+        "hostile=已实质翻脸、撕破脸或恶意彻底实锤暴露（一旦敌对即一坏到底）；" +
+        "wary=存有防备或旧芥蒂；none=无实质敌意。" +
+        "fact 只写客观可见的互动经过（如「加班后顺路一起吃面」「在会议室因方案争执」），严禁写「有好感/讨厌/暗中算计」等评价或剧透词；" +
+        "quote 必须从下面正文里原样摘一句（不少于 6 个字），不许改写或编造。",
     );
   }
   if (agendaPeople.length > 0) {
@@ -110,7 +116,10 @@ export function buildStatePrompt(
 
   const bondRoster = bondPeople
     .map((p) => {
-      const bits = [`名字=${p.name}`, `档位=${tierOf(p)}`];
+      const bits = [`名字=${p.name}`, `交流意愿=${tierOf(p)}`];
+      const h = hostilityLabel(p.hostility);
+      if (h) bits.push(`当前立场=${h}`);
+      if (p.temper !== "normal") bits.push(`脾气=${p.temper}`);
       if (p.want) bits.push(`想要=${p.want}`);
       if (p.redLine) bits.push(`底线=${p.redLine}`);
       if (p.refusal) bits.push(`拒绝方式=${p.refusal}`);
@@ -154,7 +163,7 @@ export function buildStatePrompt(
     "键名必须原样使用英文：states、people、bonds、agenda，不要翻译，不要加 Markdown 代码块。",
   );
   parts.push(
-    '只输出形如 {"角色id":{"known":["…"]},"people":[{"name":"…"}],"bonds":[{"name":"…","delta":3,"reason":"…","quote":"…"}],"agenda":[{"name":"…","move":"…","interfered":false}]} 的 JSON（用不到的部分可以不写）。',
+    '只输出形如 {"角色id":{"known":["…"]},"people":[{"name":"…"}],"bonds":[{"name":"…","change":"up","hostility":"none","reason":"…","fact":"…","quote":"…"}],"agenda":[{"name":"…","move":"…","interfered":false}]} 的 JSON（用不到的部分可以不写）。',
   );
   return { system, user: parts.join("\n\n") };
 }
@@ -341,8 +350,8 @@ export async function refreshCharacterStates(params: {
     }
   }
 
-  // R17：解析失败 / 缺键写进 rejected，别让整条链路静默失效
-  if (nextPeople) {
+  // R17：解析失败 / 缺键写进 rejected，别让整条链路静默失效（空响应通常是 429 静默跳过，不记报错噪音）
+  if (nextPeople && raw.trim()) {
     const marked = withParseFailures(nextPeople, parsed.errors, params.bond?.turn ?? params.turn ?? 0);
     if (marked !== nextPeople) {
       nextPeople = marked;

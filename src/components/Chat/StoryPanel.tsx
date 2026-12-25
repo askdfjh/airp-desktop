@@ -1,22 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { X, MapPin, Clock, Users, Sparkles, BookOpen, Link2, Check, Lock, Unlock, Trash2 } from "lucide-react";
+import { X, MapPin, Clock, Users, Sparkles, BookOpen, Link2, Check, Edit3 } from "lucide-react";
 import type { Message, Session } from "@/types";
 import { parseSceneAnalysis } from "@/lib/sceneAnalyzer";
 import { loadSessionCharacterCards, loadSessionCharacters } from "@/lib/db";
+import { TIERS, isMainPerson, normalizePeople, tierOf } from "@/lib/people";
+import { sanitizeEventFact } from "@/lib/bond";
 import {
-  TIERS,
-  dropPerson,
-  normalizePeople,
-  removeEdge,
-  setPersonIdentity,
-  setPersonOrigin,
-  setPersonTier,
-  tierOf,
-  unlockPersonField,
-  upsertEdge,
-} from "@/lib/people";
+  applyCorrectionsToPrompt,
+  extractCorrectionsFromPrompt,
+  formatMesExampleForInjection,
+} from "@/lib/characterExtract";
 import {
-  originOptionsForMode,
   originUiLabel,
   resolveStoryVoiceMode,
 } from "@/lib/randomness/npcVoiceLayer";
@@ -24,9 +18,11 @@ import { extractProtagonistFromSession } from "@/lib/protagonistInfo";
 import { useWorldStore } from "@/stores/worldStore";
 import { useGenerationStore } from "@/stores/generationStore";
 import { useSessionStore, ensureSessionHydrated } from "@/stores/sessionStore";
+import { useCharacterStore } from "@/stores/characterStore";
 import { useUIStore } from "@/stores/uiStore";
 import { BLANK_ID, bookForSession, sessionProfile } from "@/lib/sessionProfile";
 import { Drawer, TabIndicator } from "@/components/motion";
+import { EditDialog } from "@/components/Layout/EditDialog";
 import { resolveAutoProseCraft } from "@/lib/styleMatcher";
 import { inferWorldBase } from "@/lib/worldBaseMatch";
 
@@ -37,6 +33,14 @@ interface CastItem {
   note?: string;
   detail?: string;
   isAI?: boolean;
+}
+
+interface BoundCardSummary {
+  characterCardId: string;
+  name: string;
+  triggerWords: string[];
+  systemPrompt: string;
+  mesExample: string;
 }
 
 /**
@@ -58,13 +62,11 @@ export function StoryPanel({
   const [tab, setTab] = useState<Tab>("scene");
   const tabsRef = useRef<HTMLDivElement | null>(null);
   const [cast, setCast] = useState<CastItem[]>([]);
+  const [boundCards, setBoundCards] = useState<BoundCardSummary[]>([]);
   const [castOpen, setCastOpen] = useState<string | null>(null);
-  const [identityDraft, setIdentityDraft] = useState("");
-  const [editingIdentity, setEditingIdentity] = useState<string | null>(null);
-  // 人物关系手动编辑（仅自由聊天可用）
-  const [editingEdge, setEditingEdge] = useState<string | null>(null);
-  const [edgeTarget, setEdgeTarget] = useState("");
-  const [edgeLabel, setEdgeLabel] = useState("");
+  const [editCard, setEditCard] = useState<BoundCardSummary | null>(null);
+  const [editCorrections, setEditCorrections] = useState("");
+  const [editQuotes, setEditQuotes] = useState("");
   // 显示会话自己的规则书（0.3.5：每个故事一套底座，不再跟随全局）
   const books = useWorldStore((s) => s.books);
   const globalBook = useWorldStore((s) => s.activeBook);
@@ -73,7 +75,6 @@ export function StoryPanel({
   const playerName = useUIStore((s) => s.playerName);
   const presets = useGenerationStore((s) => s.presets);
   const setStylePreset = useSessionStore((s) => s.setSessionStylePreset);
-  const setSessionPeople = useSessionStore((s) => s.setSessionPeople);
   const setSessionWorldBook = useSessionStore((s) => s.setSessionWorldBook);
   const setFormatEnabled = useSessionStore((s) => s.setFormatEnabled);
 
@@ -101,14 +102,27 @@ export function StoryPanel({
     void ensureSessionHydrated(session.id);
   }, [session.id]);
 
-  // 加载关联角色卡与提取人物（展示层按已出场正文过滤，避免剧透未出场角色）
+  // 加载关联角色卡与提取人物（展示层按已出场正文过滤，避免剧透未出场角色；监听热更新）
   useEffect(() => {
     let cancelled = false;
-    (async () => {
+    const loadBound = async () => {
       const items: CastItem[] = [];
+      const cardsOut: BoundCardSummary[] = [];
       try {
         const cards = await loadSessionCharacterCards(session.id);
         for (const c of cards) {
+          let triggers: string[] = [];
+          try {
+            const parsed = JSON.parse(c.triggerWords || "[]");
+            if (Array.isArray(parsed)) triggers = parsed.filter((x): x is string => typeof x === "string");
+          } catch {}
+          cardsOut.push({
+            characterCardId: c.characterCardId,
+            name: c.name,
+            triggerWords: triggers,
+            systemPrompt: c.systemPrompt || "",
+            mesExample: c.mesExample || "",
+          });
           items.push({
             name: c.name,
             note: "故事角色",
@@ -130,12 +144,40 @@ export function StoryPanel({
       } catch {
         /* 同上 */
       }
-      if (!cancelled) setCast(items);
-    })();
+      if (!cancelled) {
+        setCast(items);
+        setBoundCards(cardsOut);
+      }
+    };
+    void loadBound();
+    const onUpdated = (event: Event) => {
+      const detail = (event as CustomEvent<{ sessionId?: string }>).detail;
+      if (detail?.sessionId && detail.sessionId !== session.id) return;
+      void loadBound();
+    };
+    window.addEventListener("narra:cast-updated", onUpdated);
     return () => {
       cancelled = true;
+      window.removeEventListener("narra:cast-updated", onUpdated);
     };
   }, [session.id]);
+
+  const openCorrectionDialog = (card: BoundCardSummary) => {
+    setEditCorrections(extractCorrectionsFromPrompt(card.systemPrompt).join("\n"));
+    setEditQuotes(card.mesExample || "");
+    setEditCard(card);
+  };
+
+  const saveCorrectionDialog = async () => {
+    if (!editCard) return;
+    const nextPrompt = applyCorrectionsToPrompt(editCard.systemPrompt, editCorrections);
+    await useCharacterStore.getState().updateCard(editCard.characterCardId, {
+      systemPrompt: nextPrompt,
+      mesExample: editQuotes.trim(),
+    });
+    setEditCard(null);
+    useUIStore.getState().notify(`已更新「${editCard.name}」的纠偏规则，下一段生效`);
+  };
 
   const scene = (() => {
     for (let i = messages.length - 1; i >= 0; i--) {
@@ -158,8 +200,9 @@ export function StoryPanel({
   }, [messages, scene?.characters]);
 
   const peopleState = normalizePeople(session.people);
+  // 仅展示已出场的主要角色（角色池 / 卷纲标定）；临场发挥的路人/配角不占人物面板
   const appearedPeople = peopleState.people
-    .filter((p) => p.lastSeenTurn > 0 || p.firstTurn > 0)
+    .filter((p) => isMainPerson(p) && (p.lastSeenTurn > 0 || p.firstTurn > 0))
     .sort((a, b) => b.lastSeenTurn - a.lastSeenTurn);
   const appearedCast = cast.filter((c) => c.name && appearedText.includes(c.name));
 
@@ -260,14 +303,12 @@ export function StoryPanel({
         )}
 
         {tab === "cast" && (() => {
-          const savePeople = (next: typeof peopleState) => setSessionPeople(session.id, next);
           const hasAnyPerson = !!hero || appearedPeople.length > 0 || appearedCast.length > 0;
           const voiceMode = resolveStoryVoiceMode({
             genre: session.genre,
             worldBaseId: session.worldBookId,
             hooks: session.pacing?.hooks,
           });
-          const originOptions = originOptionsForMode(voiceMode);
           return (
             <div className="nx-cast-list">
               {hero && (
@@ -309,25 +350,28 @@ export function StoryPanel({
               {appearedPeople.map((p) => {
                 const tier = tierOf(p);
                 const itemOpen = castOpen === p.name;
-                const tierLocked = !!p.locked?.includes("tier");
-                const identityLocked = !!p.locked?.includes("identity");
-                const edgesLocked = !!p.locked?.includes("edges");
                 const edges = peopleState.edges.filter((e) => e.a === p.name || e.b === p.name);
-                const records = [
-                  ...p.mods
-                    .filter((m) => m.reason)
-                    .map((m) => `第 ${m.turn} 轮：${m.reason}${m.quote ? `（「${m.quote}」）` : ""}`),
-                  ...p.keyMoments.map((k) => `关键事：${k}`),
-                ];
+                // 过往记录仅展示客观事实（不做评价、不展示分数、绝不泄露隐藏敌意）
+                const eventRecords = (p.events ?? [])
+                  .map((ev) => ({ turn: ev.turn, fact: sanitizeEventFact(ev.fact) }))
+                  .filter((ev) => Boolean(ev.fact));
+                const fallbackRecords =
+                  eventRecords.length > 0
+                    ? eventRecords
+                    : p.mods
+                        .filter((m) => m.reason && m.reason !== "玩家调整" && m.reason !== "久未照面自然淡化" && m.reason !== "关系自然淡化")
+                        .map((m) => ({ turn: m.turn, fact: sanitizeEventFact(m.reason) }))
+                        .filter((ev) => Boolean(ev.fact));
+                const records = fallbackRecords
+                  .filter((ev, idx, arr) => arr.findIndex((x) => x.fact === ev.fact) === idx)
+                  .slice(-8);
+
                 return (
                   <div key={p.name} className="nx-cast">
                     <button
                       type="button"
                       className="nx-cast-head"
-                      onClick={() => {
-                        setCastOpen(itemOpen ? null : p.name);
-                        setEditingIdentity(null);
-                      }}
+                      onClick={() => setCastOpen(itemOpen ? null : p.name)}
                     >
                       <span className="nx-cast-name">{p.name}</span>
                       <span className={`nx-cast-tag nx-tier nx-tier--${TIERS.indexOf(tier)}`}>{tier}</span>
@@ -337,130 +381,18 @@ export function StoryPanel({
                       <div className="nx-cast-detail nx-person">
                         <div className="nx-person-row">
                           <span className="nx-person-label">身份</span>
-                          {isChat && editingIdentity === p.name ? (
-                            <>
-                              <input
-                                className="nx-rename-input nx-person-input"
-                                value={identityDraft}
-                                onChange={(e) => setIdentityDraft(e.target.value)}
-                                placeholder="一句话说清他是谁"
-                              />
-                              <button
-                                type="button"
-                                className="nx-link nx-person-act"
-                                onClick={() => {
-                                  savePeople({
-                                    ...peopleState,
-                                    people: setPersonIdentity(peopleState.people, p.name, identityDraft),
-                                  });
-                                  setEditingIdentity(null);
-                                }}
-                              >
-                                保存
-                              </button>
-                            </>
-                          ) : (
-                            <>
-                              <span className="nx-person-value">{p.identity || "—"}</span>
-                              {isChat && (
-                                <button
-                                  type="button"
-                                  className="nx-link nx-person-act"
-                                  onClick={() => {
-                                    setEditingIdentity(p.name);
-                                    setIdentityDraft(p.identity ?? "");
-                                  }}
-                                >
-                                  改
-                                </button>
-                              )}
-                              {isChat && identityLocked && (
-                                <button
-                                  type="button"
-                                  className="nx-iconbtn nx-person-lock"
-                                  aria-label="解锁身份"
-                                  onClick={() =>
-                                    savePeople({
-                                      ...peopleState,
-                                      people: unlockPersonField(peopleState.people, p.name, "identity"),
-                                    })
-                                  }
-                                >
-                                  <Lock size={12} />
-                                </button>
-                              )}
-                            </>
-                          )}
+                          <span className="nx-person-value">{p.identity || "—"}</span>
                         </div>
 
                         <div className="nx-person-row">
-                          <span className="nx-person-label">关系</span>
-                          {isChat ? (
-                            <>
-                              <div className="nx-seg nx-person-tiers">
-                                {TIERS.map((t) => (
-                                  <button
-                                    key={t}
-                                    type="button"
-                                    className={t === tier ? "on" : undefined}
-                                    onClick={() =>
-                                      savePeople({
-                                        ...peopleState,
-                                        people: setPersonTier(
-                                          peopleState.people,
-                                          p.name,
-                                          t,
-                                          session.pacing?.rounds[session.pacing.rounds.length - 1]?.turn ??
-                                            messages.filter((m) => m.role === "user").length,
-                                        ),
-                                      })
-                                    }
-                                  >
-                                    {t}
-                                  </button>
-                                ))}
-                              </div>
-                              {tierLocked && (
-                                <button
-                                  type="button"
-                                  className="nx-iconbtn nx-person-lock"
-                                  aria-label="解锁关系"
-                                  onClick={() =>
-                                    savePeople({
-                                      ...peopleState,
-                                      people: unlockPersonField(peopleState.people, p.name, "tier"),
-                                    })
-                                  }
-                                >
-                                  <Unlock size={12} />
-                                </button>
-                              )}
-                            </>
-                          ) : (
-                            <span className={`nx-cast-tag nx-tier nx-tier--${TIERS.indexOf(tier)}`}>{tier}</span>
-                          )}
+                          <span className="nx-person-label">交流意愿</span>
+                          <span className={`nx-cast-tag nx-tier nx-tier--${TIERS.indexOf(tier)}`}>{tier}</span>
                         </div>
 
-                        {voiceMode && originOptions.length > 0 && (
+                        {voiceMode && p.origin && (
                           <div className="nx-person-row">
                             <span className="nx-person-label">说话口吻</span>
-                            <div className="nx-seg nx-person-tiers">
-                              {originOptions.map((opt) => (
-                                <button
-                                  key={opt}
-                                  type="button"
-                                  className={p.origin === opt ? "on" : undefined}
-                                  onClick={() =>
-                                    savePeople({
-                                      ...peopleState,
-                                      people: setPersonOrigin(peopleState.people, p.name, opt),
-                                    })
-                                  }
-                                >
-                                  {originUiLabel(opt, voiceMode)}
-                                </button>
-                              ))}
-                            </div>
+                            <span className="nx-cast-tag">{originUiLabel(p.origin, voiceMode)}</span>
                           </div>
                         )}
 
@@ -469,134 +401,55 @@ export function StoryPanel({
                             {edges.map((e) => (
                               <div key={`${e.a}-${e.b}`} className="nx-person-edge">
                                 <span>{e.a === p.name ? e.b : e.a}：{e.label}</span>
-                                {isChat && (
-                                  <button
-                                    type="button"
-                                    className="nx-iconbtn"
-                                    aria-label={`删除与${e.a === p.name ? e.b : e.a}的关系`}
-                                    onClick={() => savePeople(removeEdge(peopleState, e.a, e.b))}
-                                  >
-                                    <Trash2 size={11} />
-                                  </button>
-                                )}
                               </div>
                             ))}
                           </div>
                         )}
 
-                        {isChat && (
-                          editingEdge === p.name ? (
-                            <div className="nx-person-row">
-                              <select
-                                className="nx-rename-input nx-person-input"
-                                value={edgeTarget}
-                                onChange={(ev) => setEdgeTarget(ev.target.value)}
-                              >
-                                <option value="">另一个人</option>
-                                {peopleState.people
-                                  .filter((x) => x.name !== p.name)
-                                  .map((x) => (
-                                    <option key={x.name} value={x.name}>{x.name}</option>
-                                  ))}
-                              </select>
-                              <input
-                                className="nx-rename-input nx-person-input"
-                                value={edgeLabel}
-                                onChange={(ev) => setEdgeLabel(ev.target.value)}
-                                placeholder="关系（旧仇 / 师徒）"
-                              />
-                              <button
-                                type="button"
-                                className="nx-link nx-person-act"
-                                onClick={() => {
-                                  if (!edgeTarget || !edgeLabel.trim()) return;
-                                  savePeople(
-                                    upsertEdge(
-                                      peopleState,
-                                      { a: p.name, b: edgeTarget, label: edgeLabel },
-                                      session.pacing?.rounds[session.pacing.rounds.length - 1]?.turn ??
-                                        messages.filter((m) => m.role === "user").length,
-                                    ),
-                                  );
-                                  setEditingEdge(null);
-                                  setEdgeTarget("");
-                                  setEdgeLabel("");
-                                }}
-                              >
-                                保存
-                              </button>
-                            </div>
-                          ) : (
-                            <div className="nx-person-row">
-                              <span className="nx-person-label">关系</span>
-                              <button
-                                type="button"
-                                className="nx-link nx-person-act"
-                                onClick={() => {
-                                  setEditingEdge(p.name);
-                                  setEdgeTarget("");
-                                  setEdgeLabel("");
-                                }}
-                              >
-                                加关系
-                              </button>
-                              {edgesLocked && (
-                                <button
-                                  type="button"
-                                  className="nx-iconbtn nx-person-lock"
-                                  aria-label="解锁关系"
-                                  onClick={() =>
-                                    savePeople({
-                                      ...peopleState,
-                                      people: unlockPersonField(peopleState.people, p.name, "edges"),
-                                    })
-                                  }
-                                >
-                                  <Lock size={12} />
-                                </button>
-                              )}
-                            </div>
-                          )
-                        )}
-
                         {records.length > 0 && (
                           <div className="nx-person-record">
-                            {records.map((r, i) => <div key={i}>{r}</div>)}
+                            <div className="nx-person-label">过往</div>
+                            {records.map((r, i) => (
+                              <div key={i}>{r.turn > 0 ? `第 ${r.turn} 轮 · ` : ""}{r.fact}</div>
+                            ))}
                           </div>
                         )}
 
-                        {isChat && (
-                          <button
-                            type="button"
-                            className="nx-link nx-person-del"
-                            onClick={() => {
-                              const next = dropPerson(peopleState.people, peopleState.dropped ?? [], p.name);
-                              savePeople({ ...peopleState, people: next.people, dropped: next.dropped });
-                              setCastOpen(null);
-                            }}
-                          >
-                            <Trash2 size={12} /> 删除
-                          </button>
-                        )}
+                        {(() => {
+                          const card = boundCards.find(
+                            (c) => c.name === p.name || p.aliases.includes(c.name) || c.triggerWords.includes(p.name),
+                          );
+                          if (!card) return null;
+                          const corrs = extractCorrectionsFromPrompt(card.systemPrompt);
+                          const quotePreview = formatMesExampleForInjection(card.mesExample, 160);
+                          return (
+                            <div style={{ marginTop: 8, paddingTop: 8, borderTop: "1px dashed var(--seed-border)", display: "flex", flexDirection: "column", gap: 6 }}>
+                              {quotePreview && (
+                                <div style={{ fontSize: 11.5, color: "var(--seed-muted)", lineHeight: 1.5 }}>{quotePreview}</div>
+                              )}
+                              {corrs.length > 0 && (
+                                <div style={{ fontSize: 11.5, color: "var(--seed-accent)", lineHeight: 1.5 }}>
+                                  纠偏：{corrs.join("；")}
+                                </div>
+                              )}
+                              <div>
+                                <button
+                                  type="button"
+                                  className="nx-btn nx-btn--ghost"
+                                  onClick={() => openCorrectionDialog(card)}
+                                  style={{ display: "inline-flex", alignItems: "center", gap: 5, padding: "4px 10px", fontSize: 11.5 }}
+                                >
+                                  <Edit3 size={12} /> {corrs.length > 0 ? "编辑纠偏 / 原话" : "觉得不像？添加纠偏"}
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })()}
                       </div>
                     )}
                   </div>
                 );
               })}
-
-              {isChat && (
-                <button
-                  type="button"
-                  className="nx-link"
-                  onClick={() => {
-                    onClose();
-                    useUIStore.getState().setLibraryTab("character");
-                    useUIStore.getState().setSimpleRoute("library");
-                  }}
-                >
-                  去素材库添加角色 <Link2 size={12} />
-                </button>
-              )}
             </div>
           );
         })()}
@@ -709,6 +562,16 @@ export function StoryPanel({
           )
         )}
       </div>
+      <EditDialog
+        open={!!editCard}
+        title={"人设纠偏 - " + (editCard?.name ?? "")}
+        fields={[
+          { key: "corrections", label: "纠偏规则（最高优先，跨卷整理不会覆盖；每行或分号一条）", type: "textarea", value: editCorrections, onChange: setEditCorrections, placeholder: "例：不要写得油腻；对主角嘴硬但会暗中留退路", rows: 3 },
+          { key: "quotes", label: "代表原话 / 说话参考（每行一条）", type: "textarea", value: editQuotes, onChange: setEditQuotes, placeholder: "[拒绝时]「这事免谈，你自己看着办。」", rows: 3 },
+        ]}
+        onSave={() => void saveCorrectionDialog()}
+        onCancel={() => setEditCard(null)}
+      />
     </Drawer>
   );
 }

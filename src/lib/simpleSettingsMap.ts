@@ -45,14 +45,14 @@ export const THEME_OPTIONS: Array<{ id: ThemeMode; label: string }> = [
  */
 
 export type StyleChoice = "auto" | "stable" | "balanced" | "creative";
-/** 创作风格的档位；auto = 按题材自动匹配故事文风参数；custom = 当前这一档预设的温度或 Top P 被高级设置改过 */
+/** 创作自由度档位；auto = 跟随故事文风预设自带的温度与 Top P；custom = 当前这一档预设的温度或 Top P 被高级设置改过 */
 export type StyleState = StyleChoice | "custom";
 
 export const STYLE_OPTIONS: Array<{ id: StyleChoice; label: string; hint: string }> = [
-  { id: "auto", label: "自动", hint: "按故事题材自动匹配文风与放开程度（默认）" },
-  { id: "stable", label: "稳定", hint: "更稳重克制，逻辑连贯、少跑偏" },
-  { id: "balanced", label: "平衡", hint: "稳定与鲜活兼顾" },
-  { id: "creative", label: "天马行空", hint: "更放得开，变数与想象力更足" },
+  { id: "auto", label: "自动", hint: "跟随故事文风自带的温度与 Top P（默认）" },
+  { id: "stable", label: "稳定", hint: "更稳重克制，逻辑连贯、少跑偏（仅调温度与 Top P）" },
+  { id: "balanced", label: "平衡", hint: "稳定与鲜活兼顾（仅调温度与 Top P）" },
+  { id: "creative", label: "天马行空", hint: "更放得开，变数与想象力更足（仅调温度与 Top P）" },
 ];
 
 export function styleHintOf(choice: StyleChoice): string {

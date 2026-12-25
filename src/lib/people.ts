@@ -2,7 +2,15 @@
 // 只做纯函数，不碰 store / DB，方便单测。
 // 模型只提议，程序决定收不收（心思只填一次、锁住的不动、删掉的不再收）。
 
-import type { PeopleState, Person, PersonTier, ProtagonistArchive } from "@/types";
+import type {
+  PeopleState,
+  Person,
+  PersonEvent,
+  PersonHostility,
+  PersonRole,
+  PersonTier,
+  ProtagonistArchive,
+} from "@/types";
 import { pickArray, pickKey } from "./jsonPick.ts";
 import { isGenericName } from "./castWatch.ts";
 import { secureFloat } from "./randomness/openingCooldown.ts";
@@ -17,11 +25,41 @@ import {
   type StoryVoiceMode,
 } from "./randomness/npcVoiceLayer.ts";
 
-export const TIERS: PersonTier[] = ["敌对", "厌恶", "戒备", "中立", "松动", "信任", "亲密"];
+export const TIERS: PersonTier[] = ["回避", "客套", "接话", "上心", "主动"];
+export const DEFAULT_WILLINGNESS = 25;
+export const AVOID_THRESHOLD = 20;
+export const RECOVERY_WILLINGNESS = 28;
+
+const VALID_HOSTILITY: readonly PersonHostility[] = ["none", "wary", "hidden_hostile", "hostile"];
+const LEGACY_TIERS = new Set(["敌对", "厌恶", "戒备", "中立", "松动", "信任", "亲密"]);
+
+export function isValidHostility(v: unknown): v is PersonHostility {
+  return typeof v === "string" && (VALID_HOSTILITY as readonly string[]).includes(v);
+}
+
+export function isMainPerson(p: Pick<Person, "role" | "promoted">): boolean {
+  if (p.role === "main") return true;
+  if (p.role === "minor") return false;
+  return !p.promoted;
+}
+
+export function hostilityLabel(hostility?: PersonHostility): string {
+  switch (hostility) {
+    case "hostile":
+      return "敌对";
+    case "hidden_hostile":
+      return "暗中敌意";
+    case "wary":
+      return "戒备";
+    default:
+      return "";
+  }
+}
 
 const MAX_IDENTITY = 60;
 const MAX_MIND = 60;
 const MAX_KEY_MOMENTS = 6;
+const MAX_EVENTS = 12;
 const MAX_ALIASES = 4;
 
 /** 不是人名（主角、旁白） */
@@ -49,8 +87,23 @@ function strList(value: unknown, max: number, each = MAX_MIND): string[] {
 export function makePerson(
   name: string,
   turn: number,
-  opts: { identity?: string; address?: string; known?: string[]; pending?: string[]; promoted?: boolean } = {},
+  opts: {
+    identity?: string;
+    address?: string;
+    known?: string[];
+    pending?: string[];
+    promoted?: boolean;
+    role?: PersonRole;
+    slot?: string;
+    temper?: Person["temper"];
+    baseWillingness?: number;
+    hostility?: PersonHostility;
+  } = {},
 ): Person {
+  const baseWillingness =
+    typeof opts.baseWillingness === "number" && Number.isFinite(opts.baseWillingness)
+      ? Math.max(0, Math.min(100, Math.round(opts.baseWillingness)))
+      : DEFAULT_WILLINGNESS;
   return {
     name,
     aliases: [],
@@ -60,7 +113,12 @@ export function makePerson(
     want: "",
     redLine: "",
     refusal: "",
-    temper: "normal",
+    temper: opts.temper ?? "normal",
+    role: opts.role ?? (opts.promoted ? "minor" : "main"),
+    slot: opts.slot || undefined,
+    baseWillingness,
+    hostility: opts.hostility ?? "none",
+    events: [],
     mods: [],
     lastRiseTurn: 0,
     keyMoments: [],
@@ -138,7 +196,63 @@ export async function cleanGenericPeopleWithCards(
   return cleanGenericPeople(state, { ...opts, cardNames });
 }
 
-export function normalizePeople(raw: unknown): PeopleState {  if (!raw || typeof raw !== "object") return emptyPeople();
+function normalizeEvents(raw: unknown): PersonEvent[] {
+  if (!Array.isArray(raw)) return [];
+  const out: PersonEvent[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const r = item as Record<string, unknown>;
+    const fact = str(r.fact, 60);
+    if (!fact || out.some((e) => e.fact === fact)) continue;
+    out.push({ turn: Number(r.turn) || 0, fact });
+  }
+  return out.slice(-MAX_EVENTS);
+}
+
+function migrateLegacyRelationship(
+  rawManualTier: unknown,
+  mods: Person["mods"],
+  keyMoments: readonly string[],
+): { baseWillingness: number; hostility: PersonHostility; events: PersonEvent[] } {
+  const sum = mods.reduce((t, m) => t + (Number(m.delta) || 0), 0);
+  const manual = typeof rawManualTier === "string" && LEGACY_TIERS.has(rawManualTier) ? rawManualTier : "";
+  let hostility: PersonHostility = "none";
+  let baseWillingness = DEFAULT_WILLINGNESS;
+
+  if (manual === "敌对" || (!manual && sum <= -60)) {
+    hostility = "hostile";
+    baseWillingness = 18;
+  } else if (manual === "厌恶" || (!manual && sum <= -30)) {
+    hostility = "hostile";
+    baseWillingness = 22;
+  } else if (manual === "戒备" || (!manual && sum <= -10)) {
+    hostility = "wary";
+    baseWillingness = 22;
+  } else if (manual === "亲密" || (!manual && sum >= 60)) {
+    baseWillingness = 82;
+  } else if (manual === "信任" || (!manual && sum >= 30)) {
+    baseWillingness = 65;
+  } else if (manual === "松动" || (!manual && sum >= 10)) {
+    baseWillingness = 45;
+  } else {
+    baseWillingness = 28;
+  }
+
+  const events: PersonEvent[] = [];
+  for (const m of mods) {
+    const fact = str(m.reason, 40);
+    if (!fact || fact === "玩家调整" || fact === "关系自然淡化") continue;
+    if (!events.some((e) => e.fact === fact)) events.push({ turn: m.turn, fact });
+  }
+  for (const km of keyMoments) {
+    const clean = km.replace(/^第\s*\d+\s*轮[：:]\s*/, "").replace(/（主角原话：.*）$/, "").trim().slice(0, 60);
+    if (clean && !events.some((e) => e.fact === clean)) events.push({ turn: 0, fact: clean });
+  }
+  return { baseWillingness, hostility, events: events.slice(-MAX_EVENTS) };
+}
+
+export function normalizePeople(raw: unknown): PeopleState {
+  if (!raw || typeof raw !== "object") return emptyPeople();
   const d = raw as Record<string, unknown>;
   const people: Person[] = [];
   for (const item of Array.isArray(d.people) ? d.people : []) {
@@ -147,6 +261,47 @@ export function normalizePeople(raw: unknown): PeopleState {  if (!raw || typeof
     const name = str(p.name, 20);
     if (!name || people.some((x) => x.name === name)) continue;
     const temper = p.temper === "easy" || p.temper === "hard" ? p.temper : "normal";
+    const rawMods: Person["mods"] = Array.isArray(p.mods)
+      ? p.mods
+          .filter((m): m is Record<string, unknown> => !!m && typeof m === "object")
+          .map((m) => ({
+            turn: Number(m.turn) || 0,
+            delta: Number(m.delta) || 0,
+            reason: str(m.reason, 40),
+            quote: str(m.quote, 80),
+            expireTurn: typeof m.expireTurn === "number" ? m.expireTurn : undefined,
+          }))
+      : [];
+    const keyMoments = strList(p.keyMoments, MAX_KEY_MOMENTS, 80);
+    const hasNewFields = typeof p.baseWillingness === "number" || isValidHostility(p.hostility) || p.role === "main" || p.role === "minor";
+    const hasLegacyTier = typeof p.manualTier === "string" && LEGACY_TIERS.has(p.manualTier);
+    const isLegacy = !hasNewFields && (hasLegacyTier || rawMods.length > 0);
+
+    let baseWillingness =
+      typeof p.baseWillingness === "number" && Number.isFinite(p.baseWillingness)
+        ? Math.max(0, Math.min(100, Math.round(p.baseWillingness)))
+        : DEFAULT_WILLINGNESS;
+    let hostility: PersonHostility = isValidHostility(p.hostility) ? p.hostility : "none";
+    let mods = rawMods;
+    let events = normalizeEvents(p.events);
+    if (isLegacy) {
+      const migrated = migrateLegacyRelationship(p.manualTier, rawMods, keyMoments);
+      baseWillingness = migrated.baseWillingness;
+      hostility = migrated.hostility;
+      mods = [];
+      if (events.length === 0) events = migrated.events;
+    }
+
+    const role: PersonRole =
+      p.role === "main" || p.role === "minor" ? p.role : p.promoted === true ? "minor" : "main";
+
+    const migratedLocked = Array.isArray(p.locked)
+      ? (p.locked.filter((x) => x === "identity" || x === "tier" || x === "edges") as NonNullable<Person["locked"]>)
+      : [];
+    if (isLegacy && hasLegacyTier && !migratedLocked.includes("tier")) {
+      migratedLocked.push("tier");
+    }
+
     people.push({
       name,
       aliases: strList(p.aliases, MAX_ALIASES, 20),
@@ -157,24 +312,20 @@ export function normalizePeople(raw: unknown): PeopleState {  if (!raw || typeof
       redLine: str(p.redLine),
       refusal: str(p.refusal),
       temper,
+      role,
+      slot: str(p.slot, 30) || undefined,
+      baseWillingness,
+      hostility,
+      awayUntilTurn: typeof p.awayUntilTurn === "number" && p.awayUntilTurn > 0 ? p.awayUntilTurn : undefined,
+      awayReason: str(p.awayReason, 50) || undefined,
+      returnedAtTurn: typeof p.returnedAtTurn === "number" && p.returnedAtTurn > 0 ? p.returnedAtTurn : undefined,
+      events,
       agenda: p.agenda && typeof p.agenda === "object" ? (p.agenda as Person["agenda"]) : undefined,
-      mods: Array.isArray(p.mods)
-        ? p.mods
-            .filter((m): m is Record<string, unknown> => !!m && typeof m === "object")
-            .map((m) => ({
-              turn: Number(m.turn) || 0,
-              delta: Number(m.delta) || 0,
-              reason: str(m.reason, 40),
-              quote: str(m.quote, 80),
-              expireTurn: typeof m.expireTurn === "number" ? m.expireTurn : undefined,
-            }))
-        : [],
+      mods,
       lastRiseTurn: Number(p.lastRiseTurn) || 0,
-      keyMoments: strList(p.keyMoments, MAX_KEY_MOMENTS, 80),
+      keyMoments,
       origin: normalizeNpcOrigin(p.origin),
-      locked: Array.isArray(p.locked)
-        ? (p.locked.filter((x) => x === "identity" || x === "tier" || x === "edges") as Person["locked"])
-        : undefined,
+      locked: migratedLocked.length > 0 ? migratedLocked : undefined,
       manualTier: TIERS.includes(p.manualTier as PersonTier) ? (p.manualTier as PersonTier) : undefined,
       // 旧 character_states 迁移过来的附加字段（照旧注入）
       address: str(p.address, 40),
@@ -210,26 +361,27 @@ export function normalizePeople(raw: unknown): PeopleState {  if (!raw || typeof
   };
 }
 
-// ===== 档位 =====
+// ===== 交流意愿分与档位（0～100） =====
 
 export function personScore(p: Person): number {
+  const base = typeof p.baseWillingness === "number" && Number.isFinite(p.baseWillingness)
+    ? p.baseWillingness
+    : DEFAULT_WILLINGNESS;
   const sum = p.mods.reduce((t, m) => t + (Number(m.delta) || 0), 0);
-  return Math.max(-100, Math.min(100, sum));
+  return Math.max(0, Math.min(100, Math.round(base + sum)));
 }
 
 export function tierFromScore(score: number): PersonTier {
-  if (score <= -60) return "敌对";
-  if (score <= -30) return "厌恶";
-  if (score <= -10) return "戒备";
-  if (score < 10) return "中立";
-  if (score < 30) return "松动";
-  if (score < 60) return "信任";
-  return "亲密";
+  if (score < 20) return "回避";
+  if (score < 40) return "客套";
+  if (score < 60) return "接话";
+  if (score < 80) return "上心";
+  return "主动";
 }
 
-/** 对外显示的档位：玩家手动定的优先（锁在 tier 上） */
+/** 对外显示的交流意愿档位（只读，由意愿分决定） */
 export function tierOf(p: Person): PersonTier {
-  return p.manualTier ?? tierFromScore(personScore(p));
+  return tierFromScore(personScore(p));
 }
 
 // ===== 别称合并 =====
@@ -264,12 +416,14 @@ export function withAlias(p: Person, alias: string): Person {
 // ===== 收人 =====
 
 export interface CollectOptions {
-  /** 角色卡：名字命中时顺手带上身份 */
+  /** 角色卡：名字命中时顺手带上身份，并标为 main */
   cards?: Array<{ name: string; identity?: string }>;
   /** 本卷删掉的名字，不再自动收 */
   dropped?: readonly string[];
   /** 跨认知层级题材中，本段场景分析识别出的人物出身层 */
   origins?: Record<string, NpcOriginLayer | undefined>;
+  /** 临场新收进人物表时的默认角色定位（默认 minor，只有角色池 / 角色卡 / 卷纲才标 main） */
+  defaultRole?: PersonRole;
 }
 
 export interface CollectResult {
@@ -277,7 +431,7 @@ export interface CollectResult {
   added: Person[];
 }
 
-/** 把这一轮的 cast 收进人物表：按别称合并，更新最近出场，新人居中立起 */
+/** 把这一轮的 cast 收进人物表：按别称合并，更新最近出场；未命中角色池/角色卡的临场新人记为 minor */
 export function collectPeople(
   prev: readonly Person[],
   names: readonly string[],
@@ -287,6 +441,7 @@ export function collectPeople(
   const people = prev.map((p) => ({ ...p }));
   const added: Person[] = [];
   const dropped = opts.dropped ?? [];
+  const defaultRole: PersonRole = opts.defaultRole ?? "minor";
   for (const raw of names) {
     const name = (raw ?? "").trim();
     if (!name || NOT_PERSON.has(name)) continue;
@@ -295,6 +450,7 @@ export function collectPeople(
     const incomingOrigin = opts.origins?.[name];
     if (hit) {
       const target = people.find((p) => p.name === hit.name)!;
+      if (target.firstTurn === 0 && turn > 0) target.firstTurn = turn;
       target.lastSeenTurn = Math.max(target.lastSeenTurn, turn);
       if (incomingOrigin && !target.locked?.includes("identity")) {
         target.origin = mergeNpcOrigin(target.origin, incomingOrigin);
@@ -307,7 +463,10 @@ export function collectPeople(
       continue;
     }
     const card = opts.cards?.find((c) => c.name === name || aliasLike(c.name, name));
-    const person = makePerson(name, turn, { identity: card?.identity ?? "" });
+    const person = makePerson(name, turn, {
+      identity: card?.identity ?? "",
+      role: card ? "main" : defaultRole,
+    });
     if (incomingOrigin) person.origin = incomingOrigin;
     people.push(person);
     added.push(person);
@@ -482,21 +641,31 @@ export function appendPeopleLog(
   return { ...state, log };
 }
 
+function trimMind(value: string | undefined): string {
+  const s = (value ?? "").trim();
+  if (s.length <= MAX_MIND) return s;
+  const slice = s.slice(0, MAX_MIND);
+  const cut = Math.max(slice.lastIndexOf("；"), slice.lastIndexOf("。"), slice.lastIndexOf("，"), slice.lastIndexOf("、"));
+  return (cut >= Math.floor(MAX_MIND * 0.6) ? slice.slice(0, cut) : slice).trim();
+}
+
 /**
  * R44：把提取卡的心思并进人物表。同名（含别名）合并；
- * 提取卡某项非空就覆盖人物表这一项，空值不覆盖；identity 不在这里改（玩家锁过也保持原样）。
+ * 提取卡某项非空就覆盖人物表这一项，空值不覆盖；identity 不在这里改；
+ * protectedNames（合成卡主要角色）只补空缺字段，不覆盖已有底线与拒绝方式。
  * 每次实际改写都记一条 log：「第 N 卷整理：X 的底线改为……」。
  */
 export function applyCardThoughts(
   state: PeopleState,
   cards: readonly CardThought[],
-  opts: { volume?: number; turn?: number } = {},
+  opts: { volume?: number; turn?: number; protectedNames?: readonly string[] } = {},
 ): { state: PeopleState; filled: string[] } {
   const next = state.people.map((p) => ({ ...p }));
   const filled: string[] = [];
   const logs: Array<{ turn: number; volume: number; who: string; what: string }> = [];
   const volume = opts.volume ?? 0;
   const prefix = volume > 0 ? `第 ${volume} 卷整理：` : "整理：";
+  const protectedSet = new Set((opts.protectedNames ?? []).map((n) => (n || "").trim()).filter(Boolean));
   for (const c of cards) {
     const keys = [c.name, ...(c.aliases ?? [])].map((s) => (s || "").trim()).filter(Boolean);
     if (keys.length === 0) continue;
@@ -504,10 +673,13 @@ export function applyCardThoughts(
       (p) => keys.includes(p.name) || p.aliases.some((a) => keys.includes(a)),
     );
     if (!target) continue;
+    const isProtected =
+      protectedSet.has(target.name) || target.aliases.some((a) => protectedSet.has(a));
     let changed = false;
     const put = (field: "want" | "redLine" | "refusal", label: string, value?: string) => {
-      const v = (value ?? "").trim();
+      const v = trimMind(value);
       if (!v || target[field] === v) return;
+      if (isProtected && target[field] && target[field].trim()) return;
       target[field] = v;
       changed = true;
       logs.push({
@@ -845,18 +1017,16 @@ function tierIndex(tier: PersonTier): number {
   return Math.max(0, TIERS.indexOf(tier));
 }
 
-/** 把分数推到目标档位所需的最小 delta（手动改档用） */
+/** 把分数推到目标档位所需的最小 delta（旧 API 兼容用） */
 function tierDelta(score: number, targetIndex: number): number {
   const bounds: Array<[number, number]> = [
-    [-100, -61],
-    [-60, -31],
-    [-30, -11],
-    [-10, 9],
-    [10, 29],
-    [30, 59],
-    [60, 100],
+    [0, 19],
+    [20, 39],
+    [40, 59],
+    [60, 79],
+    [80, 100],
   ];
-  const [lo, hi] = bounds[targetIndex] ?? [-10, 9];
+  const [lo, hi] = bounds[targetIndex] ?? [20, 39];
   if (score >= lo && score <= hi) return 0;
   const mid = Math.round((lo + hi) / 2);
   return Math.max(-100, Math.min(100, mid - score));
@@ -892,26 +1062,33 @@ export interface CompliancePick {
 
 /**
  * 挑一个人出「按自己打算行事」的节拍卡（一轮最多一个）：
- * 只看这一轮出场的人；最近 5 次里 4 次让步才算；出中后清零并至少隔 5 轮。
- * 关系正常变好（这一轮有合格升档）的人先由调用方 resetCompliance，再进这里。
+ * - 只看这一轮出场的人；最近 5 次里 4 次让步才算；出中后清零并至少隔 5 轮；
+ * - 暗中敌意（hidden_hostile）本来就会笑脸附和，不在此处误判；
+ * - 情感题材中已到「上心 / 主动」且非高冷（hard）的角色，正常的温柔默契不再硬拉回同事冷漠感。
  */
 export function pickComplianceCard(
   people: readonly Person[],
   castNames: readonly string[],
   turn: number,
   rand: () => number = secureFloat,
+  opts: { castPack?: CastPackId } = {},
 ): CompliancePick {
   const next = people.map((p) => ({ ...p }));
   for (const name of castNames) {
     const p = next.find((x) => x.name === name);
     if (!p || !isCompliant(p)) continue;
+    if (p.hostility === "hidden_hostile") continue;
+    if (opts.castPack === "romance" && p.temper !== "hard" && personScore(p) >= 60) continue;
     if (p.lastComplyTurn && turn - p.lastComplyTurn < 5) continue;
     const chance = complianceChance(p);
     if (rand() <= chance) {
       p.complianceHits = 0;
       p.lastComplyTurn = turn;
       const want = p.want || "各有自己的打算";
-      const card = `这一段${p.name}按自己的打算行事——${want}，主角的话不一定合心意。`;
+      const card =
+        opts.castPack === "romance"
+          ? `这一段${p.name}保留自己的节奏与分寸（惦记着${want}），不会事事顺着主角附和。`
+          : `这一段${p.name}按自己的打算行事——${want}，主角的话不一定合心意。`;
       return { people: next, card, target: p.name };
     }
     p.complianceHits = (p.complianceHits ?? 0) + 1;
@@ -933,9 +1110,17 @@ export interface OnstageStateRow {
   pending?: string[];
 }
 
+const WILLINGNESS_CUE: Record<PersonTier, string> = {
+  回避: "当前处于回避状态，不想与主角多聊，倾向找借口脱身或冷处理",
+  客套: "保持分寸与客套，不会无端贴近或轻易交底",
+  接话: "愿意顺着话题交流，可正常互动、互相试探或来回拌嘴",
+  上心: "明显愿意多聊与留心主角动向，但仍守自身脾气与底线",
+  主动: "愿意主动找主角推进交流与私下互动，并非盲从讨好",
+};
+
 /**
- * 【在场人物】块：只写这一轮 cast 里的人（最多 5 个），第三人称，写处境和利益。
- * 不写 temper / 议程、不给分数；称呼 / 已知 / 未决照旧带上（合并原「角色状态」锚点）。
+ * 【在场人物】块：只写这一轮 cast 里的人（最多 5 个，优先主要角色），第三人称，写交流意愿、真实立场与处境。
+ * 不给分数；称呼 / 已知 / 未决照旧带上（合并原「角色状态」锚点）。
  */
 export function buildOnstageBlock(
   state: PeopleState,
@@ -943,35 +1128,68 @@ export function buildOnstageBlock(
   states: readonly OnstageStateRow[] = [],
   maxPeople = 5,
   voiceMode?: StoryVoiceMode | null,
+  currentTurn?: number,
 ): string {
-  const chosen: Person[] = [];
+  const matched: Person[] = [];
   for (const raw of castNames) {
     const name = (raw ?? "").trim();
-    if (!name || chosen.some((p) => p.name === name)) continue;
+    if (!name || matched.some((p) => p.name === name)) continue;
     const person = state.people.find((p) => p.name === name || p.aliases.includes(name));
-    if (!person || chosen.some((p) => p.name === person.name)) continue;
-    chosen.push(person);
-    if (chosen.length >= maxPeople) break;
+    if (!person || matched.some((p) => p.name === person.name)) continue;
+    matched.push(person);
   }
+  if (matched.length === 0) return "";
+
+  const mains = matched.filter((p) => isMainPerson(p));
+  const minors = matched.filter((p) => !isMainPerson(p));
+  const usefulMinors =
+    mains.length > 0
+      ? minors.filter(
+          (p) =>
+            !!(
+              p.identity ||
+              p.want ||
+              p.address ||
+              p.known?.length ||
+              p.pending?.length ||
+              (p.hostility && p.hostility !== "none")
+            ),
+        )
+      : minors;
+  const chosen = [...mains, ...usefulMinors].slice(0, maxPeople);
   if (chosen.length === 0) return "";
 
   const lines = chosen.map((p) => {
     const tier = tierOf(p);
-    const hostile = tier === "敌对" || tier === "厌恶";
+    const hostility = p.hostility ?? "none";
     const originBadge = voiceMode ? originBadgeLabel(p.origin, voiceMode) : "";
     const originRule = voiceMode ? originVoiceRule(p.origin, voiceMode) : "";
-    const headerTag = originBadge ? `${originBadge}·${tier}` : tier;
+    const headerTag = originBadge ? `${originBadge}·交流意愿：${tier}` : `交流意愿：${tier}`;
     const parts: string[] = [];
     if (originRule) parts.push(`口吻：${originRule}`);
-    // R18：心思没补上就只写名字和档位，不写「有自己的盘算」这种空话
-    // 敌对 / 厌恶只写一次目标：档位说明里已经带上「除非涉及他要的」
-    if (p.want && !hostile) parts.push(`想的是${p.want}`);
+    parts.push(WILLINGNESS_CUE[tier]);
+    if (p.temper === "hard" && (tier === "上心" || tier === "主动")) {
+      parts.push("平日高冷，只是对主角破例多言，对外人仍冷淡、嘴上不轻易服软");
+    }
+    if (hostility === "hostile") {
+      parts.push(
+        `真实立场为敌对（不因几句好话软化）：交流意愿高时表现为愿意正面交锋、施压、套话或谈条件，意愿低时直接冷拒或暗中反制${p.want ? `，除非涉及他要的：${p.want}` : ""}`,
+      );
+    } else if (hostility === "hidden_hostile") {
+      parts.push(
+        "真实立场为暗中敌意：表面维持当前交流意愿（可笑脸附和或套话），私下对主角有算计或恶意；即使被怀疑或撞见破绽也会先圆谎、装傻、狡辩或转移焦点，不会轻易认账，何时彻底撕破脸顺其自然",
+      );
+    } else if (hostility === "wary") {
+      parts.push("真实立场偏戒备，对主角存有防备或旧芥蒂，不轻易交底");
+    }
+    if (currentTurn && p.awayUntilTurn && p.awayUntilTurn >= currentTurn) {
+      parts.push("此前刚因不快避开，这几轮不会主动凑上来；若在密闭空间避不开，也只是少说话、冷处理");
+    } else if (currentTurn && p.returnedAtTurn && currentTurn - p.returnedAtTurn <= 2 && p.awayReason) {
+      parts.push(`此前因「${p.awayReason}」避开过几轮，如今缓过劲重新照面，表面恢复正常交流，但并未失忆`);
+    }
+    if (p.want && hostility !== "hostile") parts.push(`想的是${p.want}`);
     if (p.redLine) parts.push(`底线是${p.redLine}`);
     if (p.refusal) parts.push(`分歧时会${p.refusal}`);
-    // 敌对 / 厌恶：明确写「拒绝、提条件」，并附一句他要什么，留一条挽回的路（不重复拼 want）
-    if (hostile) {
-      parts.push(`对主角持敌意，默认拒绝或提条件${p.want ? `，除非涉及他要的：${p.want}` : ""}`);
-    }
     const st = states.find((s) => s.name === p.name);
     const address = st?.address || p.address;
     const known = (st?.known?.length ? st.known : p.known) ?? [];
@@ -979,7 +1197,7 @@ export function buildOnstageBlock(
     if (address && address !== "你") parts.push(`称主角为「${address}」`);
     if (known.length > 0) parts.push(`已知：${known.join("；")}`);
     if (pending.length > 0) parts.push(`未决：${pending.join("；")}`);
-    return parts.length > 0 ? `- ${p.name}（${headerTag}）：${parts.join("；")}。` : `- ${p.name}（${headerTag}）`;
+    return `- ${p.name}（${headerTag}）：${parts.join("；")}。`;
   });
 
   // 在场的人之间的关系（只写两人都在场的）
@@ -990,7 +1208,7 @@ export function buildOnstageBlock(
     edgeLines.push(`${e.a} 与 ${e.b}：${e.label}${e.note ? `（${e.note}）` : ""}`);
     if (edgeLines.length >= 2) break;
   }
-    const rel = edgeLines.length > 0 ? `\n- ${edgeLines.join("；")}` : "";
+  const rel = edgeLines.length > 0 ? `\n- ${edgeLines.join("；")}` : "";
   return `【在场人物】\n${lines.join("\n")}${rel}`;
 }
 
@@ -1003,13 +1221,35 @@ export interface CastSeedPerson {
   redLine: string;
   refusalStyle: string;
   slot?: string;
+  temper?: Person["temper"];
+  hostility?: PersonHostility;
+  baseWillingness?: number;
   origin?: NpcOriginLayer;
+}
+
+function initialWillingnessForSlot(slot?: string, temper?: Person["temper"]): number {
+  if (slot === "love_lead") return temper === "hard" ? 28 : 36;
+  if (
+    slot === "confidant" ||
+    slot === "sidekick" ||
+    slot === "ally" ||
+    slot === "mentor" ||
+    slot === "family_anchor" ||
+    slot === "team_partner"
+  ) {
+    return temper === "hard" ? 26 : 34;
+  }
+  if (slot === "pressure_source" || slot === "suspect" || slot === "antagonist" || slot === "rival") {
+    return 22;
+  }
+  return DEFAULT_WILLINGNESS;
 }
 
 /**
  * 把后台合成的角色卡同步进人物表（PeopleState）：
- * - 已存在的人物不覆盖已有字段或已锁字段，只补空白；
- * - 新人物建档为尚未出场（firstTurn=0, lastSeenTurn=0），完整保留 want/redLine/refusal；
+ * - 角色池抽出的角色统一标记为 role="main" 并保留 slot；
+ * - 若开场首轮已临场出场（同名/别称命中），将其升格为 main 并补齐人设、脾气与初始意愿，不覆盖已有互动；
+ * - 新人物建档为尚未出场（firstTurn=0, lastSeenTurn=0），完整保留 want/redLine/refusal/temper；
  * - 优先为前 2 名核心驱动槽位预置与套系匹配的初始议程，若无则给首位有 goal 的角色挂 1 个议程。
  */
 export function seedPeopleFromCast(
@@ -1043,8 +1283,22 @@ export function seedPeopleFromCast(
     if (!name || NOT_PERSON.has(name) || dropped.has(name)) continue;
     const isCore = isCoreAgendaSlot(draft.slot);
     const wantAgenda = agendaCount < 2 && (hasCoreSlot ? isCore : !!str(draft.goal));
+    const temper = draft.temper ?? "normal";
+    const baseWillingness =
+      typeof draft.baseWillingness === "number"
+        ? Math.max(0, Math.min(100, Math.round(draft.baseWillingness)))
+        : initialWillingnessForSlot(draft.slot, temper);
     const existing = findPerson(next, name);
     if (existing) {
+      existing.role = "main";
+      if (!existing.slot && draft.slot) existing.slot = draft.slot;
+      if (existing.temper === "normal" && draft.temper) existing.temper = draft.temper;
+      if (existing.mods.length === 0 && (existing.baseWillingness ?? DEFAULT_WILLINGNESS) === DEFAULT_WILLINGNESS) {
+        existing.baseWillingness = baseWillingness;
+      }
+      if ((!existing.hostility || existing.hostility === "none") && draft.hostility && draft.hostility !== "none") {
+        existing.hostility = draft.hostility;
+      }
       const lockedIdentity = existing.locked?.includes("identity") ?? false;
       const cleanedDraftId = sanitizeNpcIdentity(draft.identity);
       if (!existing.identity && !lockedIdentity && cleanedDraftId) existing.identity = str(cleanedDraftId, MAX_IDENTITY);
@@ -1059,7 +1313,14 @@ export function seedPeopleFromCast(
       continue;
     }
 
-    const person = makePerson(name, 0, { identity: draft.identity });
+    const person = makePerson(name, 0, {
+      identity: draft.identity,
+      role: "main",
+      slot: draft.slot,
+      temper,
+      baseWillingness,
+      hostility: draft.hostility ?? "none",
+    });
     if (draft.origin) person.origin = draft.origin;
     person.want = str(draft.goal);
     person.redLine = str(draft.redLine);

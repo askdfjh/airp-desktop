@@ -74,7 +74,7 @@ export async function insertCharacterCard(c: CharacterCard): Promise<void> {
   );
 }
 
-export async function updateCharacterCard(id: string, fields: { name?: string; description?: string; systemPrompt?: string; emoji?: string; tags?: string[]; updatedAt?: number; personality?: string; scenario?: string; worldBookId?: string | null; characterBookEntries?: WorldBookEntry[]; isExtracted?: boolean; origin?: "synthesized" | "extracted"; triggerWords?: string[] }): Promise<void> {
+export async function updateCharacterCard(id: string, fields: { name?: string; description?: string; systemPrompt?: string; emoji?: string; tags?: string[]; updatedAt?: number; personality?: string; scenario?: string; firstMes?: string; mesExample?: string; worldBookId?: string | null; characterBookEntries?: WorldBookEntry[]; isExtracted?: boolean; origin?: "synthesized" | "extracted"; triggerWords?: string[] }): Promise<void> {
   const sets: string[] = [];
   const values: (string | number | null)[] = [];
   if (fields.name !== undefined) { sets.push("name = $" + (sets.length + 1)); values.push(fields.name); }
@@ -84,6 +84,8 @@ export async function updateCharacterCard(id: string, fields: { name?: string; d
   if (fields.tags !== undefined) { sets.push("tags = $" + (sets.length + 1)); values.push(JSON.stringify(fields.tags)); }
   if (fields.personality !== undefined) { sets.push("personality = $" + (sets.length + 1)); values.push(fields.personality); }
   if (fields.scenario !== undefined) { sets.push("scenario = $" + (sets.length + 1)); values.push(fields.scenario); }
+  if (fields.firstMes !== undefined) { sets.push("firstMes = $" + (sets.length + 1)); values.push(fields.firstMes); }
+  if (fields.mesExample !== undefined) { sets.push("mesExample = $" + (sets.length + 1)); values.push(fields.mesExample); }
   if (fields.worldBookId !== undefined) { sets.push("worldBookId = $" + (sets.length + 1)); values.push(fields.worldBookId ?? null); }
   if (fields.characterBookEntries !== undefined) { sets.push("characterBookEntries = $" + (sets.length + 1)); values.push(JSON.stringify(fields.characterBookEntries)); }
   if (fields.isExtracted !== undefined) { sets.push("isExtracted = $" + (sets.length + 1)); values.push(fields.isExtracted ? 1 : 0); }
@@ -431,9 +433,9 @@ export interface SessionCharacterCardRow {
 /** 加载某会话绑定的全部提取角色卡绑定（含角色卡信息，供注入用）。 */
 export async function loadSessionCharacterCards(
   sessionId: string
-): Promise<(SessionCharacterCardRow & { name: string; triggerWords: string; systemPrompt: string; description: string; tags: string; origin: string | null })[]> {
+): Promise<(SessionCharacterCardRow & { name: string; triggerWords: string; systemPrompt: string; description: string; tags: string; origin: string | null; mesExample?: string | null })[]> {
   return await getDb().select(
-    `SELECT scc.*, cc.name, cc.triggerWords, cc.systemPrompt, cc.description, cc.tags, cc.origin
+    `SELECT scc.*, cc.name, cc.triggerWords, cc.systemPrompt, cc.description, cc.tags, cc.origin, cc.mesExample
      FROM session_character_cards scc
      JOIN character_cards cc ON cc.id = scc.characterCardId
      WHERE scc.sessionId = $1 AND cc.deleted = 0
@@ -525,7 +527,7 @@ export async function copyCharacterStates(
   const newId = "ccx_" + now + "_" + Math.random().toString(36).slice(2, 8);
   const json = (v: unknown, fb: string) => (typeof v === "string" ? v : fb);
   await getDb().execute(
-    "INSERT INTO character_cards (id, name, description, systemPrompt, emoji, tags, isBuiltin, createdAt, updatedAt, personality, scenario, worldBookId, characterBookEntries, isExtracted, triggerWords, origin) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16);",
+    "INSERT INTO character_cards (id, name, description, systemPrompt, emoji, tags, isBuiltin, createdAt, updatedAt, personality, scenario, firstMes, mesExample, worldBookId, characterBookEntries, isExtracted, triggerWords, origin) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18);",
     [
       newId,
       json(row.name, "角色"),
@@ -538,6 +540,8 @@ export async function copyCharacterStates(
       now,
       json(row.personality, ""),
       json(row.scenario, ""),
+      json(row.firstMes, ""),
+      json(row.mesExample, ""),
       worldBookId ?? (row.worldBookId as string | null) ?? null,
       json(row.characterBookEntries, "[]"),
       // 沿用原卡来源：基线卡复制到续集后不该被改标成"提取卡"（否则会跑去错误分区）

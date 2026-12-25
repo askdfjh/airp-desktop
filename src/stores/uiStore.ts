@@ -72,13 +72,10 @@ interface UIState {
   // 角色后台进展（隐藏幕后进展注入正文生成，默认开启）
   hiddenProgressOn: boolean;
   setHiddenProgressOn: (v: boolean) => void;
-  // 随机世界事件（插件设置页开关，默认关闭）：世界书条目按节奏随机注入剧情
-  randomWorldEventOn: boolean;
-  setRandomWorldEventOn: (v: boolean) => void;
   // 简洁参数底座（第 1 批只做数据与生效逻辑，界面在第 5 批）
   replyLength: ReplyLength;
   setReplyLength: (v: ReplyLength) => void;
-  /** 创作风格：只覆盖温度与 Top P，不改变故事绑定的文风视角（默认平衡） */
+  /** 创作自由度：只覆盖温度与 Top P，不改变故事绑定的文风预设（默认自动） */
   creativity: Creativity;
   setCreativity: (v: Creativity) => void;
   /** 新建故事与对话的默认思考档位（默认低） */
@@ -170,12 +167,9 @@ interface UIState {
   createMode: "character" | "world" | null;
   setCreateMode: (m: "character" | "world" | null) => void;
   // ===== 第 2 批：界面模式与连接流程（规范 UI2-1/UI2-4） =====
-  /** 界面模式：simple=新外壳 / classic=原界面 */
+  /** 界面模式：simple=默认界面 / classic=兼容模式 */
   uiMode: UIMode;
   setUiMode: (m: UIMode) => void;
-  /** 老用户升级提示（提示弹窗第 5 批实现，本批只记录字段） */
-  showModeIntro: boolean;
-  setShowModeIntro: (v: boolean) => void;
   /** 点过“先逛逛”：启动不再强制显示连接页（不持久化重置，跟随用户选择） */
   connectSkipped: boolean;
   setConnectSkipped: (v: boolean) => void;
@@ -244,8 +238,8 @@ export function migrateUIState(persisted: unknown, version: number): UIState {
   }
   if (version < 2 && typeof state.uiMode !== "string") {
     state.uiMode = "simple";
-    state.showModeIntro = true;
   }
+  delete (state as Record<string, unknown>).showModeIntro;
   if (version < 3) {
     if (typeof state.pacingOn !== "boolean") {
       state.pacingOn = state.storyAssistOn !== false;
@@ -291,8 +285,6 @@ export const useUIStore = create<UIState>()(
       setPeopleOn: (v) => set((s) => ({ peopleOn: v, storyAssistOn: s.pacingOn || v || s.hiddenProgressOn })),
       hiddenProgressOn: true,
       setHiddenProgressOn: (v) => set((s) => ({ hiddenProgressOn: v, storyAssistOn: s.pacingOn || s.peopleOn || v })),
-      randomWorldEventOn: false,
-      setRandomWorldEventOn: (v) => set({ randomWorldEventOn: v }),
       replyLength: "medium",
       setReplyLength: (v) => set({ replyLength: v }),
       creativity: "auto",
@@ -409,12 +401,8 @@ export const useUIStore = create<UIState>()(
       createMode: null,
       setCreateMode: (m) => set({ createMode: m }),
       // ===== 第 2 批：界面模式与连接流程 =====
-      // 新装默认简洁界面（规划 §14 决策）
       uiMode: "simple",
       setUiMode: (m) => set({ uiMode: m }),
-      // 新装不弹升级提示（showModeIntro 只给 migrate 出来的老用户）
-      showModeIntro: false,
-      setShowModeIntro: (v) => set({ showModeIntro: v }),
       connectSkipped: false,
       setConnectSkipped: (v) => set({ connectSkipped: v }),
       needConnectOpen: false,
@@ -479,7 +467,6 @@ export const useUIStore = create<UIState>()(
         pacingOn: s.pacingOn,
         peopleOn: s.peopleOn,
         hiddenProgressOn: s.hiddenProgressOn,
-        randomWorldEventOn: s.randomWorldEventOn,
         replyLength: s.replyLength,
         creativity: s.creativity,
         defaultThinkingLevel: s.defaultThinkingLevel,
@@ -489,7 +476,6 @@ export const useUIStore = create<UIState>()(
         uiMode: s.uiMode,
         motionHero: s.motionHero,
         motionPref: s.motionPref,
-        showModeIntro: s.showModeIntro,
         connectSkipped: s.connectSkipped,
         chatTipsSeen: s.chatTipsSeen,
         advNoteSeen: s.advNoteSeen,

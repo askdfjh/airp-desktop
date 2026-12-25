@@ -80,7 +80,7 @@ export function GenerationPanel() {
   const handleSelect = (id: string) => {
     setDraft(null);
     if (uiMode === "simple") {
-      // 简洁模式下点预设卡片只切换下方查看/编辑对象，不静默覆盖顶部的「创作风格：自动」
+      // 简洁模式下点文风预设卡片只切换下方查看/编辑对象，不静默覆盖顶部的「创作自由度：自动」
       setEditingId(id);
       return;
     }
@@ -149,7 +149,7 @@ export function GenerationPanel() {
             <div className="nx-set-row nx-set-row--wrap">
               <span className="nx-set-row-b">
                 <span className="nx-set-t">
-                  创作风格
+                  创作自由度
                   {styleState === "custom" && <span className="nx-set-custom">已自定义</span>}
                 </span>
                 <span className="nx-set-d">{styleHintOf(creativity)}</span>
@@ -200,13 +200,16 @@ export function GenerationPanel() {
         {uiMode === "simple" && (
           <p className="nx-set-note">
             {creativity === "auto"
-              ? "当前为「自动」：每个故事按题材自动匹配的文风与采样参数生效；切到稳定/平衡/天马行空则会统一覆盖温度与 Top P。"
-              : "温度与 Top P 以当前创作风格档位为准；下方各预设的其余参数与文风指令按故事绑定的文风生效。"}
+              ? "当前为「自动」：每个故事沿用所选文风预设自带的温度与 Top P；切到稳定/平衡/天马行空则会全局覆盖这两项参数，不改变文风指令。"
+              : "温度与 Top P 以当前创作自由度档位为准；下方各文风预设的其余参数与文风指令按故事绑定的文风生效。"}
           </p>
         )}
       </div>
 
-      {/* 预设卡片列表 */}
+      {/* 文风预设卡片列表 */}
+      <div style={{ fontSize: 12, fontWeight: 600, color: "var(--seed-muted)", paddingLeft: 4 }}>
+        文风预设（开局选定或自由聊天内切换）
+      </div>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(210px, 1fr))", gap: 12 }}>
         {presets.map((p) => {
           const cardOn = uiMode === "simple" ? p.id === editing.id : p.id === activePresetId;
@@ -235,7 +238,7 @@ export function GenerationPanel() {
                   <span className="seed-tag-pill" style={{ fontSize: 10, padding: "1px 7px", background: "var(--seed-accent-bg)", color: "var(--seed-accent)" }}>内置</span>
                 )}
                 {isCreativityCurrent && (
-                  <span className="seed-tag-pill" style={{ fontSize: 10, padding: "1px 7px", background: "var(--seed-hover-bg)", color: "var(--seed-fg)" }}>当前创作风格</span>
+                  <span className="seed-tag-pill" style={{ fontSize: 10, padding: "1px 7px", background: "var(--seed-hover-bg)", color: "var(--seed-fg)" }}>当前自由度档位</span>
                 )}
                 {cardOn && (
                   <svg style={{ marginLeft: "auto" }} width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--seed-accent)" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
@@ -349,7 +352,7 @@ export function GenerationPanel() {
           {editing.promptBlocks?.length ? (
             <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
               <div style={{ fontSize: 12, color: "var(--seed-muted)" }}>
-                提示词块（{editing.promptBlocks.filter((block) => block.enabled).length}/{editing.promptBlocks.length} 启用）。有提示词块时不再注入“输出风格指令”。
+                提示词块（{editing.promptBlocks.filter((block) => block.enabled).length}/{editing.promptBlocks.length} 启用）。有提示词块时不再注入“文风指令”。
               </div>
               {editing.promptBlocks.map((block) => {
                 const injection = block.injection ?? defaultPromptInjection(block.role ?? "system");
@@ -400,7 +403,7 @@ export function GenerationPanel() {
             </div>
           ) : (
             <div>
-              <div style={{ fontSize: 12, color: "var(--seed-muted)", marginBottom: 6 }}>输出风格指令（注入 system prompt，指导 AI 的输出格式）</div>
+              <div style={{ fontSize: 12, color: "var(--seed-muted)", marginBottom: 6 }}>文风指令（注入 system prompt，指导 AI 的行文气质与输出格式）</div>
               <textarea
                 value={editing.outputStyle}
                 onChange={(e) => patch({ outputStyle: e.target.value })}
@@ -424,7 +427,7 @@ export function GenerationPanel() {
 
           <div style={{ fontSize: 12, color: "var(--seed-muted)" }}>
             {uiMode === "simple"
-              ? "修改即时保存；其中温度与 Top P 仅在当前创作风格与本预设一致时生效，其余参数应用于绑定本预设的故事。"
+              ? "修改即时保存；其中温度与 Top P 仅在当前创作自由度与本预设一致时生效，其余参数与文风指令应用于绑定本预设的故事。"
               : "修改即时保存并应用于当前对话，无需额外确认。"}
           </div>
         </div>
@@ -432,7 +435,7 @@ export function GenerationPanel() {
 
       {/* 说明 */}
       <div style={{ fontSize: 12, color: "var(--seed-muted)", lineHeight: 1.7, textAlign: "center" }}>
-        采样参数仅对支持的模型生效；输出风格指令对所有模型生效。部分服务商（如 DeepSeek Reasoner）会忽略部分采样参数。
+        采样参数仅对支持的模型生效；文风指令对所有模型生效。部分服务商（如 DeepSeek Reasoner）会忽略部分采样参数。
       </div>
     </div>
   );

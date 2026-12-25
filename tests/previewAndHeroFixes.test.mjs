@@ -97,10 +97,13 @@ test("extractProtagonistFromSession 准确解析主角名、性别、视角与�
   assert.equal(fallback.perspectiveLabel, "小说视角");
 });
 
-test("StoryPanel 过滤未出场人物、故事仅只读、排版仅自由聊天保留", () => {
+test("StoryPanel 过滤未出场与非主要角色、人物面板完全只读且不泄露敌意、排版仅自由聊天保留", () => {
   const src = readFileSync(join(root, "src/components/Chat/StoryPanel.tsx"), "utf8");
-  assert.match(src, /p\.lastSeenTurn\s*>\s*0\s*\|\|\s*p\.firstTurn\s*>\s*0/, "必须过滤未出场角色");
+  assert.match(src, /isMainPerson\(p\)\s*&&\s*\(p\.lastSeenTurn\s*>\s*0\s*\|\|\s*p\.firstTurn\s*>\s*0\)/, "必须过滤未出场及非主要角色");
   assert.match(src, /\{isChat\s*&&\s*\(\s*<div className="nx-panel-switch-card">/, "排版开关只能留在自由聊天");
-  assert.match(src, /\{isChat\s*&&\s*\(\s*<button[\s\S]*?去素材库添加角色/, "「去素材库添加角色」只能留在自由聊天");
+  assert.ok(!src.includes("setPersonTier"), "角色面板必须完全只读，不可修改交流意愿");
+  assert.ok(!src.includes("dropPerson"), "角色面板必须完全只读，不可删除角色");
+  assert.ok(!src.includes("p.hostility"), "角色面板绝不可暴露隐藏敌意列");
+  assert.ok(src.includes("交流意愿"), "角色面板应展示表面交流意愿");
   assert.ok(src.includes('{isChat ? "聊天设定" : "故事档案"}'));
 });

@@ -37,8 +37,12 @@ export async function generateCastCards(options: GenerateCastOptions): Promise<G
     try {
       raw = await complete(prompt.system, prompt.user);
     } catch (error) {
-      lastError = `第 ${attempt} 次调用失败：${(error as Error).message}`;
+      const msg = (error as Error).message;
+      lastError = `第 ${attempt} 次调用失败：${msg}`;
       best = { cards: [], drafts: [], errors: [lastError], attempts: attempt };
+      if (attempt < maxAttempts && /429|rate.?limit|too many|quota|限流/i.test(msg)) {
+        await new Promise((r) => setTimeout(r, 5000));
+      }
       continue;
     }
 

@@ -6,22 +6,31 @@ import { useCharacterStore } from "@/stores/characterStore";
 import { useWorldStore } from "@/stores/worldStore";
 import { GUIDE_LABEL } from "@/lib/createGuide";
 import { WORLD_FOUNDATIONS } from "@/lib/worldFoundations";
+import { CORRECTION_HEADER } from "@/lib/characterExtract";
 import type { CustomOpeningSeed } from "@/types";
 import { AutoTextarea, AutoInput } from "@/lib/autoGrow";
 
 function buildCardPrompt(d: CharacterDraft): string {
-  const parts: string[] = [];
-  const push = (label: string, v: string) => {
-    if (v && v.trim()) parts.push(`${label}：${v.trim()}`);
+  const lines: string[] = [];
+  const push = (label: string, v?: string) => {
+    if (v && v.trim()) lines.push(`${label}：${v.trim()}`);
   };
-  push("定位", d.relationships);
   push("外貌", d.appearance);
   push("性格", d.personality);
-  push("说话风格", d.speechStyle);
+  push("行为开关", d.triggers);
+  push("说话方式", d.speechStyle);
   push("背景", d.background);
-  push("目标", d.goals);
-  const body = parts.length > 0 ? parts.join("。") + "。" : "暂无详细信息。";
-  return `【角色卡·${d.name}】${body}`;
+  push("缺点弱点", d.flaws);
+  push("能力习惯", d.abilities);
+  push("过往关系", d.relationships);
+  push("想要的", d.goals);
+  push("底线", d.redLine);
+  push("分歧时会", d.refusal);
+  const corr = (d.corrections || "").trim();
+  if (lines.length === 0 && !corr) return `【角色卡·${d.name}】暂无详细信息。`;
+  const out = [`【角色卡·${d.name}】`, ...lines];
+  if (corr) out.push(`${CORRECTION_HEADER}${corr}`);
+  return out.join("\n");
 }
 
 const inputStyle: React.CSSProperties = {
@@ -83,6 +92,7 @@ export function DraftPreview() {
           name,
           description: cd.description.trim(),
           systemPrompt: buildCardPrompt(cd),
+          mesExample: (cd.quotes || "").trim(),
           emoji: cd.emoji || "🎭",
           tags: cd.tags,
           isBuiltin: false,
@@ -211,11 +221,18 @@ export function DraftPreview() {
               <AutoInput value={tagText(cd.tags)} onChange={(e) => setCD({ tags: parseTags(e.target.value) })} placeholder="标签（逗号分隔）" min={200} max={520} style={fieldStyle()} />
               <AutoInput value={cd.triggerWords.join(", ")} onChange={(e) => setCD({ triggerWords: parseKeys(e.target.value) })} placeholder="出场触发词（逗号分隔，默认=角色名）" min={200} max={520} style={fieldStyle()} />
               <AutoTextarea value={cd.appearance} onChange={(e) => setCD({ appearance: e.target.value })} placeholder="外貌特征" style={fieldStyle({ minHeight: 44 })} maxHeight={200} />
-              <AutoTextarea value={cd.personality} onChange={(e) => setCD({ personality: e.target.value })} placeholder="性格特点" style={fieldStyle({ minHeight: 44 })} maxHeight={200} />
-              <AutoTextarea value={cd.speechStyle} onChange={(e) => setCD({ speechStyle: e.target.value })} placeholder="说话风格" style={fieldStyle({ minHeight: 44 })} maxHeight={200} />
+              <AutoTextarea value={cd.personality} onChange={(e) => setCD({ personality: e.target.value })} placeholder="性格特点与反差" style={fieldStyle({ minHeight: 44 })} maxHeight={200} />
+              <AutoTextarea value={cd.triggers || ""} onChange={(e) => setCD({ triggers: e.target.value })} placeholder="行为开关 / 情绪触发与微动作（如：生气前兆、口是心非表现）" style={fieldStyle({ minHeight: 44 })} maxHeight={200} />
+              <AutoTextarea value={cd.speechStyle} onChange={(e) => setCD({ speechStyle: e.target.value })} placeholder="说话方式（句式节奏与表达倾向）" style={fieldStyle({ minHeight: 44 })} maxHeight={200} />
               <AutoTextarea value={cd.background} onChange={(e) => setCD({ background: e.target.value })} placeholder="背景来历" style={fieldStyle({ minHeight: 44 })} maxHeight={200} />
+              <AutoTextarea value={cd.flaws || ""} onChange={(e) => setCD({ flaws: e.target.value })} placeholder="缺点与弱点" style={fieldStyle({ minHeight: 44 })} maxHeight={180} />
+              <AutoTextarea value={cd.abilities || ""} onChange={(e) => setCD({ abilities: e.target.value })} placeholder="特殊能力、专长或标志习惯" style={fieldStyle({ minHeight: 44 })} maxHeight={180} />
               <AutoTextarea value={cd.relationships} onChange={(e) => setCD({ relationships: e.target.value })} placeholder="与主角/其他人的关系" style={fieldStyle({ minHeight: 44 })} maxHeight={200} />
-              <AutoTextarea value={cd.goals} onChange={(e) => setCD({ goals: e.target.value })} placeholder="目标与欲望" style={fieldStyle({ minHeight: 44 })} maxHeight={200} />
+              <AutoTextarea value={cd.goals} onChange={(e) => setCD({ goals: e.target.value })} placeholder="独立目标与执念" style={fieldStyle({ minHeight: 44 })} maxHeight={200} />
+              <AutoTextarea value={cd.redLine || ""} onChange={(e) => setCD({ redLine: e.target.value })} placeholder="绝不退让的底线" style={fieldStyle({ minHeight: 44 })} maxHeight={160} />
+              <AutoTextarea value={cd.refusal || ""} onChange={(e) => setCD({ refusal: e.target.value })} placeholder="意见不同时的拒绝/周旋方式" style={fieldStyle({ minHeight: 44 })} maxHeight={160} />
+              <AutoTextarea value={cd.quotes || ""} onChange={(e) => setCD({ quotes: e.target.value })} placeholder="代表性台词 / 原话示范（每行一句，如：[被试探时]「你确定现在问这个？」）" style={fieldStyle({ minHeight: 54 })} maxHeight={200} />
+              <AutoTextarea value={cd.corrections || ""} onChange={(e) => setCD({ corrections: e.target.value })} placeholder="纠偏规则 / 禁演红线（最高优先，自动整理不会被覆盖）" style={fieldStyle({ minHeight: 44 })} maxHeight={160} />
             </>
           ) : (
             <>

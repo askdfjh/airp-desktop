@@ -3808,9 +3808,6 @@ details > :not(summary) { margin-top: 6px; }
 .nx-sync-outcome { display: flex; justify-content: space-between; gap: 10px; font-size: 12px; color: var(--seed-muted); }
 .nx-sync-outcome.err { color: #d05b5b; }
 
-/* 老用户首次提示 */
-.nx-modeintro-mask { z-index: 2600; }
-
 /* 连接页：手填模型名称（UR4） */
 .nx-manual { margin-top: 10px; padding: 12px; border: 1px dashed var(--seed-accent-border); border-radius: 12px; }
 .nx-manual p { margin: 0 0 8px; line-height: 1.65; }

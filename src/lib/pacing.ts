@@ -238,17 +238,29 @@ export function tensionBaseline(volume: number): number {
 /**
  * 阶段只往前走，不回退。
  * 判定条件见计划 1.2：熟悉 → 上行 → 高潮 → 收束。
+ * 情感套系（romance）熟悉阶段缩短（4～6 轮，或满 3 轮且已有主要角色进入接话/上心即可进入上行），
+ * 避免低冲突情感局被锁死在熟悉阶段 15 轮导致卷纲与主线关系迟迟不启动。
  */
 export function nextPhase(
   state: PacingState,
-  ctx: { p: number; turn: number; arcResolved?: boolean; hasPlan?: boolean; onArc?: boolean; actual?: number },
+  ctx: {
+    p: number;
+    turn: number;
+    arcResolved?: boolean;
+    hasPlan?: boolean;
+    onArc?: boolean;
+    actual?: number;
+    castPack?: "romance" | "life" | "power" | "thriller";
+    engaged?: boolean;
+  },
 ): Phase {
   const { p, turn } = ctx;
   if (state.phase === "familiar") {
-    const minTurns = state.volume <= 1 ? 8 : 4;
-    const needP = state.volume <= 1 ? 0.10 : 0.05;
+    const isRomance = ctx.castPack === "romance";
+    const minTurns = isRomance ? (state.volume <= 1 ? 4 : 3) : state.volume <= 1 ? 8 : 4;
+    const needP = isRomance ? (state.volume <= 1 ? 0.06 : 0.04) : state.volume <= 1 ? 0.10 : 0.05;
     // 最终兜底：轮数够了就结束熟悉阶段，不能因为 p 走不满（300k 预算下十几轮只到 0.02）一直熟悉
-    const maxTurns = state.volume <= 1 ? 15 : 8;
+    const maxTurns = isRomance ? (state.volume <= 1 ? 6 : 4) : state.volume <= 1 ? 15 : 8;
     // 玩家主动卷进冲突：门槛与熟悉阶段「太激烈」一致（≥5），4 分是模型对日常的常见打分，不算冲突；
     // 还要至少过 3 轮（后续卷 2 轮），第 2 轮就「提前」等于没有熟悉段。
     const rushMinTurns = state.volume <= 1 ? 3 : 2;
@@ -256,7 +268,8 @@ export function nextPhase(
       turn >= rushMinTurns &&
       state.tensions.length >= 2 &&
       state.tensions.slice(-2).every((t) => t >= 5);
-    if ((turn >= minTurns && (p >= needP || turn >= maxTurns)) || rushing) return "rise";
+    const romanceEngaged = isRomance && turn >= 3 && ctx.engaged === true;
+    if ((turn >= minTurns && (p >= needP || turn >= maxTurns)) || rushing || romanceEngaged) return "rise";
     return "familiar";
   }
   if (state.phase === "rise") {

@@ -3,6 +3,7 @@ import { Check, ChevronRight, Dice5, Layers, Sparkles, X } from "lucide-react";
 import { useUIStore } from "@/stores/uiStore";
 import { useWorldStore } from "@/stores/worldStore";
 import { useCharacterStore } from "@/stores/characterStore";
+import { isCustomUserCard } from "@/lib/characterExtract";
 import { useGenerationStore } from "@/stores/generationStore";
 import { getSendBlocker } from "@/hooks/useChat";
 import { surfaceAiBlocker } from "@/stores/uiStore";
@@ -54,6 +55,7 @@ export function QuickStart() {
   const setLibraryTab = useUIStore((s) => s.setLibraryTab);
   const books = useWorldStore((s) => s.books);
   const characters = useCharacterStore((s) => s.characters);
+  const cards = useCharacterStore((s) => s.cards);
   const presets = useGenerationStore((s) => s.presets);
 
   const [cat, setCat] = useState<"all" | "male" | "female">("all");
@@ -119,7 +121,19 @@ export function QuickStart() {
 
   const topics = getTopicSchemesByAudience(cat);
   const customBooks = books.filter((b) => !b.isBuiltin);
-  const myCharacters = characters.filter((c) => !c.isBuiltin);
+  const myCharacters = useMemo(() => {
+    const list: Array<{ id: string; name: string }> = characters
+      .filter((c) => !c.isBuiltin)
+      .map((c) => ({ id: c.id, name: c.name }));
+    const seen = new Set(list.map((x) => x.name));
+    for (const card of cards) {
+      if (isCustomUserCard(card) && !seen.has(card.name)) {
+        seen.add(card.name);
+        list.push({ id: card.id, name: card.name });
+      }
+    }
+    return list;
+  }, [characters, cards]);
   const styles = presets.filter((p) => STYLE_IDS.includes(p.id));
 
   const topic = pick.type === "topic" ? getTopicScheme(pick.id) : undefined;

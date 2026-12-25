@@ -3,7 +3,7 @@
 
 import type { Person, PersonAgenda } from "@/types";
 import type { Phase } from "./pacing";
-import { TIERS, tierOf } from "./people";
+import { isMainPerson } from "./people";
 import { pickArray, pickKey } from "./jsonPick.ts";
 import { PACK_AGENDA_STEPS, agendaStepsForPack, type CastPackId } from "./randomness/castPacks.ts";
 
@@ -40,9 +40,9 @@ export function defaultAgenda(person: Person, pack?: CastPackId): PersonAgenda {
 }
 
 /**
- * 挑这一卷能同时拥有议程的人：最多 3 个，优先本卷对手（卷纲）、其次「戒备」以下，
- * 再其次已经有议程的；这一段在台前的人（castNames）不选。
- * R32：刚办完（12 轮内）的人不选，名额让给别人。
+ * 挑这一卷能同时拥有议程的人：最多 3 个，优先本卷对手（卷纲）、其次存在敌意/戒备的人，
+ * 再其次已经有议程的主要角色；这一段在台前的人（castNames）不选。
+ * R32：刚办完（12 轮内）的人不选，名额让给别人；处于回避冷却中的非敌对角色暂不推议程。
  */
 export function pickAgendaNames(
   people: readonly Person[],
@@ -56,24 +56,44 @@ export function pickAgendaNames(
     const done = p.agenda?.doneTurn ?? 0;
     return done > 0 && turn - done < DONE_COOLDOWN;
   };
-  const eligible = people.filter((p) => p.name && !cast.includes(p.name) && !cooling(p));
+  const isHostileLike = (p: Person) =>
+    p.hostility === "hostile" || p.hostility === "hidden_hostile" || p.hostility === "wary";
+  const isAvoidingPeaceful = (p: Person) =>
+    !isHostileLike(p) && typeof p.awayUntilTurn === "number" && turn > 0 && turn <= p.awayUntilTurn;
+  const eligible = people.filter(
+    (p) => p.name && !cast.includes(p.name) && !cooling(p) && !isAvoidingPeaceful(p),
+  );
   const scored = eligible
     .map((p) => {
-      const tier = TIERS.indexOf(tierOf(p));
       const rival = rivals.includes(p.name);
-      const low = tier <= TIERS.indexOf("戒备");
-      const score = (rival ? 100 : 0) + (low ? 50 : 0) + (p.agenda ? 20 : 0) + (p.want ? 5 : 0);
+      const hostileScore =
+        p.hostility === "hostile"
+          ? 60
+          : p.hostility === "hidden_hostile"
+            ? 55
+            : p.hostility === "wary"
+              ? 40
+              : 0;
+      const mainBonus = isMainPerson(p) ? 15 : 0;
+      const hasCoreSignal = rival || hostileScore > 0 || !!p.agenda || !!p.want;
+      const score = hasCoreSignal
+        ? (rival ? 100 : 0) + hostileScore + (p.agenda ? 20 : 0) + mainBonus + (p.want ? 5 : 0)
+        : 0;
       return { p, score };
     })
     .filter((x) => x.score > 0)
     .sort((a, b) => b.score - a.score);
   const picked = scored.slice(0, MAX_AGENDAS).map((x) => x.p.name);
-  // R19：候选不够 3 个时，按「最近 10 轮出场过」补足；有 want 的优先，其次按最近出场排序。
-  // 只在有轮次信息时补，避免拿过期人物凑数。
+  // R19：候选不够 3 个时，按「最近 10 轮出场过」补足；主要角色和有 want 的优先，其次按最近出场排序。
   if (picked.length < MAX_AGENDAS && turn > 0) {
     const fillers = eligible
       .filter((p) => !picked.includes(p.name) && p.lastSeenTurn > 0 && turn - p.lastSeenTurn <= 10)
-      .sort((a, b) => (b.want ? 1 : 0) - (a.want ? 1 : 0) || b.lastSeenTurn - a.lastSeenTurn);
+      .sort(
+        (a, b) =>
+          (isMainPerson(b) ? 1 : 0) - (isMainPerson(a) ? 1 : 0) ||
+          (b.want ? 1 : 0) - (a.want ? 1 : 0) ||
+          b.lastSeenTurn - a.lastSeenTurn,
+      );
     for (const p of fillers) {
       if (picked.length >= MAX_AGENDAS) break;
       picked.push(p.name);

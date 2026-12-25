@@ -487,7 +487,7 @@ export function SimpleSettings() {
               <div className="nx-set-row nx-set-row--wrap">
                 <span className="nx-set-row-b">
                   <span className="nx-set-t">
-                    创作风格
+                    创作自由度
                     {styleState === "custom" && <span className="nx-set-custom">已自定义</span>}
                   </span>
                   <span className="nx-set-d">
@@ -779,11 +779,11 @@ export function SimpleSettings() {
         </>,
       )}
 
-      {/* 创作风格覆盖确认 */}
+      {/* 创作自由度覆盖确认 */}
       {styleConfirm && modalLayer(
         <>
           <div className="nx-setmodal-h">换成「{STYLE_OPTIONS.find((o) => o.id === styleConfirm)?.label}」？</div>
-          <p className="nx-setmodal-p">这会恢复这一档的温度与 Top P 初始值，并应用到你之后写的所有故事。确定吗？</p>
+          <p className="nx-setmodal-p">这会恢复这一档的温度与 Top P 初始值，仅调整生成的发散与放开程度，不改变故事文风。确定吗？</p>
           <div className="nx-setmodal-ops">
             <button className="nx-btn nx-btn--ghost" onClick={() => setStyleConfirm(null)}>取消</button>
             <button

@@ -31,7 +31,8 @@ test("R17：中文键名 + 围栏也能解析出 bonds / people / states / agend
   const bonds = parseBondProposals(QWEN_RAW, ["贺九", "齐铎", "赵执事"]);
   assert.equal(bonds.proposals.length, 2);
   assert.equal(bonds.proposals[0].name, "齐铎");
-  assert.equal(bonds.proposals[0].delta, -3);
+  assert.equal(bonds.proposals[0].change, "down");
+  assert.ok(bonds.proposals[0].delta < 0);
   assert.equal(bonds.proposals[1].quote, "赵执事方才说吸不得");
 
   const mind = parseMindFill(QWEN_RAW, ["贺九", "齐铎"]);
@@ -49,12 +50,11 @@ test("R17：中文键名 + 围栏也能解析出 bonds / people / states / agend
   assert.equal(agenda.moves[0].interfered, false);
 });
 
-test("R18：心思全空时【在场人物】只写名字和档位，不写「有自己的盘算」", () => {
+test("R18：心思全空时【在场人物】写清交流意愿，不写「有自己的盘算」", () => {
   const state = normalizePeople({ people: [{ name: "贺九", want: "", redLine: "", refusal: "" }] });
   const block = buildOnstageBlock(state, ["贺九"]);
-  assert.match(block, /贺九（中立）/);
+  assert.match(block, /贺九（交流意愿：客套）/);
   assert.equal(/盘算/.test(block), false);
-  assert.equal(/：/.test(block.split("\n")[1]), false);
 });
 
 test("R19：只挑出 1 个有想要的，其余用最近出过场的人补足", () => {  const people = normalizePeople({

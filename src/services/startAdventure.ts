@@ -58,14 +58,129 @@ import {
 } from "@/lib/openingPlans";
 import { getStagePreviewCopy } from "@/lib/stagePreviewCopy";
 import { autoGenerateCast, resolveSessionDraw } from "@/lib/randomness/autoCast";
-import { resolveCastPackOverride } from "@/lib/randomness/castPacks";
+import { resolveCastPackOverride, type CastPackId } from "@/lib/randomness/castPacks";
+import { temperForPersona } from "@/lib/randomness/personaPool";
 import { resolveStageScope, topicStageScope } from "@/lib/randomness/stageScopes";
-import { assignCastOriginLayers, resolveStoryVoiceMode } from "@/lib/randomness/npcVoiceLayer";
+import { assignCastOriginLayers, resolveStoryVoiceMode, type NpcOriginLayer } from "@/lib/randomness/npcVoiceLayer";
 import type { StoryCardContext } from "@/lib/randomness/cardPrompt";
-import type { SessionDraw } from "@/lib/randomness/draw";
+import type { Audience } from "@/lib/randomness/audience";
+import type { RomanceWeight, SessionDraw } from "@/lib/randomness/draw";
 import { formatStageBackgroundBrief, formatStageOpeningBrief, seedStageState, stageOpeningDirective } from "@/lib/randomness/stageState";
 import { normalizePeople, seedPeopleFromCast } from "@/lib/people";
+import { parseCharacterCardContent } from "@/lib/characterExtract";
 import { saveStageState } from "@/lib/db";
+import { resolveBackgroundTarget, scheduleOnRelay } from "@/services/backgroundModel";
+
+interface PendingCastJob {
+  sessionId: string;
+  worldBaseId: string;
+  worldBookId: string | null;
+  storyContext: StoryCardContext;
+  castOrigins: ReadonlyArray<NpcOriginLayer | undefined>;
+  genericOnly: boolean;
+  audience: Audience | undefined;
+  customGender: "male" | "female" | undefined;
+  draw: SessionDraw;
+  preferredStages?: readonly string[];
+  castPack?: CastPackId;
+  romanceWeight?: RomanceWeight;
+  avoidIds?: readonly string[];
+  disableMechanics: boolean;
+}
+
+const CAST_SYNTHESIS_TIMEOUT_MS = 22_000;
+const pendingCastJobs = new Map<string, PendingCastJob>();
+
+export function hasPendingCastJob(sessionId: string): boolean {
+  return pendingCastJobs.has(sessionId);
+}
+
+async function executeCastJob(job: PendingCastJob, firstTurnBody?: string): Promise<boolean> {
+  const target = resolveBackgroundTarget("cast");
+  const connection = target
+    ? {
+        baseUrl: target.provider.baseUrl,
+        apiKey: target.provider.apiKey,
+        model: target.model,
+        type: target.provider.type,
+        protocol: target.provider.protocol,
+        thinkingParam: target.provider.thinkingParam,
+      }
+    : null;
+  if (!connection) return false;
+
+  const context: StoryCardContext = firstTurnBody?.trim()
+    ? { ...job.storyContext, firstTurnBody: firstTurnBody.trim() }
+    : job.storyContext;
+
+  const res = await scheduleOnRelay(connection.baseUrl, () =>
+    autoGenerateCast({
+      connection,
+      sessionId: job.sessionId,
+      worldBaseId: job.worldBaseId,
+      worldBookId: job.worldBookId,
+      context,
+      genericOnly: job.genericOnly,
+      audience: job.audience,
+      customGender: job.customGender,
+      draw: job.draw,
+      preferredStages: job.preferredStages,
+      castPack: job.castPack,
+      romanceWeight: job.romanceWeight,
+      avoidIds: job.avoidIds,
+      disableMechanics: job.disableMechanics,
+      onPersisted: ({ drafts, draw }) => {
+        const ss = useSessionStore.getState();
+        const latest = ss.sessions.find((s) => s.id === job.sessionId);
+        if (!latest) return;
+        const seeded = seedPeopleFromCast(
+          normalizePeople(latest.people),
+          drafts.map((d, i) => ({
+            name: d.name,
+            identity: d.identity,
+            goal: d.goal,
+            redLine: d.redLine,
+            refusalStyle: d.refusalStyle,
+            slot: draw.cast[i]?.slot,
+            temper: temperForPersona(draw.cast[i]?.persona),
+            origin: job.castOrigins[i],
+          })),
+          1,
+          draw.castPack,
+        );
+        ss.setSessionPeople(job.sessionId, seeded);
+      },
+    }),
+  );
+  return res.cardCount > 0;
+}
+
+/**
+ * 首幕正文落地后触发主要角色合成（带超时兜底）：
+ * - 让合成器读取首幕正文，直接收编已登场角色进入核心槽位，避免与首幕割裂；
+ * - 超时或失败时不阻塞首轮场景分析与推荐展示。
+ */
+export async function runPendingCastSynthesis(sessionId: string, firstTurnBody?: string): Promise<boolean> {
+  const job = pendingCastJobs.get(sessionId);
+  if (!job) return false;
+  pendingCastJobs.delete(sessionId);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const task = executeCastJob(job, firstTurnBody).catch((e) => {
+      console.error("[cast] 首幕后生成主要角色失败:", e);
+      return false;
+    });
+    const timeout = new Promise<boolean>((resolve) => {
+      timer = setTimeout(() => {
+        console.warn(`[cast] 首幕后角色合成超过 ${CAST_SYNTHESIS_TIMEOUT_MS}ms，先放行首轮推荐展示`);
+        resolve(false);
+      }, CAST_SYNTHESIS_TIMEOUT_MS);
+    });
+    return await Promise.race([task, timeout]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
 
 /** 开局参数（规范 UI3-2）：原来由 uiStore 的 selected* 字段读取，改为显式传入 */
 export interface StartAdventureOptions {
@@ -241,12 +356,17 @@ export async function startAdventure(opts: StartAdventureOptions): Promise<strin
         tags: selectedCharacter.tags,
       }
     : selectedCharacterCard
-      ? {
-          name: selectedCharacterCard.name,
-          personality: selectedCharacterCard.personality || selectedCharacterCard.description,
-          background: selectedCharacterCard.scenario || selectedCharacterCard.systemPrompt,
-          tags: selectedCharacterCard.tags,
-        }
+      ? (() => {
+          const parsed = parseCharacterCardContent(selectedCharacterCard.systemPrompt);
+          const f = parsed.fields;
+          return {
+            name: selectedCharacterCard.name,
+            appearance: f.appearance || "",
+            personality: [f.personality || selectedCharacterCard.personality || selectedCharacterCard.description, f.triggers].filter(Boolean).join("；"),
+            background: [f.background, f.want || selectedCharacterCard.scenario].filter(Boolean).join("；") || selectedCharacterCard.systemPrompt,
+            tags: selectedCharacterCard.tags,
+          };
+        })()
       : null;
   const selectedMainEntry = mainEntryId
     ? selectedBook?.entries.find((e) => e.id === mainEntryId || e.title === mainEntryId)
@@ -585,17 +705,6 @@ export async function startAdventure(opts: StartAdventureOptions): Promise<strin
   if (openingMessage) {
     ui.setPendingOpeningMessage(openingMessage);
   }
-  // 主要角色默认后台生成：不阻塞第一幕；未配置服务商或生成失败都不影响开局
-  const providerState = useProviderStore.getState();
-  const castProvider = providerState.providers.find((p) => p.id === providerState.activeProviderId);
-  const castConnection =
-    castProvider?.baseUrl && castProvider.apiKey
-      ? {
-          baseUrl: castProvider.baseUrl,
-          apiKey: castProvider.apiKey,
-          model: providerState.activeModel || castProvider.models?.[0] || "",
-        }
-      : null;
   const selectedBookScopes = selectedBook
     ? resolveActiveWorldScopes(selectedBook, { systemPrompt: finalSystemPrompt })
     : {};
@@ -642,12 +751,12 @@ export async function startAdventure(opts: StartAdventureOptions): Promise<strin
     voiceMode: voiceMode ?? undefined,
     castOrigins,
   };
-  void autoGenerateCast({
-    connection: castConnection,
+  const castJob: PendingCastJob = {
     sessionId: session.id,
     worldBaseId: castWorldBaseId,
-    worldBookId: resolvedBookId,
-    context: storyContext,
+    worldBookId: resolvedBookId ?? null,
+    storyContext,
+    castOrigins,
     genericOnly: castGenericOnly,
     // 频道决定抽取池：女频题材即使页面上选的是「全部」，也按题材自身频道抽
     audience: effectiveAudience,
@@ -658,27 +767,13 @@ export async function startAdventure(opts: StartAdventureOptions): Promise<strin
     romanceWeight: isRandomPreviewStart ? sessionDraw.romanceWeight : activeRomanceWeight?.id,
     avoidIds: isRandomPreviewStart ? undefined : cleanFlavorIds,
     disableMechanics: !opts.draw,
-    onPersisted: ({ drafts, draw }) => {
-      const ss = useSessionStore.getState();
-      const latest = ss.sessions.find((s) => s.id === session.id);
-      if (!latest) return;
-      const seeded = seedPeopleFromCast(
-        normalizePeople(latest.people),
-        drafts.map((d, i) => ({
-          name: d.name,
-          identity: d.identity,
-          goal: d.goal,
-          redLine: d.redLine,
-          refusalStyle: d.refusalStyle,
-          slot: draw.cast[i]?.slot,
-          origin: castOrigins[i],
-        })),
-        1,
-        draw.castPack,
-      );
-      ss.setSessionPeople(session.id, seeded);
-    },
-  }).catch((e) => console.error("[cast] 后台生成主要角色失败:", e));
+  };
+  if (openingMessage) {
+    // 有首幕自动发送时，等首幕正文落地后再收编首幕人物并合成角色池，首轮推荐也等合成完成后再显示
+    pendingCastJobs.set(session.id, castJob);
+  } else {
+    void executeCastJob(castJob).catch((e) => console.error("[cast] 后台生成主要角色失败:", e));
+  }
   return session.id;
 }
 

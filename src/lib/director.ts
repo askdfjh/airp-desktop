@@ -16,11 +16,12 @@ import {
 } from "@/lib/pacing";
 import { castVerdict } from "@/lib/castWatch";
 import type { VolumePlan } from "@/types";
+import type { CastPackId } from "@/lib/randomness/castPacks";
 
 const MAX_ROUNDS = 40;
 
 /** 没有需要说话时的默认理由 */
-export type DirectorReason = "太激烈" | "人物过多" | "原地打转" | "太平淡" | "熟悉阶段" | "顺从" | "卷纲" | "合适";
+export type DirectorReason = "太激烈" | "人物过多" | "原地打转" | "太平淡" | "熟悉阶段" | "顺从" | "回避" | "卷纲" | "合适";
 
 export interface DirectorWorldEntry {
   id: string;
@@ -32,6 +33,14 @@ export interface DirectorCastCandidate {
   name: string;
   identity?: string;
   want?: string;
+  slot?: string;
+}
+
+export interface DirectorAwayEvent {
+  name: string;
+  reason?: string;
+  /** 是否与主角 1v1 独处（无其他在场人物时需顺势切时间/转场，避免玩家原地干等） */
+  solo?: boolean;
 }
 
 export interface DirectorStageSummary {
@@ -61,6 +70,12 @@ export interface BeginTurnInput {
   stageSummary?: DirectorStageSummary;
   /** N2 第 3 节：这一轮被判定「一直顺着」的那个人（由调用方按概率挑好） */
   compliance?: { name: string; card: string };
+  /** 当前刚进入回避冷却的在场角色（<20 回避）：给出自然退场或转场节拍 */
+  awayEvents?: DirectorAwayEvent[];
+  /** 当前会话配角套系（用于缩短情感熟悉期、细化原地打转与人物引入） */
+  castPack?: CastPackId;
+  /** 情感套系：是否已有主要角色进入「接话 / 上心」以上 */
+  engaged?: boolean;
   /** N4c：本卷卷纲（没有就按原来的节拍走） */
   plan?: VolumePlan;
 }
@@ -135,6 +150,8 @@ export function beginTurn(prev: PacingState, input: BeginTurnInput): BeginTurnRe
     hasPlan: !!input.plan,
     onArc: state.lastOnArc === true,
     actual: prevActual,
+    castPack: input.castPack,
+    engaged: input.engaged,
   });
   if (phase !== state.phase) {
     state.phase = phase;
@@ -145,7 +162,9 @@ export function beginTurn(prev: PacingState, input: BeginTurnInput): BeginTurnRe
   const target = targetTension(state, { p, turn });
   const actual = actualTension(state.tensions, target);
   const cast = castVerdict(state.recentNewCast, input.lastCastCount ?? 0);
-  const stuck = state.stuckRounds >= 4 && !!input.antiRepeat;
+  // 放宽原地打转判定：不再强制要求同时命中 4-gram 复读（情感局连续多轮同场景推进微步即可触发）
+  const stuckThreshold = input.castPack === "romance" ? 2 : 3;
+  const stuck = state.stuckRounds >= stuckThreshold || (state.stuckRounds >= 2 && !!input.antiRepeat);
 
   let card: string | undefined;
   let reason: DirectorReason = "合适";
@@ -215,15 +234,27 @@ export function beginTurn(prev: PacingState, input: BeginTurnInput): BeginTurnRe
     markCard(state, "cast", turn);
   } else if (stuck && cardAllowed(state, "stuck", turn)) {
     reason = "原地打转";
-    const pushers = [
-      input.stageSummary?.tightestPressure ? `「${input.stageSummary.tightestPressure}」` : "",
-      input.castNames?.[0] ? `${input.castNames[0]}的动向` : "",
-    ].filter(Boolean);
-    card =
-      pushers.length > 0
-        ? `让时间往后跳一点，或者换个地方，让${pushers.join("或")}逼出新变化。`
-        : "让时间往后跳一点，或者换个地方。";
+    if (input.castPack === "romance") {
+      const focusActor = input.castNames?.[0] || input.castCandidates?.[0]?.name || "核心人物";
+      card = `已在同一场景或同一件事上停留多轮，这一段请顺势给当前事务收个尾，把时间往后推（如下班、傍晚、次日）或切到私下生活场景，围绕${focusActor}带出新的私人交流或情绪变化。`;
+    } else {
+      const pushers = [
+        input.stageSummary?.tightestPressure ? `「${input.stageSummary.tightestPressure}」` : "",
+        input.castNames?.[0] ? `${input.castNames[0]}的动向` : "",
+      ].filter(Boolean);
+      card =
+        pushers.length > 0
+          ? `让时间往后跳一点，或者换个地方，让${pushers.join("或")}逼出新变化。`
+          : "让时间往后跳一点，或者换个地方。";
+    }
     markCard(state, "stuck", turn);
+  } else if (input.awayEvents && input.awayEvents.length > 0 && cardAllowed(state, "away", turn)) {
+    const ev = input.awayEvents[0];
+    reason = "回避";
+    card = ev.solo
+      ? `${ev.name}此刻交流意愿跌入回避${ev.reason ? `（因${ev.reason}）` : ""}，若眼下仅剩两人独处，这一段让他自然抽身离场并顺势切过时间或转场，不要让主角在原地干等。`
+      : `${ev.name}此刻交流意愿跌入回避${ev.reason ? `（因${ev.reason}）` : ""}，开放场景中他会找由头先行避开几轮；若身处密闭空间避不开，则冷处理少搭话。`;
+    markCard(state, "away", turn);
   } else if (input.compliance && input.compliance.card) {
     // N2 第 3 节：有人最近 5 次里 4 次都顺着主角 → 点他一次「按自己的打算行事」。
     // 和 1.5 的节拍卡冲突时让位给「太激烈 / 人物过多 / 原地打转」。
@@ -249,31 +280,46 @@ export function beginTurn(prev: PacingState, input: BeginTurnInput): BeginTurnRe
     state.flatRounds = 0;
   }
 
-  // 3. 熟悉阶段（R10）：「按陌生人写」只在前 3 轮、或上一轮真的出现了新人才说；
-  //    规则书条目照旧每 2 轮铺一条。两样都没有且还有未出场主要角色时，可自然带出一人。
+  // 3. 熟悉阶段：不再要求 parts 为空才允许带出角色池主要角色。
+  //    从第 2 轮起优先把尚未登场的核心主要角色（尤其是 love_lead）自然带入剧情；
+  //    其余轮次再铺非恒定世界条目与初次见面边界。
   if (!card && state.phase === "familiar") {
     const freshCast = (state.recentNewCast[state.recentNewCast.length - 1] ?? 0) > 0;
+    const seen = new Set(state.seenNames);
+    const unseenCand =
+      turn >= 2 && input.castCandidates && input.castCandidates.length > 0 && cardAllowed(state, "cast-intro", turn)
+        ? input.castCandidates.find((c) => c.name && !seen.has(c.name))
+        : undefined;
     const parts: string[] = [];
-    if (turn <= 3 || freshCast) parts.push(strangerLine(state));
-    if (turn % 2 === 0 && input.worldEntries && input.worldEntries.length > 0) {
-      const unused = input.worldEntries.find((e) => !state.usedWorldEntryIds.includes(e.id));
-      if (unused) {
-        const snippet = (unused.content ?? "").replace(/\s+/g, " ").trim().slice(0, 45);
-        parts.push(
-          snippet
-            ? `这一段让主角接触到：${unused.title}（${snippet}）。`
-            : `这一段让主角接触到：${unused.title}。`,
-        );
-        state.usedWorldEntryIds = [...state.usedWorldEntryIds, unused.id].slice(-200);
+
+    if (unseenCand && (input.castPack === "romance" || unseenCand.slot === "love_lead" || turn % 2 === 1)) {
+      const desc = [unseenCand.identity, unseenCand.want ? `眼下惦记着${unseenCand.want}` : ""]
+        .filter(Boolean)
+        .join("，");
+      parts.push(
+        `这一段可以自然带出「${unseenCand.name}」${desc ? `（${desc}）` : ""}，${strangerLine(state)}`,
+      );
+      markCard(state, "cast-intro", turn);
+    } else {
+      if (turn <= 3 || freshCast) parts.push(strangerLine(state));
+      if (turn % 2 === 0 && input.worldEntries && input.worldEntries.length > 0) {
+        const unused = input.worldEntries.find((e) => !state.usedWorldEntryIds.includes(e.id));
+        if (unused) {
+          const snippet = (unused.content ?? "").replace(/\s+/g, " ").trim().slice(0, 45);
+          parts.push(
+            snippet
+              ? `这一段让主角接触到：${unused.title}（${snippet}）。`
+              : `这一段让主角接触到：${unused.title}。`,
+          );
+          state.usedWorldEntryIds = [...state.usedWorldEntryIds, unused.id].slice(-200);
+        }
       }
-    }
-    if (parts.length === 0 && turn >= 2 && input.castCandidates && input.castCandidates.length > 0 && cardAllowed(state, "cast-intro", turn)) {
-      const seen = new Set(state.seenNames);
-      const cand = input.castCandidates.find((c) => c.name && !seen.has(c.name));
-      if (cand) {
-        const desc = [cand.identity, cand.want ? `盘算：${cand.want}` : ""].filter(Boolean).join("，");
+      if (parts.length === 0 && unseenCand) {
+        const desc = [unseenCand.identity, unseenCand.want ? `眼下惦记着${unseenCand.want}` : ""]
+          .filter(Boolean)
+          .join("，");
         parts.push(
-          `这一段可以自然带出「${cand.name}」${desc ? `（${desc}）` : ""}，${strangerLine(state)}`,
+          `这一段可以自然带出「${unseenCand.name}」${desc ? `（${desc}）` : ""}，${strangerLine(state)}`,
         );
         markCard(state, "cast-intro", turn);
       }
@@ -281,6 +327,25 @@ export function beginTurn(prev: PacingState, input: BeginTurnInput): BeginTurnRe
     if (parts.length > 0) {
       reason = "熟悉阶段";
       card = parts.join("");
+    }
+  } else if (
+    !card &&
+    state.phase === "rise" &&
+    turn <= 12 &&
+    input.castCandidates &&
+    input.castCandidates.length > 0 &&
+    cardAllowed(state, "cast-intro", turn)
+  ) {
+    // 早期上行若还有核心主要角色一直未露面，给一次自然入场提示，避免角色池常年闲置
+    const seen = new Set(state.seenNames);
+    const unseenCand = input.castCandidates.find((c) => c.name && !seen.has(c.name));
+    if (unseenCand) {
+      const desc = [unseenCand.identity, unseenCand.want ? `眼下惦记着${unseenCand.want}` : ""]
+        .filter(Boolean)
+        .join("，");
+      reason = "熟悉阶段";
+      card = `这一段可顺势让尚未露面的「${unseenCand.name}」${desc ? `（${desc}）` : ""}自然登场或与当前线索产生交集。`;
+      markCard(state, "cast-intro", turn);
     }
   }
 
@@ -310,6 +375,29 @@ export interface FinishTurnInput {
   arcHits?: { location: boolean; input: boolean; antagonist: boolean };
 }
 
+const VENUE_KEY_RE =
+  /(会议室|办公室|工位|茶水间|咖啡馆|咖啡厅|诊室|病房|护士站|医院|教室|宿舍|客厅|餐厅|酒楼|客栈|书房|大堂|正堂|院子|走廊|片场|练习室|工作室)/;
+
+/** 模糊判断两轮地点是否仍在同一场景（解决「三楼会议室」vs「会议室白板旁」无法判原地打转的问题） */
+export function locationsSimilar(a: string, b: string): boolean {
+  const x = (a ?? "").replace(/[\s·，。、；：（）()【】\-—]/g, "").trim();
+  const y = (b ?? "").replace(/[\s·，。、；：（）()【】\-—]/g, "").trim();
+  if (!x || !y) return false;
+  if (x === y) return true;
+  if (x.length >= 2 && y.length >= 2 && (x.includes(y) || y.includes(x))) return true;
+  const kx = x.match(VENUE_KEY_RE)?.[1];
+  const ky = y.match(VENUE_KEY_RE)?.[1];
+  if (kx && ky && kx === ky) return true;
+  if (x.length < 3 || y.length < 3) return false;
+  const sa = new Set<string>();
+  const sb = new Set<string>();
+  for (let i = 0; i + 1 < x.length; i++) sa.add(x.slice(i, i + 2));
+  for (let i = 0; i + 1 < y.length; i++) sb.add(y.slice(i, i + 2));
+  let hit = 0;
+  for (const g of sa) if (sb.has(g)) hit += 1;
+  return hit / Math.min(sa.size, sb.size) >= 0.45;
+}
+
 /**
  * 收一轮：把这一段的报告写进状态（最近紧张度、地点、新增人物、阶段推进）。
  * 只在这里改状态，写库由调用方在后台做。
@@ -330,7 +418,7 @@ export function finishTurn(prev: PacingState | undefined, input: FinishTurnInput
   const loc = (input.location ?? "").trim();
   if (loc) {
     const prevLoc = state.recentLocations[state.recentLocations.length - 1];
-    state.stuckRounds = prevLoc && prevLoc === loc ? state.stuckRounds + 1 : 0;
+    state.stuckRounds = prevLoc && locationsSimilar(prevLoc, loc) ? state.stuckRounds + 1 : 0;
     state.recentLocations = [...state.recentLocations, loc].slice(-4);
   }
 

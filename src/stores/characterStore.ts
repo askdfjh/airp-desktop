@@ -35,7 +35,7 @@ interface CharacterState {
 
   loadFromDb: () => Promise<void>;
   addCard: (c: Omit<CharacterCard, "createdAt" | "updatedAt">) => Promise<void>;
-  updateCard: (id: string, fields: { name?: string; description?: string; systemPrompt?: string; emoji?: string; tags?: string[]; isExtracted?: boolean }) => Promise<void>;
+  updateCard: (id: string, fields: { name?: string; description?: string; systemPrompt?: string; mesExample?: string; triggerWords?: string[]; emoji?: string; tags?: string[]; isExtracted?: boolean }) => Promise<void>;
   removeCard: (id: string) => Promise<void>;
   loadTrashFromDb: () => Promise<void>;
   restoreCardFromTrash: (id: string) => Promise<void>;
@@ -57,6 +57,13 @@ interface CharacterState {
   bindCharacterToSession: (sessionId: string, characterId: string, worldContext: string) => Promise<void>;
   unbindCharacterFromSession: (id: string) => Promise<void>;
   getSessionCharacters: (sessionId: string) => SessionCharacter[];
+}
+
+/** 通知正在打开的对话页热重载当前会话绑定的角色卡（编辑纠偏、删除、恢复后下一轮即刻生效） */
+function notifyCastUpdated() {
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent("narra:cast-updated"));
+  }
 }
 
 export const useCharacterStore = create<CharacterState>((set, get) => ({
@@ -82,6 +89,7 @@ export const useCharacterStore = create<CharacterState>((set, get) => ({
     const newC: CharacterCard = { ...c, createdAt: now, updatedAt: now };
     await insertCharacterCard(newC);
     set((st) => ({ cards: [newC, ...st.cards] }));
+    notifyCastUpdated();
   },
 
   updateCard: async (id, fields) => {
@@ -92,11 +100,13 @@ export const useCharacterStore = create<CharacterState>((set, get) => ({
         c.id === id ? { ...c, ...fields, updatedAt: now } : c
       ),
     }));
+    notifyCastUpdated();
   },
 
   removeCard: async (id) => {
     await deleteCharacterCard(id);
     set((st) => ({ cards: st.cards.filter((c) => c.id !== id) }));
+    notifyCastUpdated();
   },
 
   loadTrashFromDb: async () => {
@@ -113,11 +123,13 @@ export const useCharacterStore = create<CharacterState>((set, get) => ({
     const trashCards = await loadTrashedCharacterCards();
     const cards = await loadCharacterCards();
     set({ trashCards, cards });
+    notifyCastUpdated();
   },
 
   purgeCardFromTrash: async (id) => {
     await purgeCharacterCard(id);
     set((st) => ({ trashCards: st.trashCards.filter((c) => c.id !== id) }));
+    notifyCastUpdated();
   },
 
   clearExpiredTrash: async () => {

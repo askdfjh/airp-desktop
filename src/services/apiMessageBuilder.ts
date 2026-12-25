@@ -359,14 +359,44 @@ export function buildApiMessageList(input: ApiMessageInput): ApiMessage[] {
       }
     }
   }
+  // 人物（N2 第 5 节）：先解析上一轮场景分析与本轮【在场人物】名单，供提取角色卡自动去重「想要的/底线/分歧时会」
+  const peopleState = input.people ? normalizePeople(input.people) : null;
+  const useOnstage = !!peopleState && peopleState.people.length > 0 && useUIStore.getState().peopleOn;
+  let prevAnalysis: ReturnType<typeof parseSceneAnalysis> | null = null;
+  if (profile.format) {
+    for (let i = hist.length - 1; i >= 0; i--) {
+      const sa = hist[i]?.sceneAnalysis;
+      if (sa) {
+        prevAnalysis = parseSceneAnalysis(sa);
+        break;
+      }
+    }
+  }
+  const onstageNames = (() => {
+    if (!useOnstage || !peopleState || !prevAnalysis) return [] as string[];
+    const whitelist = [
+      ...peopleState.people.map((p) => p.name),
+      ...peopleState.people.flatMap((p) => p.aliases),
+      ...input.sessionCards.map((c) => c.name),
+    ];
+    return splitCastPersons(
+      (prevAnalysis.cast ?? []).map((c) => c.name),
+      prevAnalysis.extras ?? [],
+      { whitelist },
+    ).names;
+  })();
+
   // 世界事件（N3）：由 lib/worldPulse 决定，挪进「本轮提示」（见 hintItems 的 event 项）
-  // 提取角色卡注入（规则书同机制）：角色出场触发词命中 → 注入；压缩后首条 forceAll 全量
+  // 提取角色卡注入（规则书同机制）：角色出场触发词命中 → 注入；压缩后首条 forceAll 全量；在场角色自动去重心思行
   if (input.sessionCards.length > 0) {
     const charRecent = [
       ...hist.slice(-2).map((m) => m.content),
       input.lastUserContent,
     ].join("\n");
-    const charCtx = buildCharacterContext(input.sessionCards, charRecent, { forceAll: input.forceCharacterCards });
+    const charCtx = buildCharacterContext(input.sessionCards, charRecent, {
+      forceAll: input.forceCharacterCards,
+      onstageNames,
+    });
     if (charCtx) {
       turnBlocks.push({ source: "提取角色卡", text: charCtx });
     }
@@ -376,10 +406,7 @@ export function buildApiMessageList(input: ApiMessageInput): ApiMessage[] {
     const stageAnchor = buildStageAnchor(input.stageState);
     if (stageAnchor) turnBlocks.push({ source: "局势状态", text: stageAnchor });
   }
-  // 人物（N2 第 5 节）：【在场人物】挂在「本轮提示」里（见 hintItems 的 cast 项），
   // 这里只在人物表还没建起来 / 开关关掉时，退回旧的「角色状态」锚点
-  const peopleState = input.people ? normalizePeople(input.people) : null;
-  const useOnstage = !!peopleState && peopleState.people.length > 0 && useUIStore.getState().peopleOn;
   if (!useOnstage && input.sessionStates.length > 0) {
     const recentBlob = [...hist.slice(-6).map((m) => m.content), input.lastUserContent].join("\n");
     let present = input.sessionStates.filter((s) => recentBlob.includes(s.name));
@@ -391,25 +418,19 @@ export function buildApiMessageList(input: ApiMessageInput): ApiMessage[] {
   const hintItems: Array<{ key: string; text: string; priority: number }> = [];
   // N2 第 4 节【幕后动向】先算：程序跟踪的议程非空时，不再同时注入场景分析自由发挥的「幕后进展」，
   // 否则同一段提示里会出现两个标题相近、内容各说各话的【幕后动向】。
+  const lastTurn = (() => {
+    const rounds = session?.pacing?.rounds ?? [];
+    return rounds[rounds.length - 1]?.turn ?? 0;
+  })();
   const offstageLines =
     useOnstage && peopleState && useUIStore.getState().peopleOn
       ? (() => {
-          const rounds = session?.pacing?.rounds ?? [];
-          const lastTurn = rounds[rounds.length - 1]?.turn ?? 0;
           const stagePack = input.stageState ? resolveStatePack(input.stageState) : undefined;
           return [...buildOffstageLines(peopleState.people, lastTurn), ...buildRumorLines(peopleState.people, lastTurn, 1, stagePack)];
         })()
       : [];
   if (profile.format) {
     const ui = useUIStore.getState();
-    let prevAnalysis: ReturnType<typeof parseSceneAnalysis> | null = null;
-    for (let i = hist.length - 1; i >= 0; i--) {
-      const sa = hist[i]?.sceneAnalysis;
-      if (sa) {
-        prevAnalysis = parseSceneAnalysis(sa);
-        break;
-      }
-    }
     if (prevAnalysis) {
       const sceneBits = [prevAnalysis.location, prevAnalysis.time, prevAnalysis.characters].filter(Boolean);
       if (sceneBits.length > 0) {
@@ -430,16 +451,6 @@ export function buildApiMessageList(input: ApiMessageInput): ApiMessage[] {
       }
       // N2 第 5 节：【在场人物】只写这一段 cast 里的人（第三人称、处境与利益，不给分数）
       if (useOnstage && peopleState && ui.peopleOn) {
-        const whitelist = [
-          ...peopleState.people.map((p) => p.name),
-          ...peopleState.people.flatMap((p) => p.aliases),
-          ...input.sessionCards.map((c) => c.name),
-        ];
-        const split = splitCastPersons(
-          (prevAnalysis.cast ?? []).map((c) => c.name),
-          prevAnalysis.extras ?? [],
-          { whitelist },
-        );
         const voiceMode = resolveStoryVoiceMode({
           genre: session?.genre,
           isInfinite: /无限流|本局副本随机落入/.test(session?.systemPrompt ?? ""),
@@ -449,10 +460,11 @@ export function buildApiMessageList(input: ApiMessageInput): ApiMessage[] {
         });
         const block = buildOnstageBlock(
           peopleState,
-          split.names,
+          onstageNames,
           input.sessionStates.map((s) => ({ name: s.name, address: s.address, known: s.known, pending: s.pending })),
           5,
           voiceMode,
+          lastTurn,
         );
         if (block) hintItems.push({ key: "cast", priority: 3, text: block });
       }
@@ -572,7 +584,7 @@ export function buildApiMessageList(input: ApiMessageInput): ApiMessage[] {
   // 模型因此不知道谁在场、谁要什么。超出仍按「节拍卡 > 世界事件 > 在场人物 > 幕后动向 > 当前场景」保留，
   // 但【在场人物】有独立保底：预算不够时按人头行裁剪，至少留下前 2 位。
   if (hintItems.length > 0) {
-    const TURN_HINT_MAX = 900;
+    const TURN_HINT_MAX = 1200;
     const CAST_MIN_PEOPLE = 2;
     // 块内展示顺序（节拍卡在最前，世界事件紧随其后）
     const DISPLAY_ORDER = ["scene", "beat", "event", "cast", "hidden", "offstage", "antiRepeat"];

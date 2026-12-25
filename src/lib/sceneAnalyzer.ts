@@ -72,6 +72,47 @@ export interface AnalyzeArc {
   place: string;
 }
 
+export interface AnalyzeSuggestionContext {
+  genre?: string;
+  castPack?: "romance" | "life" | "power" | "thriller";
+  /** 在场或近期活跃的主要角色及其表面交流意愿（只含表面意愿，绝不含隐藏敌意） */
+  activeMainPeople?: Array<{ name: string; tier: string; away?: boolean }>;
+  /** 连续停留在同一地点或同一件事上的轮数 */
+  stuckRounds?: number;
+}
+
+function buildSuggestionGuidance(ctx?: AnalyzeSuggestionContext): { contextBlock: string; rulesText: string } {
+  const isRomance = ctx?.castPack === "romance";
+  const stuck = (ctx?.stuckRounds ?? 0) >= 2;
+  const ctxLines: string[] = [];
+  if (ctx?.genre) ctxLines.push(`题材：${ctx.genre}`);
+  if (ctx?.activeMainPeople && ctx.activeMainPeople.length > 0) {
+    const peopleText = ctx.activeMainPeople
+      .slice(0, 4)
+      .map((p) => `${p.name}（交流意愿：${p.tier}${p.away ? "，正在回避中勿硬缠" : ""}）`)
+      .join("、");
+    ctxLines.push(`主要角色现状：${peopleText}`);
+  }
+  if (stuck) {
+    ctxLines.push(
+      `节奏提醒：已在当前地点或同一件公事上连续停留 ${ctx?.stuckRounds} 轮，推荐选项务必打破循环（收尾当前事务 / 切换时间或场景 / 转向私人互动）`,
+    );
+  }
+  const contextBlock = ctxLines.length > 0 ? `\n【推荐语境】${ctxLines.join("；")}\n` : "";
+
+  const rulesText = isRomance
+    ? `- suggestions 必须输出 3 条结构分化、玩家可直接执行的剧情行动或对话，严禁三条都围着同一件公事细节原地打转：
+  1. 推进或干脆收尾当前事务（推动结果落地，不重复琐碎流程）；
+  2. 围绕主要角色展开私人/情感向互动（试探心思、轻松拌嘴、私下搭话或观察情绪；若某角色正在回避中，则给彼此留余地或转向其他角色，勿死缠烂打）；
+  3. 推进时间或切换场景（如下班后、傍晚、次日或换到非办公/生活化场所，自然开启新的相处契机）`
+    : `- suggestions 必须输出 3 条结构分化、玩家可直接执行的剧情行动或对话，严禁三条都困在同一个步骤里原地打转：
+  1. 推进或收尾眼下正在处理的事（拿结果、定方案或做取舍）；
+  2. 与主要角色展开实质互动（试探口风、交换筹码、私人对话或改变相处节奏；对正在回避的角色勿硬缠）；
+  3. 推进时间或切换场景/线索（换个时间点、换个地点或另辟路径）`;
+
+  return { contextBlock, rulesText };
+}
+
 export function buildAnalyzePrompt(
   body: string,
   currentChapterTitle?: string,
@@ -81,13 +122,15 @@ export function buildAnalyzePrompt(
   arc?: AnalyzeArc,
   withProtagonist = false,
   voiceMode?: StoryVoiceMode | null,
+  suggestionCtx?: AnalyzeSuggestionContext,
 ): string {
   const originChoices = originOptionsForMode(voiceMode);
   const castOriginField = originChoices.length > 0
     ? `, "origin": "${originChoices.map((o) => originBadgeLabel(o, voiceMode)).join(" / ")} / 未知"`
     : "";
+  const { contextBlock, rulesText } = buildSuggestionGuidance(suggestionCtx);
   return `你是小说版面编辑。根据下方故事正文，提取版面信息并严格输出 JSON（不要 Markdown 代码块标记，不要任何解释文字，只输出 JSON 对象本身）：
-${arc ? `\n【本卷主线】${arc.goal}${arc.antagonist ? `；关键人物/对手：${arc.antagonist}` : ""}；主线地点：${arc.place}\n` : ""}
+${arc ? `\n【本卷主线】${arc.goal}${arc.antagonist ? `；关键人物/对手：${arc.antagonist}` : ""}；主线地点：${arc.place}\n` : ""}${contextBlock}
 {
   "chapterTitle": "章节名：仅当剧情推进到新阶段（场景切换/重大事件/时间跳跃）时才更新，4-10 字古典章回体风格（如：初入宗门、山门惊变）；否则原样返回当前章节名${currentChapterTitle ? `「${currentChapterTitle}」` : "（没有则返回空字符串）"}",
   "location": "当前具体地点，一句话",
@@ -99,14 +142,14 @@ ${arc ? `\n【本卷主线】${arc.goal}${arc.antagonist ? `；关键人物/对�
   "extras": ["本段出场但没有名字的路人，如「拎保温杯的大姐」「工作人员」，最多 4 条"],
   "arcResolved": 本卷核心矛盾是否已彻底分出胜负或落定结局（true / false；仅到达某地点、暂时脱险、刚与对手照面或冲突仍悬而未决一律填 false）,${withArc ? `
   "onArc": 主角是否主动推进本卷卷纲主线、或主动与本卷关键人物/对手正面互动交锋（true / false；日常起居、帮工、闲聊、闲逛，以及避开主线与关键人物一律 false）` : ""}
-  "suggestions": ["下一步可执行的剧情行动或对话", "第二条", "第三条"]${withTitle ? `,
+  "suggestions": ["方向1：推进或收尾当前事务", "方向2：与主要角色的私人/关系向互动", "方向3：推进时间或切换新场景"]${withTitle ? `,
   "storyTitle": "故事书名：用正文呈现的故事内核起一个 4-8 字书名（如：青云问道、雾港档案），不要用「主角的冒险」这类占位名"` : ""}${withProtagonist ? `,
   "protagonist": {"identity": "主角当前身份/处境（8-22字）", "location": "主角此刻身处何地（6-18字）", "goal": "主角眼前最紧迫的目标（8-24字）"}` : ""}${includeHiddenProgress ? `,
   "hiddenProgress": "一句话概括其他主要角色（不包含主角）在幕后的各自进展——他们的行动、计划、动向；这是玩家不可见的幕后信息，正文中不得出现"` : ""}
 }
 
 要求：
-- suggestions 必须输出 3 条，是玩家可直接执行的剧情行动或对话（探索、交谈、战斗、观察、思考等）
+${rulesText}
 - 严禁元操作类选项（查看世界设定/图鉴/背景资料/角色设定等），严禁把注入的设定条目原样抄入推荐
 - tension 只看这一段本身的冲突和危险程度，不看主角有多强；赶路、翻书、打听、闲聊这种没有对立、没有危险的段落给 0～2；出现明确的阻拦、欺骗、威胁或动手才给 3～5；生死、决裂、摊牌才到 7 以上。不要因为主角身份特殊或背景宏大就抬高分数
 - cast 最多 6 个人，只写这一段真的开口或动手的人；toward 是他们这一段对主角的姿态：
@@ -129,6 +172,7 @@ export async function analyzeScene(params: {
   baseUrl: string;
   apiKey: string;
   model: string;
+  protocol?: "openai" | "anthropic" | "gemini";
   body: string;
   currentChapterTitle?: string;
   includeHiddenProgress?: boolean;
@@ -142,6 +186,8 @@ export async function analyzeScene(params: {
   withProtagonist?: boolean;
   /** 跨认知层级题材时附带出身标签识别 */
   voiceMode?: StoryVoiceMode | null;
+  /** 推荐分化语境（题材 / 套系 / 主要角色表面意愿 / 原地停滞轮数） */
+  suggestionContext?: AnalyzeSuggestionContext;
   /** 失败是否重试一次（默认 true；用主模型分析时可传 false 控制成本） */
   retry?: boolean;
   signal?: AbortSignal;
@@ -168,6 +214,7 @@ async function analyzeSceneOnce(params: {
   baseUrl: string;
   apiKey: string;
   model: string;
+  protocol?: "openai" | "anthropic" | "gemini";
   body: string;
   currentChapterTitle?: string;
   includeHiddenProgress?: boolean;
@@ -176,12 +223,14 @@ async function analyzeSceneOnce(params: {
   arc?: AnalyzeArc;
   withProtagonist?: boolean;
   voiceMode?: StoryVoiceMode | null;
+  suggestionContext?: AnalyzeSuggestionContext;
   signal?: AbortSignal;
 }): Promise<SceneAnalysisResult> {
   const {
     baseUrl,
     apiKey,
     model,
+    protocol,
     body,
     currentChapterTitle,
     includeHiddenProgress,
@@ -190,6 +239,7 @@ async function analyzeSceneOnce(params: {
     arc,
     withProtagonist,
     voiceMode,
+    suggestionContext,
     signal,
   } = params;
   // 注意：Gemini 类上游要求 messages 至少包含一条 contents（user/assistant），纯 system 会被拒 400
@@ -205,6 +255,7 @@ async function analyzeSceneOnce(params: {
         arc,
         withProtagonist ?? false,
         voiceMode ?? null,
+        suggestionContext,
       ),
     },
     { role: "user", content: "请分析上面要求中的故事文本，并严格按格式输出 JSON。" },
@@ -219,13 +270,13 @@ async function analyzeSceneOnce(params: {
   let thinkingOut = "";
   try {
     for await (const chunk of streamChat({
-      provider: { baseUrl, apiKey },
+      provider: { baseUrl, apiKey, protocol },
       model,
       messages,
       thinking: false,
       signal: controller.signal,
       // 4000：新增 tension/cast/arcResolved 后 JSON 本身也只几百 token，留余量给开思考的中转
-      params: { temperature: 0.3, max_tokens: 4000 },
+      params: { temperature: 0.35, max_tokens: 4000 },
       // 显式关闭思考：部分 Gemini 中转默认开思考，会把 3000 token 预算全用在 reasoning 上
       options: { thinkingParam: "send" },
     })) {

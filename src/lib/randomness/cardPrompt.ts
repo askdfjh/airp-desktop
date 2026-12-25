@@ -39,6 +39,8 @@ export interface StoryCardContext {
   voiceMode?: StoryVoiceMode | null;
   /** 软件分配的每个槽位出身层（索引对应 draw.cast） */
   castOrigins?: ReadonlyArray<NpcOriginLayer | undefined>;
+  /** 首幕已落地正文：若首幕已出现具名人物，合成时优先直接收编其姓名与身份到核心槽位，避免与首幕割裂 */
+  firstTurnBody?: string;
 }
 
 /** 套路词与顺从句：命中即重写 */
@@ -149,6 +151,14 @@ function buildUserPrompt(draw: SessionDraw, sketch: Sketch, context?: StoryCardC
       ? "意见不同或被请托通融时的处理方式"
       : "遇到分歧或试探时的具体做法";
 
+  const firstTurnText = context?.firstTurnBody?.trim();
+  const firstTurnBlock = firstTurnText
+    ? `\n\n【首幕已出场正文（必须对齐）】\n${firstTurnText.slice(0, 1800)}\n` +
+      "对齐要求：\n" +
+      "- 如果上述首幕正文里已经出现了有名字的登场人物（不含主角），请优先把他们直接收编进上方最匹配的 1～2 个角色槽位（特别是 1 号核心槽位），原样保留他们在首幕中已经出现的姓名与基础身份，同时把对应槽位抽到的性格基因、独立诉求、底线与拒绝方式自然融到他们身上，绝不要另起一套与首幕无关的同名或同职角色；\n" +
+      "- 其余首幕尚未登场的角色槽位，照常拟定贴合世界观的全新姓名与具体身份（不要与首幕已有角色或主角重名）。"
+    : "";
+
   const secretLine = sketch.secret
     ? `${secretPrefix}（参考方向，贴合世界观自由化用，不必照字面写死）：${sketch.secret}`
     : `${secretPrefix}（本局留白）：人物间的关系与隐情按当前世界观与开局自然生长，不必硬凑阴谋或旧账。`;
@@ -158,7 +168,7 @@ ${formatDrawBrief(draw)}
 
 ${situationHeader}
 ${sketch.worldState}
-${secretLine}${contextBlock}
+${secretLine}${contextBlock}${firstTurnBlock}
 
 【要写的角色】共 ${draw.cast.length} 个，顺序与上方【角色】1~${draw.cast.length} 号严格一致，按各自职责落成具体职业或社会身份：${originBlock}
 

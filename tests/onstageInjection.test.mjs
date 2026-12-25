@@ -41,7 +41,7 @@ test("有 cast 时用【在场人物】，旧的「角色状态」块不再出�
   const list = await buildFor("adventureBlankStyle", { history: withCast, people: PEOPLE, sessionStates: STATES });
   const hint = hintOf(list);
   assert.ok(hint, "本轮提示里应该有【在场人物】");
-  assert.match(hint, /守门弟子（中立）/);
+  assert.match(hint, /守门弟子（交流意愿：客套）/);
   assert.match(hint, /称主角为「姑娘」/);
   assert.doesNotMatch(hint, /沈砚舟/, "没出场的人不能写进来");
   assert.doesNotMatch(hint, /hard/, "不写 temper");

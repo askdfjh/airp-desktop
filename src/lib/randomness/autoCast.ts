@@ -1,8 +1,8 @@
 // 新故事开局的默认行为：主要角色在后台生成，不阻塞第一幕。
 // 未配置服务商时静默跳过；失败只记日志，不影响开局。
 
-import { chatStream } from "@/providers/openai";
-import type { CharacterCard } from "@/types";
+import { streamChat, type ApiMessage } from "@/providers";
+import type { CharacterCard, ProviderConfig } from "@/types";
 import type { CardDraft, StoryCardContext } from "./cardPrompt.ts";
 import { drawSession, type CastPackId, type RomanceWeight, type SessionDraw } from "./draw.ts";
 import { generateAndPersistCast } from "./castWiring.ts";
@@ -94,6 +94,9 @@ export interface AutoCastConnection {
   baseUrl: string;
   apiKey: string;
   model: string;
+  type?: ProviderConfig["type"];
+  protocol?: ProviderConfig["protocol"];
+  thinkingParam?: ProviderConfig["thinkingParam"];
 }
 
 export interface AutoCastResult {
@@ -159,6 +162,35 @@ export async function autoGenerateCast(params: {
   ];
   recordDraw(draw, skelTags);
 
+  const streamAdapter = async function* (
+    messages: ApiMessage[],
+    model: string,
+    baseUrl: string,
+    apiKey: string,
+    _thinkingEnabled: boolean,
+    _tools?: undefined,
+    signal?: AbortSignal,
+    reqParams?: Record<string, unknown>,
+  ): AsyncGenerator<{ content?: string }> {
+    for await (const chunk of streamChat({
+      provider: {
+        type: connection.type,
+        baseUrl,
+        apiKey,
+        protocol: connection.protocol,
+        thinkingParam: connection.thinkingParam,
+      },
+      model,
+      messages,
+      thinking: false,
+      signal,
+      params: reqParams,
+      options: { thinkingParam: connection.thinkingParam === "omit" ? "omit" : "send" },
+    })) {
+      yield { content: chunk.content };
+    }
+  };
+
   const result = await generateAndPersistCast({
     draw,
     provider: connection,
@@ -166,7 +198,7 @@ export async function autoGenerateCast(params: {
     worldBookId: params.worldBookId ?? null,
     context: params.context,
     sketch,
-    stream: chatStream,
+    stream: streamAdapter,
     signal: params.signal,
   });
 

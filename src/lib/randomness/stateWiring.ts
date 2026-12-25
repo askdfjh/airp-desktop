@@ -15,16 +15,43 @@ export interface StateRefreshProvider {
   thinkingParam?: "auto" | "send" | "omit";
 }
 
+const RATE_LIMIT_RE = /429|rate.?limit|too many|quota|限流|请求过于频繁/i;
+
+/** 单次 429 退避保护：首次命中 429 等 6 秒重试一次，再次命中则静默跳过（返回空串，绝不打断正文体验） */
+async function collectWithRateBackoff(
+  runOnce: () => Promise<string>,
+  tag: string,
+): Promise<string> {
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
+    try {
+      return await runOnce();
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      if (RATE_LIMIT_RE.test(msg)) {
+        if (attempt === 1) {
+          console.warn(`[${tag}] 命中中转限流 429，退避 6s 后重试一次`);
+          await new Promise((r) => setTimeout(r, 6000));
+          continue;
+        }
+        console.warn(`[${tag}] 重试仍命中 429，本轮静默跳过`);
+        return "";
+      }
+      throw error;
+    }
+  }
+  return "";
+}
+
 export async function refreshStatesForTurn(params: {
   sessionId: string;
   recentText: string;
   model: string;
   provider: StateRefreshProvider;
-  /** 人物表（sessions.people）：有缺心思的人时顺带补全 */
+  /** 人物表（sessions.people）：有缺心思的主要角色时顺带补全 */
   people?: PeopleState;
-  /** 可升格的泛称（3 轮里反复出现、有台词） */
+  /** 可升格的泛称（默认留空，保持主要角色来自角色池/卷纲） */
   promote?: readonly string[];
-  /** N2 第 2 节：这一段出场的人 + 最近 6 轮正文（关系提议与 quote 校验） */
+  /** 这一段出场的人 + 最近几轮正文（交流意愿与敌意评估及 quote 校验） */
   bond?: BondRequest;
   /** N2 第 4 节：议程推进（阶段 / 轮次 / 台前的人） */
   agenda?: AgendaRequest;
@@ -33,7 +60,9 @@ export async function refreshStatesForTurn(params: {
   savePeople?: (people: PeopleState) => Promise<void>;
 }): Promise<RefreshResult> {
   const states = await loadCharacterStates(params.sessionId);
-  const pendingFill = (params.people?.people ?? []).some((p) => !p.identity || !p.want || !p.refusal);
+  const pendingFill = (params.people?.people ?? []).some(
+    (p) => p.role !== "minor" && (!p.identity || !p.want || !p.refusal),
+  );
   if (
     states.length === 0 &&
     !pendingFill &&
@@ -54,23 +83,24 @@ export async function refreshStatesForTurn(params: {
     turn: params.turn,
     save: (changed) => saveCharacterStates(params.sessionId, changed),
     savePeople: params.savePeople,
-    complete: async (system, user) => {
-      let raw = "";
-      for await (const chunk of streamChat({
-        provider: params.provider,
-        model: params.model,
-        messages: [
-          { role: "system", content: system },
-          { role: "user", content: user },
-        ],
-        thinking: false,
-        params: { temperature: 0.3, max_tokens: 2400 },
-        options: { thinkingParam: params.provider.thinkingParam === "omit" ? "omit" : "send" },
-      })) {
-        raw += chunk.content;
-      }
-      return raw;
-    },
+    complete: (system, user) =>
+      collectWithRateBackoff(async () => {
+        let raw = "";
+        for await (const chunk of streamChat({
+          provider: params.provider,
+          model: params.model,
+          messages: [
+            { role: "system", content: system },
+            { role: "user", content: user },
+          ],
+          thinking: false,
+          params: { temperature: 0.25, max_tokens: 2400 },
+          options: { thinkingParam: params.provider.thinkingParam === "omit" ? "omit" : "send" },
+        })) {
+          raw += chunk.content;
+        }
+        return raw;
+      }, "state"),
   });
 }
 
@@ -92,23 +122,24 @@ export async function refreshStageForTurn(params: {
     state,
     recentText: params.recentText,
     save: (next) => saveStageState(params.sessionId, next),
-    complete: async (system, user) => {
-      let raw = "";
-      for await (const chunk of streamChat({
-        provider: params.provider,
-        model: params.model,
-        messages: [
-          { role: "system", content: system },
-          { role: "user", content: user },
-        ],
-        thinking: false,
-        params: { temperature: 0.2, max_tokens: 1200 },
-        options: { thinkingParam: params.provider.thinkingParam === "omit" ? "omit" : "send" },
-      })) {
-        raw += chunk.content;
-      }
-      return raw;
-    },
+    complete: (system, user) =>
+      collectWithRateBackoff(async () => {
+        let raw = "";
+        for await (const chunk of streamChat({
+          provider: params.provider,
+          model: params.model,
+          messages: [
+            { role: "system", content: system },
+            { role: "user", content: user },
+          ],
+          thinking: false,
+          params: { temperature: 0.2, max_tokens: 1200 },
+          options: { thinkingParam: params.provider.thinkingParam === "omit" ? "omit" : "send" },
+        })) {
+          raw += chunk.content;
+        }
+        return raw;
+      }, "stage"),
   });
   if (result.error) console.warn("[stage] 局势刷新失败:", result.error);
   return { state: result.state, changed: result.changed };

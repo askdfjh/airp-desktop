@@ -13,6 +13,14 @@ export interface PersonaGene {
   logic: string;
 }
 
+/** 按性格基因原型确定脾气档（高冷/慢热/理性 → hard 涨慢掉快；明快亲和 → easy；其余 normal） */
+export function temperForPersona(persona?: Pick<PersonaGene, "categoryIndex"> | null): "easy" | "normal" | "hard" {
+  const idx = persona?.categoryIndex;
+  if (idx === 1 || idx === 5 || idx === 7) return "hard";
+  if (idx === 6) return "easy";
+  return "normal";
+}
+
 const C1 = "外冷内热：克制隐忍与慢热守护型";
 const C2 = "从容松弛：随性自持与反差掌控型";
 const C3 = "锋芒野心：强势逐利与压迫博弈型";

@@ -154,7 +154,18 @@ export interface StoryArc {
   current?: VolumePlan;
 }
 
-export type PersonTier = "敌对" | "厌恶" | "戒备" | "中立" | "松动" | "信任" | "亲密";
+export type WillingnessTier = "回避" | "客套" | "接话" | "上心" | "主动";
+/** 人物对外档位（现在代表表面交流意愿，不代表好感或真实立场） */
+export type PersonTier = WillingnessTier;
+/** 后台隐藏敌意列（绝不展示给玩家）：无 / 戒备 / 暗中敌意（笑面虎）/ 明面敌对（一坏到底） */
+export type PersonHostility = "none" | "wary" | "hidden_hostile" | "hostile";
+/** 角色定位：main=角色池/卷纲确定的主要角色；minor=模型临场发挥的路人/配角 */
+export type PersonRole = "main" | "minor";
+
+export interface PersonEvent {
+  turn: number;
+  fact: string;
+}
 
 export interface PersonEdge {
   a: string;
@@ -196,14 +207,31 @@ export interface Person {
   redLine: string;
   refusal: string;
   temper: "easy" | "normal" | "hard";
+  /** 主要角色（角色池 / 卷纲）vs 临场发挥的配角/路人 */
+  role?: PersonRole;
+  /** 角色池槽位（love_lead / confidant / ally 等），用于优先级与开场衔接 */
+  slot?: string;
+  /** 初始交流意愿基线（0～100，默认 25 客套）；实际意愿分 = clamp(0, 100, baseWillingness + Σmods) */
+  baseWillingness?: number;
+  /** 独立隐藏敌意列（只给后台提示词与议程使用，界面绝不展示） */
+  hostility?: PersonHostility;
+  /** 跌入「回避」（<20）后的冷却结束轮次；到期后恢复标准交流意愿，但保留敌意与过往记忆 */
+  awayUntilTurn?: number;
+  /** 进入回避时的客观缘由（归来后短时注入提示，避免失忆） */
+  awayReason?: string;
+  /** 从回避状态恢复照面的轮次 */
+  returnedAtTurn?: number;
+  /** 客观过往记录（仅记事实，不做评价；用于只读角色面板展示） */
+  events?: PersonEvent[];
   agenda?: PersonAgenda;
   mods: Array<{ turn: number; delta: number; reason: string; quote: string; expireTurn?: number }>;
   lastRiseTurn: number;
   keyMoments: string[];
   /** 软件层出身与语境分层（仅跨世界/跨认知题材写入） */
   origin?: NpcOriginLayer;
-  /** P0：角色档案修改锁（防止后台补全/分析覆盖玩家改好的设定） */
+  /** @deprecated 角色面板已改为只读，保留仅作旧存档兼容 */
   locked?: Array<"identity" | "tier" | "edges">;
+  /** @deprecated 保留仅作旧存档迁移 */
   manualTier?: PersonTier;
   /** 旧 character_states 迁过来的附加字段（称呼 / 已知 / 未决，照旧注入） */
   address?: string;
@@ -215,9 +243,9 @@ export interface Person {
   complianceHits?: number;
   /** 上一次出「顺从」节拍卡的轮次（至少隔 5 轮） */
   lastComplyTurn?: number;
-  /** 已经用掉的关键事次数（跨进「信任 / 亲密」各消耗一次） */
+  /** @deprecated 旧跨档计数，保留作存档兼容 */
   crossings?: number;
-  /** 由程序从泛称即时升格进来的占位人（不算路人，载入清洗不再改记为路人） */
+  /** @deprecated 旧泛称升格标记，保留作存档兼容 */
   promoted?: boolean;
 }
 

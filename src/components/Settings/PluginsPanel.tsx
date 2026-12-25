@@ -28,13 +28,11 @@ export function PluginsPanel() {
   const setPeopleOn = useUIStore((s) => s.setPeopleOn);
   const hiddenProgressOn = useUIStore((s) => s.hiddenProgressOn);
   const setHiddenProgressOn = useUIStore((s) => s.setHiddenProgressOn);
-  const randomWorldEventOn = useUIStore((s) => s.randomWorldEventOn);
-  const setRandomWorldEventOn = useUIStore((s) => s.setRandomWorldEventOn);
   const autoCompress = useUIStore((s) => s.autoCompress);
   const setAutoCompress = useUIStore((s) => s.setAutoCompress);
   const providers = useProviderStore((s) => s.providers);
   const enabledProviders = useProviderStore((s) => s.enabledProviders);
-  // 这四个都靠场景分析的报告，格式化关掉时一起置灰
+  // 这三个都靠场景分析的报告，格式化关掉时一起置灰
   const formatOff = formatModel.mode === "off";
 
   return (
@@ -51,7 +49,7 @@ export function PluginsPanel() {
         <div className="nx-set-row">
           <span className="nx-set-row-b">
             <span className="nx-set-t">人物与关系</span>
-            <span className="nx-set-d">记录在场人物、关系变化与角色幕后议程</span>
+            <span className="nx-set-d">记录在场人物、交流意愿与角色幕后议程</span>
           </span>
           <Toggle on={peopleOn} onChange={setPeopleOn} label="人物与关系" disabled={formatOff} />
         </div>
@@ -62,14 +60,6 @@ export function PluginsPanel() {
             <span className="nx-set-d">每轮提炼配角暗中动向，作为下轮隐性参考</span>
           </span>
           <Toggle on={hiddenProgressOn} onChange={setHiddenProgressOn} label="场景暗线" disabled={formatOff} />
-        </div>
-
-        <div className="nx-set-row">
-          <span className="nx-set-row-b">
-            <span className="nx-set-t">随机世界事件</span>
-            <span className="nx-set-d">按节奏随机引入世界书或局势事件，增加变数</span>
-          </span>
-          <Toggle on={randomWorldEventOn} onChange={setRandomWorldEventOn} label="随机世界事件" disabled={formatOff} />
         </div>
 
         {formatOff && (

@@ -281,7 +281,14 @@ export function CreateModeView({ open }: { open: boolean }) {
           ? await extractCharacterForCreate({
               messages: useCreateStore.getState().messages,
               existing: savedDraft && "appearance" in savedDraft ? (savedDraft as Parameters<typeof extractCharacterForCreate>[0]["existing"]) : null,
-              provider: { model: activeModel, baseUrl: provider.baseUrl, apiKey: provider.apiKey },
+              provider: {
+                model: activeModel,
+                baseUrl: provider.baseUrl,
+                apiKey: provider.apiKey,
+                type: provider.type,
+                protocol: provider.protocol,
+                thinkingParam: provider.thinkingParam,
+              },
               signal: ac.signal,
             })
           : await extractWorld({

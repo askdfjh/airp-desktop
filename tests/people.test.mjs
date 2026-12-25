@@ -170,7 +170,7 @@ test("第 1 节：旧 character_states 迁移（stance 丢掉，称呼/已知/�
   assert.equal(shen.address, "老板");
   assert.deepEqual(shen.known, ["他在找妹妹"]);
   assert.deepEqual(shen.pending, ["婚礼还办不办"]);
-  assert.equal(tierOf(shen), "中立");
+  assert.equal(tierOf(shen), "客套");
   assert.equal("stance" in shen, false);
   // 已在人物表里的只补附加字段，心思不覆盖
   const existing = [{ ...makePerson("沈砚舟", 1), want: "找回妹妹" }];
@@ -180,26 +180,34 @@ test("第 1 节：旧 character_states 迁移（stance 丢掉，称呼/已知/�
   assert.equal(merged.people.find((p) => p.name === "沈砚舟").address, "老板");
 });
 
-test("第 1 节：档位（分数 → 档位）与手动改档", () => {
-  assert.equal(tierFromScore(0), "中立");
-  assert.equal(tierFromScore(-10), "戒备");
-  assert.equal(tierFromScore(-60), "敌对");
-  assert.equal(tierFromScore(10), "松动");
-  assert.equal(tierFromScore(60), "亲密");
+test("第 1 节：交流意愿 5 档（0～100）与旧存档平滑迁移", () => {
+  assert.equal(tierFromScore(10), "回避");
+  assert.equal(tierFromScore(25), "客套");
+  assert.equal(tierFromScore(45), "接话");
+  assert.equal(tierFromScore(65), "上心");
+  assert.equal(tierFromScore(85), "主动");
+
+  // 旧存档迁移：老的「敌对 / 信任」自动转为独立 hostility + 新交流意愿
+  const migrated = normalizePeople({
+    people: [
+      { name: "旧敌", manualTier: "敌对", mods: [{ turn: 1, delta: -70, reason: "当众决裂", quote: "滚" }] },
+      { name: "旧友", manualTier: "信任", mods: [{ turn: 2, delta: 35, reason: "雨夜同行", quote: "伞给你" }] },
+    ],
+  });
+  const enemy = migrated.people.find((p) => p.name === "旧敌");
+  const friend = migrated.people.find((p) => p.name === "旧友");
+  assert.equal(enemy.hostility, "hostile");
+  assert.equal(tierOf(enemy), "回避");
+  assert.equal(friend.hostility, "none");
+  assert.equal(tierOf(friend), "上心");
+  assert.equal(friend.events[0].fact, "雨夜同行");
+
   const base = [makePerson("沈嬷嬷", 1)];
-  const changed = setPersonTier(base, "沈嬷嬷", "信任", 8);
-  const shen = changed[0];
-  assert.equal(tierOf(shen), "信任");
-  assert.ok(shen.locked.includes("tier"));
-  assert.equal(shen.mods.at(-1).reason, "玩家调整");
-  assert.equal(shen.mods.at(-1).turn, 8);
-  // 解锁后回到按分数算
+  const changed = setPersonTier(base, "沈嬷嬷", "上心", 8);
+  assert.equal(tierOf(changed[0]), "上心");
   const unlocked = unlockPersonField(changed, "沈嬷嬷", "tier");
-  assert.equal(tierOf(unlocked[0]), "信任"); // 分数已经写进去了，档位仍是信任
+  assert.equal(tierOf(unlocked[0]), "上心");
   assert.equal(unlocked[0].locked, undefined);
-  // 手动档位不受分数限制
-  const enemy = setPersonTier([makePerson("柳三", 1)], "柳三", "敌对", 3);
-  assert.equal(tierOf(enemy[0]), "敌对");
 });
 
 test("第 1 节：解析容错 + 持久化清洗", () => {
@@ -239,7 +247,7 @@ test("泛称出场满 2 次这一轮同步升格进 people，并从 extraWatch �
   assert.equal(person.lastSeenTurn, 3);
   assert.equal(person.firstTurn, 3);
   assert.equal(person.promoted, true, "打上程序升格标记");
-  assert.equal(tierOf(person), "中立", "默认陌生档（中立，0 分）");
+  assert.equal(tierOf(person), "客套", "默认客套档（25 分）");
   assert.equal("便利店老板" in p2.extraWatch, false, "升格后应从 extraWatch 移除");
   // 升格后不算路人：载入清洗（cleanGenericPeople）不会把它改记为路人
   const kept = cleanGenericPeople(normalizePeople({ people: p2.people }));

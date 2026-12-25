@@ -36,7 +36,9 @@ import { extractInfiniteArchetypeId, extractLandedWorkTitle } from "@/lib/random
 import { recordInfiniteLandedWork } from "@/lib/randomness/infiniteWorldStore";
 import { decayBonds } from "@/lib/bond";
 import { stripOffstageLeak } from "@/lib/offstage";
-import { emptyPeople, migrateCharacterStates, normalizePeople } from "@/lib/people";
+import { emptyPeople, isMainPerson, migrateCharacterStates, normalizePeople } from "@/lib/people";
+import { hasPendingCastJob, runPendingCastSynthesis } from "@/services/startAdventure";
+import { resolveBackgroundTarget, scheduleOnRelay } from "@/services/backgroundModel";
 import { blockSend, collectTools, executeTool, getSendBlocker, modelToolsUnsupported, persistMessageWrite } from "./chat/chatTools";
 import { usePacingAndPeople } from "./chat/usePacingAndPeople";
 import { useSceneAnalysis } from "./chat/useSceneAnalysis";
@@ -72,8 +74,6 @@ export function useChat() {
   const activeSessionIdRef = useRef<string | null>(null);
   const messagesRef = useRef<Message[]>([]);
   const everLoadedRef = useRef(false);
-  // 世界事件（N3）：每轮由 lib/worldPulse 算一次，事件原文放进 ref，buildApiMessages 消费；重试复用同一条
-  const pendingWorldEventRef = useRef<{ sessionId: string; line: string } | null>(null);
   // 本轮节拍卡（叙事节奏 N1）：发送时算好一次，buildApiMessages 消费；重试复用同一张
   const pendingBeatRef = useRef<{ sessionId: string; card?: string } | null>(null);
   // 限流自动重试记账：key = 本轮最后一条用户消息 id（同一轮只自动重试一次，再失败等用户手动点）
@@ -138,6 +138,7 @@ export function useChat() {
           triggerWords: r.triggerWords ?? "[]",
           systemPrompt: r.systemPrompt,
           description: r.description,
+          mesExample: r.mesExample ?? "",
         }))))
         .catch((e) => console.error("[db] reload session cards failed:", e));
       loadCharacterStates(sid)
@@ -164,7 +165,6 @@ export function useChat() {
   const { collectScenePeople, runPacingTurn } = usePacingAndPeople({
     messagesRef,
     pendingBeatRef,
-    pendingWorldEventRef,
     stageStateRef,
     antiRepeatRef,
     activeProvider,
@@ -176,6 +176,7 @@ export function useChat() {
 
   const { analysingScene, runSceneAnalysis } = useSceneAnalysis({
     messagesRef,
+    stageStateRef,
     isCurrentSession,
     updateMessagesForSession,
     collectScenePeople,
@@ -239,6 +240,7 @@ export function useChat() {
             triggerWords: r.triggerWords ?? "[]",
             systemPrompt: r.systemPrompt,
             description: r.description,
+            mesExample: r.mesExample ?? "",
           })));
         }
       })
@@ -304,8 +306,6 @@ export function useChat() {
       const profile = sessionProfile(current, activeWorldBook?.id ?? null);
       // 底座按会话取：每个故事用自己的规则书，空白会话不注入
       const sessionBook = bookForSession(profile, worldBooks, activeWorldBook);
-      const pendingEvent = pendingWorldEventRef.current;
-      const worldEventLine = profile.baseId !== null && pendingEvent && pendingEvent.sessionId === current?.id ? pendingEvent.line : undefined;
       const pendingBeat = pendingBeatRef.current;
       const pacingHint = pendingBeat && pendingBeat.sessionId === current?.id ? pendingBeat.card : undefined;
       const antiRepeat = antiRepeatRef.current;
@@ -325,7 +325,6 @@ export function useChat() {
         people: current?.people,
         stageState: sessionStage,
         parentMessages: parentMessagesRef.current,
-        worldEventLine,
         antiRepeat,
         pacingHint,
       });
@@ -550,157 +549,6 @@ export function useChat() {
                 antiRepeatRef.current = true;
               }
             }
-            // 每 3 个用户回合（约 6 条消息）刷新一次角色状态（称呼/已知/未决），
-            // 顺带补全新出现人物的心思（N2 第 1 节），失败不影响主流程。
-            // R26：玩家本轮亲口替某人扛事时，不等 3 轮，这一轮立刻再评一次关系。
-            const userTurns = apiMessages.filter((m) => m.role === "user").length;
-            const bondDue = userTurns > 0 && userTurns % 3 === 0;
-            const lastUserMsg = [...apiMessages].reverse().find((m) => m.role === "user");
-            const playerInput = typeof lastUserMsg?.content === "string" ? lastUserMsg.content : "";
-            if (bondDue || playerInput) {
-              const ss3 = useSessionStore.getState();
-              const cur3 = ss3.sessions.find((s) => s.id === sessionId);
-              const peopleState = useUIStore.getState().peopleOn
-                ? normalizePeople(cur3?.people)
-                : emptyPeople();
-              // R26：命中关键事说法且点到人物表里的人 → 当轮加评一次
-              const keyDeed = detectKeyDeed(playerInput, peopleState.people);
-              if (bondPassDue(userTurns, keyDeed.hit)) {
-                const rounds3 = normalizePacing(cur3?.pacing, { volume: cur3?.chainIndex ?? 1 }).rounds;
-                const pacing3 = normalizePacing(cur3?.pacing, { volume: cur3?.chainIndex ?? 1 });
-                const turn3 = Math.max(1, rounds3[rounds3.length - 1]?.turn ?? 1);
-              // 升格候选：同一泛称 3 轮里反复出现、且已有台词（在 extras 里够 3 次）
-              const promote = Object.entries(peopleState.extraWatch ?? {})
-                .filter(([name, turns]) =>
-                  turns.length >= 3 &&
-                  !(peopleState.dropped ?? []).includes(name) &&
-                  !peopleState.people.some((p) => p.name === name || p.aliases.includes(name)),
-                )
-                .map(([name]) => name)
-                .slice(0, 2);
-              // N2 第 2 节：这一段出场的人（上一条场景分析的 cast）+ 最近 6 轮正文（校验 quote）
-              let bondCast: string[] = [];
-              for (let i = messagesRef.current.length - 1; i >= 0; i--) {
-                const sa = messagesRef.current[i]?.sceneAnalysis;
-                if (!sa) continue;
-                const parsed = parseSceneAnalysis(sa);
-                const whitelist = [
-                  ...peopleState.people.map((p) => p.name),
-                  ...peopleState.people.flatMap((p) => p.aliases),
-                  ...sessionCards.map((c) => c.name),
-                ];
-                bondCast = (parsed?.cast ?? [])
-                  .map((c) => (c?.name ?? "").trim())
-                  .filter((n) => n && n !== "你" && n !== "我" && n !== "主角")
-                  .filter((n) => !isGenericName(n, whitelist));
-                break;
-              }
-              // R27 第 3 条：再补「玩家输入里点名的人」和「最近 6 轮出场过的人」，合计最多 6 个
-              const seenRecently = peopleState.people
-                .filter((p) => (p.lastSeenTurn ?? 0) > 0 && turn3 - (p.lastSeenTurn ?? 0) <= 6)
-                .map((p) => p.name);
-              for (const name of [...keyDeed.names, ...seenRecently]) {
-                if (bondCast.length >= 6) break;
-                if (!bondCast.includes(name)) bondCast.push(name);
-              }
-              const bondText = [
-                ...apiMessages
-                  .filter((m) => m.role !== "system")
-                  .slice(-12)
-                  .map((m) => (typeof m.content === "string" ? m.content : "")),
-                finalContent,
-              ]
-                .filter(Boolean)
-                .join("\n");
-              // 关系自然淡化（20 / 40 轮过期）在这里顺手做掉
-              const decayed = decayBonds(peopleState, turn3);
-              if (decayed !== peopleState) {
-                useSessionStore.getState().setSessionPeople(sessionId, decayed);
-              }
-              const stateModel = activeProvider.fastModel || activeModel;
-              const stateProvider = {
-                type: activeProvider.type,
-                baseUrl: activeProvider.baseUrl,
-                apiKey: activeProvider.apiKey,
-                protocol: activeProvider.protocol,
-                thinkingParam: activeProvider.thinkingParam,
-              };
-              void refreshStatesForTurn({
-                sessionId,
-                recentText: finalContent,
-                model: stateModel,
-                provider: stateProvider,
-                people: decayed,
-                promote,
-                bond:
-                  decayed.people.length > 0 && bondCast.length > 0
-                    ? {
-                        castNames: bondCast,
-                        text: bondText,
-                        turn: turn3,
-                        focus: keyDeed.hit ? { names: keyDeed.names, deed: keyDeed.deed } : undefined,
-                      }
-                    : undefined,
-                // N2 第 4 节：议程推进（程序控节奏，模型只给一句动向）；扛事加评的那一轮不推进议程
-                agenda:
-                  bondDue && decayed.people.length > 0 && useUIStore.getState().peopleOn
-                    ? {
-                        phase: pacing3.phase,
-                        turn: turn3,
-                        castNames: bondCast,
-                        castPack: stageStateRef.current ? resolveStatePack(stageStateRef.current) : undefined,
-                      }
-                    : undefined,
-                turn: turn3,
-                savePeople: async (nextPeople) => {
-                  useSessionStore.getState().setSessionPeople(sessionId, nextPeople);
-                },
-              })
-                .then((refreshed) => {
-                  if (!isCurrentSession(sessionId)) return;
-                  if (refreshed.filled?.length) {
-                    console.log(`[people] 补全心思：${refreshed.filled.join("、")}`);
-                  }
-                  if (refreshed.promoted?.length) {
-                    console.log(`[people] 泛称升格：${refreshed.promoted.join("、")}`);
-                  }
-                  if (refreshed.bonds?.accepted.length) {
-                    console.log(
-                      `[bond] 收：${refreshed.bonds.accepted
-                        .map((b) => `${b.name} ${b.delta > 0 ? "+" : ""}${b.delta}（${b.reason}）`)
-                        .join("；")}`,
-                    );
-                  }
-                  if (refreshed.bonds?.rejected.length) {
-                    console.log(
-                      `[bond] 拒：${refreshed.bonds.rejected
-                        .map((b) => `${b.name}${b.delta > 0 ? "+" : ""}${b.delta}（${b.why}）`)
-                        .join("；")}`,
-                    );
-                  }
-                  if (refreshed.changed.length === 0) return;
-                  setSessionStates((prev) => {
-                    const map = new Map(prev.map((s) => [s.cardId, s]));
-                    for (const s of refreshed.changed) map.set(s.cardId, s);
-                    return [...map.values()];
-                  });
-                })
-                .catch((e) => console.error("[state] refresh failed:", e));
-              // 同一节奏刷新舞台局势（资源/压力/筹码）：没有局势的会话直接返回 null
-              if (bondDue) void refreshStageForTurn({
-                sessionId,
-                recentText: finalContent,
-                model: stateModel,
-                provider: stateProvider,
-              })
-                .then((res) => {
-                  if (!res.changed || !res.state || !isCurrentSession(sessionId)) return;
-                  stageStateRef.current = res.state;
-                  setSessionStage(res.state);
-                })
-                .catch((e) => console.error("[stage] refresh failed:", e));
-              }
-            }
             // token 消耗估算（估算制：↑输入=apiMessages 文本，↓输出=正文+思考）
             const inputTokens = apiMessages.reduce(
               (t, m) => t + estimateTokens(typeof m.content === "string" ? m.content : JSON.stringify(m.content ?? "")),
@@ -732,9 +580,177 @@ export function useChat() {
                 }
               }
             }
-            // 格式分析（独立请求）：正文完成后生成章节名/场景信息/对话推荐（冒险会话或空白格式会话、未中断）
-            if (profile.format && !signal.aborted && finalContent.trim()) {
-              void runSceneAnalysis(sessionId, placeholderMsg.id, finalContent);
+            // 正文完成后的异步后台链路：
+            // 1. 首幕若有待合成角色池，先收编首幕人物并合成主要角色，再出首轮场景分析与对话推荐；
+            // 2. 常规轮次先跑场景分析（让推荐尽快显示并拿下本轮最新 cast），再错峰刷新交流意愿 / 敌意 / 议程 / 局势，避免并发打爆中转 429。
+            if (!signal.aborted && finalContent.trim()) {
+              const userTurns = apiMessages.filter((m) => m.role === "user").length;
+              const lastUserMsg = [...apiMessages].reverse().find((m) => m.role === "user");
+              const playerInput = typeof lastUserMsg?.content === "string" ? lastUserMsg.content : "";
+              const pendingCast = hasPendingCastJob(sessionId);
+
+              void (async () => {
+                if (profile.format) {
+                  await runSceneAnalysis(sessionId, placeholderMsg.id, finalContent, {
+                    beforeAnalyze: pendingCast
+                      ? async () => {
+                          await runPendingCastSynthesis(sessionId, finalContent);
+                        }
+                      : undefined,
+                  });
+                } else if (pendingCast) {
+                  await runPendingCastSynthesis(sessionId, finalContent);
+                }
+
+                if (!isCurrentSession(sessionId)) return;
+                const ss3 = useSessionStore.getState();
+                const cur3 = ss3.sessions.find((s) => s.id === sessionId);
+                const peopleState = useUIStore.getState().peopleOn
+                  ? normalizePeople(cur3?.people)
+                  : emptyPeople();
+                const keyDeed = detectKeyDeed(playerInput, peopleState.people);
+                const bondDue = userTurns > 0 && userTurns % 2 === 0;
+                if (!bondPassDue(userTurns, keyDeed.hit)) return;
+
+                const pacing3 = normalizePacing(cur3?.pacing, { volume: cur3?.chainIndex ?? 1 });
+                const rounds3 = pacing3.rounds;
+                const turn3 = Math.max(1, rounds3[rounds3.length - 1]?.turn ?? 1);
+
+                // 取刚回来的最新场景分析 cast（保证本轮刚出场的角色能立刻参与交流意愿评估）
+                let bondCast: string[] = [];
+                for (let i = messagesRef.current.length - 1; i >= 0; i--) {
+                  const sa = messagesRef.current[i]?.sceneAnalysis;
+                  if (!sa) continue;
+                  const parsed = parseSceneAnalysis(sa);
+                  const whitelist = [
+                    ...peopleState.people.map((p) => p.name),
+                    ...peopleState.people.flatMap((p) => p.aliases),
+                    ...sessionCards.map((c) => c.name),
+                  ];
+                  bondCast = (parsed?.cast ?? [])
+                    .map((c) => (c?.name ?? "").trim())
+                    .filter((n) => n && n !== "你" && n !== "我" && n !== "主角")
+                    .filter((n) => !isGenericName(n, whitelist));
+                  break;
+                }
+                // 优先覆盖主要角色：补「玩家点名的人」和「最近 6 轮出场的主要角色」，合计最多 6 个
+                const seenMainRecently = peopleState.people
+                  .filter((p) => isMainPerson(p) && (p.lastSeenTurn ?? 0) > 0 && turn3 - (p.lastSeenTurn ?? 0) <= 6)
+                  .map((p) => p.name);
+                for (const name of [...keyDeed.names, ...seenMainRecently]) {
+                  if (bondCast.length >= 6) break;
+                  if (!bondCast.includes(name)) bondCast.push(name);
+                }
+                const bondText = [
+                  ...apiMessages
+                    .filter((m) => m.role !== "system")
+                    .slice(-10)
+                    .map((m) => (typeof m.content === "string" ? m.content : "")),
+                  finalContent,
+                ]
+                  .filter(Boolean)
+                  .join("\n");
+
+                const decayed = decayBonds(peopleState, turn3);
+                if (decayed !== peopleState) {
+                  useSessionStore.getState().setSessionPeople(sessionId, decayed);
+                }
+
+                const stateTarget = resolveBackgroundTarget("state");
+                const stateModel = stateTarget?.model || activeProvider.fastModel || activeModel;
+                const targetProvider = stateTarget?.provider ?? activeProvider;
+                const stateProvider = {
+                  type: targetProvider.type,
+                  baseUrl: targetProvider.baseUrl,
+                  apiKey: targetProvider.apiKey,
+                  protocol: targetProvider.protocol,
+                  thinkingParam: targetProvider.thinkingParam,
+                };
+
+                try {
+                  const refreshed = await scheduleOnRelay(stateProvider.baseUrl, () =>
+                    refreshStatesForTurn({
+                      sessionId,
+                      recentText: finalContent,
+                      model: stateModel,
+                      provider: stateProvider,
+                      people: decayed,
+                      promote: [],
+                      bond:
+                        decayed.people.length > 0 && bondCast.length > 0
+                          ? {
+                              castNames: bondCast,
+                              text: bondText,
+                              turn: turn3,
+                              focus: keyDeed.hit ? { names: keyDeed.names, deed: keyDeed.deed } : undefined,
+                            }
+                          : undefined,
+                      agenda:
+                        bondDue && decayed.people.length > 0 && useUIStore.getState().peopleOn
+                          ? {
+                              phase: pacing3.phase,
+                              turn: turn3,
+                              castNames: bondCast,
+                              rivals: cur3?.storyArc?.current?.antagonist?.name
+                                ? [cur3.storyArc.current.antagonist.name]
+                                : undefined,
+                              castPack: stageStateRef.current ? resolveStatePack(stageStateRef.current) : undefined,
+                            }
+                          : undefined,
+                      turn: turn3,
+                      savePeople: async (nextPeople) => {
+                        useSessionStore.getState().setSessionPeople(sessionId, nextPeople);
+                      },
+                    }),
+                  );
+                  if (!isCurrentSession(sessionId)) return;
+                  if (refreshed.filled?.length) {
+                    console.log(`[people] 补全心思：${refreshed.filled.join("、")}`);
+                  }
+                  if (refreshed.bonds?.accepted.length) {
+                    console.log(
+                      `[bond] 收：${refreshed.bonds.accepted
+                        .map((b) => `${b.name} ${b.delta > 0 ? "+" : ""}${b.delta}（${b.reason}）`)
+                        .join("；")}`,
+                    );
+                  }
+                  if (refreshed.bonds?.rejected.length) {
+                    console.log(
+                      `[bond] 拒：${refreshed.bonds.rejected
+                        .map((b) => `${b.name}${b.delta > 0 ? "+" : ""}${b.delta}（${b.why}）`)
+                        .join("；")}`,
+                    );
+                  }
+                  if (refreshed.changed.length > 0) {
+                    setSessionStates((prev) => {
+                      const map = new Map(prev.map((s) => [s.cardId, s]));
+                      for (const s of refreshed.changed) map.set(s.cardId, s);
+                      return [...map.values()];
+                    });
+                  }
+                } catch (e) {
+                  console.error("[state] refresh failed:", e);
+                }
+
+                if (bondDue && isCurrentSession(sessionId)) {
+                  try {
+                    const res = await scheduleOnRelay(stateProvider.baseUrl, () =>
+                      refreshStageForTurn({
+                        sessionId,
+                        recentText: finalContent,
+                        model: stateModel,
+                        provider: stateProvider,
+                      }),
+                    );
+                    if (res.changed && res.state && isCurrentSession(sessionId)) {
+                      stageStateRef.current = res.state;
+                      setSessionStage(res.state);
+                    }
+                  } catch (e) {
+                    console.error("[stage] refresh failed:", e);
+                  }
+                }
+              })();
             }
             resolve({ content: finalContent, thinking: finalThinking, messageId: placeholderMsg.id });
           } catch (err: unknown) {
@@ -996,8 +1012,6 @@ export function useChat() {
         return;
       }
 
-      // 世界事件（N3）：由叙事节奏那一轮一起算（lib/worldPulse），这里只清掉上一轮的残留
-      pendingWorldEventRef.current = null;
       if (!opts?.opening) runPacingTurn(sessionId);
       else pendingBeatRef.current = null;
 

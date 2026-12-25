@@ -43,10 +43,10 @@ export function detectKeyDeed(input: string, people: readonly Person[]): KeyDeed
 }
 
 /**
- * 这一轮要不要发关系请求：每 3 个用户轮一次（原有节奏），
- * 或者本轮命中了「主角替人扛事」（R26 当轮评估，不等 3 轮）。
+ * 这一轮要不要发关系与状态刷新请求：每 2 个用户轮一次，
+ * 或者本轮命中了「主角替人扛事」（当轮立即评估）。
  */
 export function bondPassDue(userTurns: number, keyDeedHit: boolean): boolean {
-  if (userTurns > 0 && userTurns % 3 === 0) return true;
+  if (userTurns > 0 && userTurns % 2 === 0) return true;
   return keyDeedHit;
 }

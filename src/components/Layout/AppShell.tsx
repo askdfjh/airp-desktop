@@ -27,7 +27,6 @@ import { Bookshelf } from "@/components/Home/Bookshelf";
 import { QuickStart } from "@/components/Home/QuickStart";
 import { Library as LibraryView } from "@/components/Library/Library";
 import { SimpleSettings } from "@/components/Settings/SimpleSettings";
-import { ModeIntroSheet } from "@/components/Settings/ModeIntroSheet";
 import { ContextMenuHost } from "@/components/Layout/ContextMenu";
 import { installContextMenuGuard } from "@/lib/contextMenu";
 import { flushSync } from "react-dom";
@@ -66,7 +65,6 @@ export function AppShell() {
   const setWebSearchOn = useUIStore((s) => s.setWebSearchOn);
   const setMcpActive = useUIStore((s) => s.setMcpActive);
   const createMode = useUIStore((s) => s.createMode);
-  const showModeIntro = useUIStore((s) => s.showModeIntro);
   const readerFont = useUIStore((s) => s.readerFont);
   const uiToast = useUIStore((s) => s.toast);
   const uiToastId = useUIStore((s) => s.toastId);
@@ -81,7 +79,8 @@ export function AppShell() {
   const sessions = useSessionStore((s) => s.sessions);
   const favorites = useSessionStore((s) => s.favorites);
   const loadTemplates = useTemplateStore((s) => s.loadFromDb);
-  const loadCharacters = useCharacterStore((s) => s.loadFromDb);
+  const loadCharacterCards = useCharacterStore((s) => s.loadFromDb);
+  const loadCharacters = useCharacterStore((s) => s.loadCharactersFromDb);
   const loadMcps = useMcpStore((s) => s.loadFromDb);
   const loadWorldRules = useWorldStore((s) => s.loadFromDb);
   const loadTrashFromDb = useSessionStore((s) => s.loadTrashFromDb);
@@ -148,6 +147,7 @@ export function AppShell() {
         const tasks: Array<[string, () => Promise<unknown>]> = [
           ["sessions", () => loadFromDb()],
           ["templates", () => loadTemplates()],
+          ["characterCards", () => loadCharacterCards()],
           ["characters", () => loadCharacters()],
           ["mcp", () => loadMcps()],
           ["worldRules", () => loadWorldRules()],
@@ -208,7 +208,7 @@ export function AppShell() {
         setDbReady(false);
       }
     })();
-  }, [loadFromDb, loadTemplates, loadCharacters, loadMcps, loadWorldRules, loadTrashFromDb, clearExpiredTrash, loadCardTrash, clearCardTrash, loadWorldTrash, clearWorldTrash, setMcpActive, setWebSearchOn]);
+  }, [loadFromDb, loadTemplates, loadCharacterCards, loadCharacters, loadMcps, loadWorldRules, loadTrashFromDb, clearExpiredTrash, loadCardTrash, clearCardTrash, loadWorldTrash, clearWorldTrash, setMcpActive, setWebSearchOn]);
 
   useEffect(() => {
     const currentTheme = effectiveTheme();
@@ -252,10 +252,6 @@ export function AppShell() {
       }
       if (s.createMode) {
         s.setCreateMode(null);
-        return true;
-      }
-      if (s.showModeIntro) {
-        s.setShowModeIntro(false);
         return true;
       }
       if (showExitConfirm) {
@@ -587,7 +583,6 @@ export function AppShell() {
         <Toast open={!!uiToast} toastKey={uiToastId} className="nx-globaltoast" role="status">{uiToast ?? ""}</Toast>
       </main>
 
-      <ModeIntroSheet open={showModeIntro && !settingsOpen} />
       <ConfirmDialog
         open={showExitConfirm}
         title="退出应用"

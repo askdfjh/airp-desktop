@@ -6,7 +6,7 @@ import { streamChat } from "@/providers";
 import { useSessionStore } from "@/stores/sessionStore";
 import { useProviderStore } from "@/stores/providerStore";
 import { useWorldStore } from "@/stores/worldStore";
-import { makePerson, normalizePeople, tierOf } from "@/lib/people";
+import { hostilityLabel, isMainPerson, makePerson, normalizePeople, tierOf } from "@/lib/people";
 import { normalizePacing, tensionBaseline } from "@/lib/pacing";
 import { bookForSession, sessionProfile } from "@/lib/sessionProfile";
 import { loadSessionCharacterCards, loadStageState } from "@/lib/db";
@@ -184,7 +184,7 @@ export interface PlanPromptInput {
   /** 当前规则书大框架摘要 */
   worldSummary?: string;
   /** 已有主要角色（人物表 + 合成/提取角色卡） */
-  existingPeople?: Array<{ name: string; identity?: string; want?: string; tier?: string }>;
+  existingPeople?: Array<{ name: string; identity?: string; want?: string; tier?: string; hostility?: string }>;
   /** 主角名（不可写进 newPeople 或 antagonist） */
   protagonistName?: string;
   /** 当前舞台氛围/处境/局势摘要 */
@@ -276,7 +276,12 @@ export function buildVolumePlanPrompt(input: PlanPromptInput): { system: string;
     input.existingPeople && input.existingPeople.length > 0
       ? `【已有主要角色】\n${input.existingPeople
           .map((p) => {
-            const parts = [p.identity, p.tier ? `关系=${p.tier}` : "", p.want ? `目标=${p.want}` : ""].filter(Boolean);
+            const parts = [
+              p.identity,
+              p.tier ? `交流意愿=${p.tier}` : "",
+              p.hostility ? `真实立场=${p.hostility}` : "",
+              p.want ? `目标=${p.want}` : "",
+            ].filter(Boolean);
             return `- ${p.name}${parts.length > 0 ? `（${parts.join("；")}）` : ""}`;
           })
           .join("\n")}`
@@ -336,16 +341,24 @@ export function mergePlanPeople(
   const next = state.people.map((p) => ({ ...p }));
   const ensure = (name: string, role: string) => {
     const found = next.find((p) => p.name === name);
-    if (found) return found;
-    const person = makePerson(name, 0, { identity: role });
+    if (found) {
+      found.role = "main";
+      if (!found.identity && role) found.identity = role;
+      return found;
+    }
+    const person = makePerson(name, 0, { identity: role, role: "main" });
     next.push(person);
     return person;
   };
   for (const np of plan.newPeople) ensure(np.name, np.role);
   // 情感/日常允许无固定对手（antagonist.name 为空），绝不塞入空名占位人物
   if (plan.antagonist.name) {
-    const fallbackRole = isRelaxedAntagonistPack(castPack) ? "本卷关键人物" : "本卷对手";
+    const relaxed = isRelaxedAntagonistPack(castPack);
+    const fallbackRole = relaxed ? "本卷关键人物" : "本卷对手";
     const focal = ensure(plan.antagonist.name, fallbackRole);
+    if (!relaxed && (!focal.hostility || focal.hostility === "none" || focal.hostility === "wary")) {
+      focal.hostility = "hostile";
+    }
     const steps = plan.antagonist.steps.length > 0 ? plan.antagonist.steps : agendaStepsForPack(castPack);
     focal.agenda = {
       goal: plan.antagonist.goal || focal.want || (castPack === "romance" ? "理清眼下的关系" : "推进眼前的打算"),
@@ -415,12 +428,14 @@ export async function requestVolumePlan(
   }
   const peopleState = normalizePeople(session.people);
   const existingPeople: NonNullable<PlanPromptInput["existingPeople"]> = peopleState.people
+    .filter((p) => isMainPerson(p))
     .slice(0, 8)
     .map((p) => ({
       name: p.name,
       identity: p.identity || undefined,
       want: p.want || undefined,
       tier: tierOf(p),
+      hostility: hostilityLabel(p.hostility) || undefined,
     }));
   try {
     const cards = await loadSessionCharacterCards(sessionId);

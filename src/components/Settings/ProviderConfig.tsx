@@ -34,7 +34,7 @@ const NAV_ITEMS: { key: NavKey; icon: React.ComponentType<{ size?: number }>; la
   { key: "models", icon: NarraModel, label: "模型服务" },
   { key: "character", icon: NarraCharacter, label: "角色" },
   { key: "world", icon: NarraWorld, label: "规则书" },
-  { key: "generation", icon: NarraAppearance, label: "输出" },
+  { key: "generation", icon: NarraAppearance, label: "文风与输出" },
   { key: "tools", icon: NarraTools, label: "外部工具" },
   { key: "plugins", icon: NarraMcp, label: "插件" },
   { key: "data", icon: NarraData, label: "数据" },

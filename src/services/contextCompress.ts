@@ -1,13 +1,14 @@
 import type { Message, ProviderType, Session, SessionEntry, StoryArcVolume } from "@/types";
 import { streamChat } from "@/providers";
-import { loadMessages, hardDeleteSession, copyCharacterStates } from "@/lib/db";
+import { loadMessages, hardDeleteSession, copyCharacterStates, loadSessionCharacterCards } from "@/lib/db";
 import { bookForSession, sessionProfile } from "@/lib/sessionProfile";
-import { extractCharacters, saveExtractedCharacters, estimateTokens, type ExtractedCharacterInfo } from "@/lib/characterExtract";
+import { extractCharacters, saveExtractedCharacters, estimateTokens, type ExistingCharacterBrief, type ExtractedCharacterInfo } from "@/lib/characterExtract";
 import { extractSessionEntries, mergeSessionEntries } from "@/lib/sessionEntryExtract";
 import { useProviderStore } from "@/stores/providerStore";
 import { useSessionStore, ensureSessionHydrated } from "@/stores/sessionStore";
 import { useUIStore, surfaceAiBlocker, type CompressHintKind } from "@/stores/uiStore";
 import { useWorldStore } from "@/stores/worldStore";
+import { useCharacterStore } from "@/stores/characterStore";
 import { normalizePacing, volumeBudget, volumeProgress } from "@/lib/pacing";
 import { appendVolume, parseArchiveWithVolume } from "@/lib/storyArc";
 import { requestVolumePlan } from "./volumePlan";
@@ -336,18 +337,58 @@ export async function compressSession(ctx: CompressContext): Promise<CompressRes
   }
 
   // 第 1 步：提取主要 NPC（底座空白就跳过：不提取角色、不关联规则书）
-  // N4b/B2：人物表里已有的名字进豁免名单——提取时路人规则不把这些真名当路人
-  const whitelist = (session.people?.people ?? []).flatMap((p) => [p.name, ...p.aliases]);
+  // N4b/B2：人物表与已绑卡的名字进豁免名单——提取时路人规则不把这些真名当路人；
+  // 同时汇总已知主要角色与前卷已绑定卡片摘要，供增量蒸馏、防拆名与合成卡保护。
+  const peopleList = session.people?.people ?? [];
+  let fullWhitelist = peopleList.flatMap((p) => [p.name, ...p.aliases]);
+  const synthesizedNames: string[] = [];
   let chars: ExtractedCharacterInfo[] = [];
   const baseId = sessionProfile(session, null).baseId;
   if (baseId !== null) {
     onStage?.("extracting");
     try {
+      const profileMap = new Map<string, ExistingCharacterBrief>();
+      for (const p of peopleList) {
+        if (!p.name) continue;
+        const bits = [p.identity, p.want ? `想要：${p.want}` : "", p.redLine ? `底线：${p.redLine}` : ""].filter(Boolean);
+        profileMap.set(p.name, {
+          name: p.name,
+          aliases: p.aliases,
+          summary: bits.join("；"),
+        });
+      }
+      try {
+        const boundCards = await loadSessionCharacterCards(session.id);
+        for (const c of boundCards) {
+          if (!c.name) continue;
+          let triggers: string[] = [];
+          try {
+            const parsed = JSON.parse(c.triggerWords || "[]");
+            if (Array.isArray(parsed)) triggers = parsed.filter((x): x is string => typeof x === "string" && x !== c.name);
+          } catch {}
+          if (c.origin === "synthesized") {
+            synthesizedNames.push(c.name, ...triggers);
+          }
+          const prev = profileMap.get(c.name);
+          const cardSummary = (c.description || c.systemPrompt || "").replace(/\s+/g, " ").trim().slice(0, 90);
+          profileMap.set(c.name, {
+            name: c.name,
+            aliases: [...new Set([...(prev?.aliases ?? []), ...triggers])],
+            summary: prev?.summary || cardSummary,
+            origin: c.origin === "synthesized" || c.origin === "extracted" ? c.origin : null,
+          });
+        }
+      } catch {
+        // 单测或离线环境无 DB 时降级只用人物表摘要
+      }
+      const existingProfiles = [...profileMap.values()];
+      fullWhitelist = [...new Set([...fullWhitelist, ...existingProfiles.flatMap((p) => [p.name, ...(p.aliases ?? [])])])];
       chars = await extractCharacters({
         messages: effectiveWindow,
         playerCharacterName: ctx.playerCharacterName,
         worldBookName: ctx.worldBookName,
-        whitelist,
+        whitelist: fullWhitelist,
+        existingProfiles,
         provider,
         signal,
       });
@@ -401,8 +442,8 @@ export async function compressSession(ctx: CompressContext): Promise<CompressRes
   }
 
   // 第 3 步：原卷关键词索引（索引里的 messageId 属于原卷，因此必须回写到原卷 session 上，
-  // 续集读取 parent.contextIndex 时才能与 parentMessages 对上号；同时纳入人物表已有姓名/别名防提取漏人）
-  const contextIndex = buildContextIndex(chars, effectiveWindow, whitelist);
+  // 续集读取 parent.contextIndex 时才能与 parentMessages 对上号；同时纳入人物表与绑卡姓名/别名防漏人）
+  const contextIndex = buildContextIndex(chars, effectiveWindow, fullWhitelist);
 
   // 第 4 步：创建续集会话（复制基线卡 + 继承临时条目）+ 在续集上保存提取 + 锁定原会话（原子：失败回滚）
   // 用户已停止时不要创建续集（否则会留下永远打不开的空续集）
@@ -419,11 +460,11 @@ export async function compressSession(ctx: CompressContext): Promise<CompressRes
     const charactersSaved = chars.length > 0
       ? await saveExtractedCharacters(chars, continuationId, ctx.worldBookId)
       : 0;
-    // N4b/B2 + R44：提取卡的心思并进续集人物表（同名/别名合并、非空覆盖、空值不覆盖、identity 不动）
+    // N4b/B2 + R44：提取卡的心思并进续集人物表（合成卡只补空不覆写，普通角色非空更新、空值不覆盖）
     if (chars.length > 0) {
       const cont = useSessionStore.getState().sessions.find((s) => s.id === continuationId);
       if (cont?.people) {
-        const merged = applyCardThoughts(cont.people, chars, { volume: volumeNo });
+        const merged = applyCardThoughts(cont.people, chars, { volume: volumeNo, protectedNames: synthesizedNames });
         if (merged.filled.length > 0) {
           ss.setSessionPeople(continuationId, merged.state);
           console.log("[compress] 提取卡更新心思：", merged.filled.join("、"));
@@ -439,6 +480,12 @@ export async function compressSession(ctx: CompressContext): Promise<CompressRes
         console.warn("[compress] copy character states failed:", e);
       }
     }
+    // 关键同步：createContinuationSession 已先切到 continuationId，这里补发事件通知 useChat 热重载
+    // 刚写好的提取卡与迁移后的角色状态，避免续集第 1 轮（forceAll）拿到竞态前的旧缓存；并刷新角色库 store。
+    if (typeof globalThis.dispatchEvent === "function" && typeof CustomEvent === "function") {
+      globalThis.dispatchEvent(new CustomEvent("narra:cast-updated", { detail: { sessionId: continuationId } }));
+    }
+    void useCharacterStore.getState().loadFromDb().catch(() => {});
     await ss.lockSession(session.id);
     // 全部写库步骤成功后再回写原卷（补档案快照 + 记录摘要断点 + 原卷关键词索引）
     await ss.backfillSourceArchive(session.id, archive, effectiveWindow[effectiveWindow.length - 1]?.id, contextIndex);

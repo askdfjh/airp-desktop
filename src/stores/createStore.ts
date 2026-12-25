@@ -11,10 +11,17 @@ export interface CharacterDraft {
   description: string;
   appearance: string;
   personality: string;
+  triggers?: string;
   speechStyle: string;
   background: string;
+  flaws?: string;
+  abilities?: string;
   relationships: string;
   goals: string;
+  redLine?: string;
+  refusal?: string;
+  quotes?: string;
+  corrections?: string;
   triggerWords: string[];
 }
 

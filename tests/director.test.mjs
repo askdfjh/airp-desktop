@@ -58,20 +58,28 @@ test("人物过多：连续两轮各新增 >1 人时先不加人", () => {
   assert.equal(r2.reason, "人物过多");
 });
 
-test("原地打转：连续 4 轮地点没变且被判复读时才让时间跳一下", () => {
-  const s = {
+test("原地打转：常规题材连续 3 轮同场景即可推进，2 轮+复读或情感题材 2 轮即可破局", () => {
+  const s2 = {
     ...defaultPacing(1),
     phase: "rise",
     phaseStartTurn: 1,
     tensions: [4, 4],
-    stuckRounds: 4,
-    recentLocations: ["坊市", "坊市", "坊市", "坊市"],
+    stuckRounds: 2,
+    recentLocations: ["坊市", "坊市", "坊市"],
   };
-  const without = beginTurn(s, { p: 0.3, turn: 10, budget: 24_000 });
-  assert.equal(without.reason, "合适");
-  const hit = beginTurn(s, { p: 0.3, turn: 10, budget: 24_000, antiRepeat: true });
-  assert.equal(hit.reason, "原地打转");
-  assert.match(hit.card, /时间往后跳/);
+  assert.equal(beginTurn(s2, { p: 0.3, turn: 10, budget: 24_000 }).reason, "合适");
+  const hitRepeat = beginTurn(s2, { p: 0.3, turn: 10, budget: 24_000, antiRepeat: true });
+  assert.equal(hitRepeat.reason, "原地打转");
+  assert.match(hitRepeat.card, /时间往后跳/);
+
+  const hitRomance = beginTurn(s2, { p: 0.3, turn: 10, budget: 24_000, castPack: "romance", castNames: ["沈砚"] });
+  assert.equal(hitRomance.reason, "原地打转");
+  assert.match(hitRomance.card, /收个尾/);
+
+  const s3 = { ...s2, stuckRounds: 3 };
+  const hit3 = beginTurn(s3, { p: 0.3, turn: 10, budget: 24_000 });
+  assert.equal(hit3.reason, "原地打转");
+  assert.match(hit3.card, /时间往后跳/);
 });
 
 test("太平淡：实际 ≤ 目标−2 时平淡计数 +1，N1 不出事件也不给卡", () => {

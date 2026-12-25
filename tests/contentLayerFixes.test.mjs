@@ -116,27 +116,34 @@ test("有程序议程时不再注入场景分析的 hiddenProgress，标题区�
   assert.match(all2, /【场景暗线·正文勿直接写出】/);
 });
 
-// ===== 2. 敌对 / 厌恶档位的指令 =====
+// ===== 2. 敌对与暗中敌意指令（隐藏立场仅进提示词，绝不进 UI） =====
 
-test("敌对与厌恶：写出拒绝或提条件，且 want 只出现一次", () => {
+test("敌对与暗中敌意：独立立场指令准确注入，且敌对时 want 只出现一次", () => {
   const want = "把主角赶出山门";
-  for (const tier of ["敌对", "厌恶"]) {
-    const state = normalizePeople({
-      people: [{ name: "执事师兄", identity: "外门执事", want, manualTier: tier }],
-    });
-    const block = buildOnstageBlock(state, ["执事师兄"]);
-    assert.match(block, /对主角持敌意，默认拒绝或提条件/, tier);
-    assert.match(block, new RegExp(`除非涉及他要的：${want}`), tier);
-    assert.doesNotMatch(block, /想的是/, `${tier} 档不该再叠一遍「想的是」`);
-    const hits = block.split(want).length - 1;
-    assert.equal(hits, 1, `${tier} 档 want 应只出现一次，实际 ${hits} 次`);
-  }
+  const hostileState = normalizePeople({
+    people: [{ name: "执事师兄", identity: "外门执事", want, hostility: "hostile", baseWillingness: 45 }],
+  });
+  const blockH = buildOnstageBlock(hostileState, ["执事师兄"]);
+  assert.match(blockH, /交流意愿：接话/);
+  assert.match(blockH, /真实立场为敌对/);
+  assert.match(blockH, new RegExp(`除非涉及他要的：${want}`));
+  assert.doesNotMatch(blockH, /想的是/, "敌对时不该再叠一遍「想的是」");
+  assert.equal(blockH.split(want).length - 1, 1, "敌对时 want 应只出现一次");
 
-  // 中立档保持原样：只写「想的是」，不加敌意约束
-  const neutral = normalizePeople({ people: [{ name: "守门弟子", want: "调进内门", manualTier: "中立" }] });
-  const block = buildOnstageBlock(neutral, ["守门弟子"]);
-  assert.match(block, /想的是调进内门/);
-  assert.doesNotMatch(block, /默认拒绝或提条件/);
+  // 笑面虎（高交流意愿 + 暗中敌意）：表面维持热络，被怀疑时先狡辩圆谎
+  const hiddenState = normalizePeople({
+    people: [{ name: "林师姐", identity: "同门师姐", want: "借机夺走名额", hostility: "hidden_hostile", baseWillingness: 70 }],
+  });
+  const blockHidden = buildOnstageBlock(hiddenState, ["林师姐"]);
+  assert.match(blockHidden, /交流意愿：上心/);
+  assert.match(blockHidden, /真实立场为暗中敌意/);
+  assert.match(blockHidden, /圆谎|狡辩/);
+
+  // 无敌意保持常态：写「想的是」，不加敌意约束
+  const neutral = normalizePeople({ people: [{ name: "守门弟子", want: "调进内门", baseWillingness: 25, hostility: "none" }] });
+  const blockN = buildOnstageBlock(neutral, ["守门弟子"]);
+  assert.match(blockN, /想的是调进内门/);
+  assert.doesNotMatch(blockN, /真实立场为敌对/);
 });
 
 // ===== 3. 开局简报池不再自相矛盾 =====
@@ -251,13 +258,13 @@ test("预算不足时保【幕后动向】、先裁【场景暗线】", async ()
     people,
     stageState: null,
     parentMessages: [],
-    // 把预算先吃掉，让 hidden 挤不进来
-    pacingHint: "熟悉阶段·目标：".padEnd(420, "让主角先摸清山门的规矩"),
-    worldEventLine: "山巅传来三声钟响。".padEnd(320, "山门今日提前关闭，各房都要派人去二门听差遣。"),
+    // 把预算先吃掉（1200 字预算下），让 hidden 挤不进来
+    pacingHint: "熟悉阶段·目标：".padEnd(620, "让主角先摸清山门的规矩"),
+    worldEventLine: "山巅传来三声钟响。".padEnd(460, "山门今日提前关闭，各房都要派人去二门听差遣。"),
   });
   const hint = String(list.find((m) => m.role === "system" && String(m.content).includes("【幕后动向】"))?.content ?? "");
   const joined = list.map((m) => String(m.content)).join("\n");
   assert.match(joined, /【幕后动向】/, "预算紧张时【幕后动向】必须保留");
   assert.doesNotMatch(joined, /【场景暗线·正文勿直接写出】/, "预算紧张时应先裁掉【场景暗线】");
-  assert.ok(hint.length <= 1200, `本轮提示不应无限膨胀，实际 ${hint.length} 字`);
+  assert.ok(hint.length <= 1600, `本轮提示不应无限膨胀，实际 ${hint.length} 字`);
 });

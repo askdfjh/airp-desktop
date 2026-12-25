@@ -24,10 +24,18 @@ test("SimpleSettings 与 ReadingSheet 共用主题/字号/阅读字体数据源�
   assert.match(reading, /更多设置/);
 });
 
-test("GenerationPanel 不再重复正文字体，并接入回复长度、创作风格与默认思考档位", () => {
+test("GenerationPanel 与 SimpleSettings 统一区分「创作自由度」与「文风预设」", () => {
   const gen = read("src/components/Settings/GenerationPanel.tsx");
   const simple = read("src/components/Settings/SimpleSettings.tsx");
+  const help = read("src/components/Settings/HelpPage.tsx");
   assert.doesNotMatch(gen, /READER_FONT_OPTIONS|setReaderFont|正文字体/);
+  assert.doesNotMatch(gen, /创作风格/);
+  assert.doesNotMatch(simple, /创作风格/);
+  assert.doesNotMatch(help, /创作风格/);
+  assert.match(gen, /创作自由度/);
+  assert.match(gen, /文风预设/);
+  assert.match(gen, /文风指令/);
+  assert.match(simple, /创作自由度/);
   assert.match(gen, /\bREPLY_OPTIONS\b/);
   assert.match(gen, /\bSTYLE_OPTIONS\b/);
   assert.match(gen, /\bTHINKING_LEVEL_OPTIONS\b/);
@@ -38,21 +46,22 @@ test("GenerationPanel 不再重复正文字体，并接入回复长度、创作�
   assert.match(simple, /默认思考档位/);
 });
 
-test("PluginsPanel 包含全部 4 个剧情增强开关与整理提示说明", () => {
+test("PluginsPanel 移除随机世界事件，只保留 3 个核心剧情增强开关与整理提示", () => {
   const plugins = read("src/components/Settings/PluginsPanel.tsx");
   assert.match(plugins, /pacingOn/);
   assert.match(plugins, /peopleOn/);
   assert.match(plugins, /hiddenProgressOn/);
-  assert.match(plugins, /randomWorldEventOn/);
+  assert.doesNotMatch(plugins, /randomWorldEventOn|随机世界事件/);
   assert.match(plugins, /场景暗线/);
   assert.match(plugins, /人物与关系/);
 });
 
 test("AdvancedSettings 搜索索引与真实面板对齐", () => {
   const adv = read("src/components/Settings/AdvancedSettings.tsx");
-  assert.doesNotMatch(adv, /叙事防护|剧情推进|长故事自动整理|"正文字体"/);
-  assert.match(adv, /回复长度 \/ 创作风格/);
-  assert.match(adv, /叙事节奏 \/ 人物与关系 \/ 场景暗线 \/ 随机世界事件/);
+  assert.doesNotMatch(adv, /叙事防护|剧情推进|长故事自动整理|"正文字体"|随机世界事件/);
+  assert.match(adv, /回复长度 \/ 创作自由度/);
+  assert.match(adv, /文风预设 \/ 新建文风预设/);
+  assert.match(adv, /叙事节奏 \/ 人物与关系 \/ 场景暗线/);
   assert.match(adv, /整理提示（长故事提醒整理成新卷）/);
   assert.match(adv, /label:\s*"运行日志",\s*tab:\s*"about"/);
   assert.match(adv, /label:\s*"导出诊断信息",\s*tab:\s*"data"/);
